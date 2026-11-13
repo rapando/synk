@@ -1,6 +1,6 @@
 # Synk plan
 
-Status: awaiting approval. Nothing is delegated until `docs/SPEC.md` and this plan are approved.
+Status: approved 2026-11-13. Update the Status column as tasks are accepted.
 
 Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/skills/<name>/SKILL.md`, and `filemap.md` (update it when adding or moving files). Tiers: fable / heavy / careful / medium / light.
 

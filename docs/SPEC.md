@@ -1,6 +1,6 @@
 # Synk specification
 
-Status: draft 2, awaiting approval. Decisions marked **(open)** are unanswered follow-ups; the value given is the working default.
+Status: approved by the owner on 2026-11-13.
 
 ## 1. Goals
 
@@ -81,8 +81,8 @@ UI vocabulary for routes: Direct, Relayed, Held, Offline.
 
 Only connected contacts can send to each other. A connection is created in one of two ways:
 
-- **By username:** A adds @B. Nothing is sendable until B also adds @A. Until then A sees @B under Waiting and B sees nothing **(open: or a quiet Requests list)**.
-- **By invite link:** A creates a link (`https://<domain>/i/<token>`, with `synk://i/<token>` as the app-only form). Single use, expires after 7 days **(open)**, cancellable. When B opens it in Synk (after choosing a username if new) and taps Connect, both are connected at once. Domain is **(open)**.
+- **By username:** A adds @B. Nothing is sendable until B also adds @A. Until then A sees @B under Waiting and B sees nothing.
+- **By invite link:** A creates a link (`https://<domain>/i/<token>`, with `synk://i/<token>` as the app-only form). Single use, expires after 7 days, cancellable. When B opens it in Synk (after choosing a username if new) and taps Connect, both are connected at once. The owner will buy a domain; until then it is a config value (`SYNK_PUBLIC_DOMAIN`) and only the `synk://` form is usable.
 
 Each side pins the other's public key at connection time. A username presenting a different key later is blocked with a warning.
 
@@ -103,7 +103,7 @@ Each side pins the other's public key at connection time. A username presenting 
 | Presence / brokering | Tells a connected contact whether the peer is reachable and passes addressing info. Never to non-contacts. |
 | Relay | iroh relay for connections that cannot go direct. Authenticated to registered devices. |
 | Hold store | Resumable chunk upload/download. Limits: **5 GB per file, 20 GB held per sender** (config). 24 h clock starts at upload completion; incomplete uploads dropped after 24 h idle. Expiry enforced by a sweeper and on every read. Deleted immediately on confirmed delivery. |
-| Wake-up | Android: FCM data message with an opaque id **(open)**. macOS: the app keeps a connection while running in the menu bar. |
+| Wake-up | Android: FCM data message with an opaque id (free Firebase project, created by the owner when task 18 starts). macOS: the app keeps a connection while running in the menu bar. |
 
 Data model (PostgreSQL): `devices(username, public_key, created_at, last_login_at)`, `contact_edges(from_key, to_key, created_at)`, `invites(token_hash, owner_key, expires_at, used_by, used_at, cancelled_at)`, `held_files(id, sender_key, receiver_key, size, chunk_count, uploaded_chunks, completed_at, expires_at, delivered_at)`, `push_tokens(device_key, platform, token)`. Object storage holds chunk ciphertext keyed by `held_files.id`.
 
