@@ -18,7 +18,7 @@ path = "src/main.rs"
 [dependencies]
 synk-proto = { workspace = true, features = ["verify"] }
 anyhow.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
 ciborium.workspace = true
 ring.workspace = true
 serde.workspace = true
@@ -29,11 +29,27 @@ tokio = { workspace = true, features = ["net", "signal"] }
 tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# Hold store (task 9).
+object_store.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+rustls.workspace = true
+# object_store's HTTP client; this enables its rustls (ring) TLS.
+reqwest.workspace = true
+# Relay, presence, events (task 8). iroh-relay, iroh-base, and rcgen are imported only
+# in src/relay.rs.
+iroh-relay.workspace = true
+iroh-base.workspace = true
+rcgen.workspace = true
 
 [dev-dependencies]
 data-encoding.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
+# Relay, presence, and event tests (task 8): real iroh endpoints (relay-only, test
+# certificates accepted) and a WebSocket client.
+iroh = { workspace = true, features = ["test-utils"] }
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

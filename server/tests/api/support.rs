@@ -5,8 +5,9 @@
 //! Without Docker (and without `SYNK_TEST_DATABASE_URL`) every test prints a SKIPPED
 //! line and passes, unless `SYNK_TEST_REQUIRE_DB=1` (set by `just test-server`).
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
@@ -53,7 +54,7 @@ fn admin_url() -> Option<String> {
     .clone()
 }
 
-fn docker_available() -> bool {
+pub fn docker_available() -> bool {
     Command::new("docker")
         .args(["info", "--format", "{{.ServerVersion}}"])
         .stdout(Stdio::null())
@@ -62,7 +63,7 @@ fn docker_available() -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn docker(args: &[&str]) -> String {
+pub fn docker(args: &[&str]) -> String {
     let out = Command::new("docker")
         .args(args)
         .output()
@@ -195,7 +196,61 @@ fn relaxed_limits() -> RateLimits {
         invite_use_ip: lots,
         invite_create_device: lots,
         contacts_device: lots,
+        hold_create_device: lots,
+        holds_device: lots,
+        presence_get_device: lots,
+        presence_put_device: lots,
+        events_connect_device: lots,
+        relay_connect_key: lots,
+        relay_connect_ip: lots,
     }
+}
+
+/// A hold event seen by [`RecordingNotifier`]: (`devices.id`, what, hold id).
+pub type HoldEvent = (i64, &'static str, synk_proto::ids::HoldId);
+
+/// Records every hold notification (task 9).
+#[derive(Debug, Default)]
+pub struct RecordingNotifier(pub Mutex<Vec<HoldEvent>>);
+
+impl RecordingNotifier {
+    pub fn events(&self) -> Vec<HoldEvent> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn push(&self, e: HoldEvent) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(e);
+    }
+}
+
+impl synk_server::holds::HoldNotifier for RecordingNotifier {
+    fn hold_ready(&self, receiver: i64, hold: &synk_proto::api::HoldStatus) {
+        self.push((receiver, "ready", hold.hold_id));
+    }
+    fn hold_delivered(&self, sender: i64, id: synk_proto::ids::HoldId) {
+        self.push((sender, "delivered", id));
+    }
+    fn hold_expired(&self, sender: i64, id: synk_proto::ids::HoldId) {
+        self.push((sender, "expired", id));
+    }
+}
+
+/// A fresh directory for a test's hold objects, removed when the test process exits
+/// (best effort; it lives under the system temp directory).
+pub fn temp_hold_root() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "synk-hold-test-{}-{}",
+        std::process::id(),
+        data_encoding::HEXLOWER.encode(&synk_server::crypto::random::<8>().expect("rng"))
+    ));
+    std::fs::create_dir_all(&dir).expect("create hold dir");
+    dir
 }
 
 /// A running server with a fake clock.
@@ -205,11 +260,29 @@ pub struct TestServer {
     pub clock: Arc<FakeClock>,
     pub state: AppState,
     pub http: reqwest::Client,
+    /// Hold objects (filesystem store) unless started with other storage.
+    pub hold_root: PathBuf,
+    /// Hold notifications.
+    pub notifier: Arc<RecordingNotifier>,
     _shutdown: oneshot::Sender<()>,
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.hold_root);
+    }
 }
 
 impl TestServer {
     pub async fn start(tweak: impl FnOnce(&mut Config)) -> Option<Self> {
+        Self::start_with_storage(tweak, None).await
+    }
+
+    /// [`Self::start`] with the given hold storage (default: a temp directory).
+    pub async fn start_with_storage(
+        tweak: impl FnOnce(&mut Config),
+        storage: Option<Arc<dyn synk_server::storage::HoldStorage>>,
+    ) -> Option<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let url = fresh_database().await?;
         let mut config = Config::with_database_url(url);
@@ -220,7 +293,11 @@ impl TestServer {
             .await
             .expect("connect + migrate");
         let clock = Arc::new(FakeClock::at_system_time());
-        let state = AppState::new(config, pool, clock.clone());
+        let hold_root = temp_hold_root();
+        let storage =
+            storage.unwrap_or_else(|| Arc::new(synk_server::storage::FsStorage::new(&hold_root)));
+        let notifier = Arc::new(RecordingNotifier::default());
+        let state = AppState::with_holds(config, pool, clock.clone(), storage, notifier.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -239,6 +316,8 @@ impl TestServer {
             clock,
             state,
             http: reqwest::Client::new(),
+            hold_root,
+            notifier,
             _shutdown: tx,
         })
     }
@@ -410,6 +489,19 @@ impl TestDevice {
 
     pub fn transport_key(&self) -> TransportKey {
         TransportKey::from_slice(self.transport.public_key().as_ref()).expect("32 bytes")
+    }
+
+    /// The Ed25519 seed of the transport key (an iroh `SecretKey`), task 8 relay tests.
+    /// ring's PKCS#8 v2 document is a fixed 16-byte prefix, the 32-byte seed, then the
+    /// public key.
+    pub fn transport_seed(&self) -> [u8; 32] {
+        let seed: [u8; 32] = self.transport_pkcs8[16..48].try_into().expect("32 bytes");
+        assert_eq!(
+            &self.transport_pkcs8[self.transport_pkcs8.len() - 32..],
+            self.transport_key().as_bytes(),
+            "unexpected PKCS#8 layout"
+        );
+        seed
     }
 
     /// Replaces the transport key (as a rotation would).

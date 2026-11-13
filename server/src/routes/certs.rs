@@ -68,7 +68,9 @@ pub(super) async fn rotate(
                 generation = req.cert.generation,
                 "certificate rotated"
             );
-            // Task 8: broadcast ServerEvent::ContactCertRotated to connected contacts.
+            // Task 8: ContactCertRotated to connected contacts; the old key's address
+            // and relay connections are dropped.
+            crate::events::cert_rotated(&state, authed.device_id, &req.cert).await;
             Ok(StatusCode::NO_CONTENT)
         }
         RotateOutcome::StaleGeneration => Err(ApiErr::conflict(

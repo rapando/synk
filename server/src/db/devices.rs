@@ -191,24 +191,67 @@ pub async fn rotate(db: &PgPool, id: i64, new: &DeviceCert) -> Result<RotateOutc
     }
 }
 
+/// A device released by [`release_inactive`].
+#[derive(Debug, Clone)]
+pub struct Released {
+    /// `devices.id`.
+    pub id: i64,
+    /// Its device key.
+    pub device_key: DeviceKey,
+    /// `devices.id` of the devices it was connected with just before (and that stay
+    /// active), for `ContactRemoved` events.
+    pub contacts: Vec<i64>,
+}
+
 /// Releases every active device whose last login is before `cutoff`, and in the same
 /// transaction deletes their sessions, deletes every contact edge from or to them (so
 /// they are no longer anyone's contact, connected or waiting), and cancels their open
 /// invites. One statement per step, each idempotent, so it is safe to run on several
-/// instances at once. Returns how many devices this call released.
-pub async fn release_inactive(db: &PgPool, cutoff: i64, now: i64) -> Result<u64, sqlx::Error> {
+/// instances at once. Returns the devices this call released.
+pub async fn release_inactive(
+    db: &PgPool,
+    cutoff: i64,
+    now: i64,
+) -> Result<Vec<Released>, sqlx::Error> {
     let mut tx = db.begin().await?;
-    let released: Vec<(i64,)> = sqlx::query_as(
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
         "UPDATE devices SET released_at = $2
          WHERE released_at IS NULL AND last_login_at < $1
-         RETURNING id",
+         RETURNING id, device_key",
     )
     .bind(cutoff)
     .bind(now)
     .fetch_all(&mut *tx)
     .await?;
-    let ids: Vec<i64> = released.into_iter().map(|(id,)| id).collect();
+    let ids: Vec<i64> = rows.iter().map(|(id, _)| *id).collect();
+    let mut released: Vec<Released> = rows
+        .into_iter()
+        .filter_map(|(id, key)| {
+            Some(Released {
+                id,
+                device_key: DeviceKey::from_slice(&key).ok()?,
+                contacts: Vec::new(),
+            })
+        })
+        .collect();
     if !ids.is_empty() {
+        // Connected pairs (both edges, the other side still active) before the edges go.
+        let pairs: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT e.from_device, e.to_device FROM contact_edges e
+             JOIN contact_edges r ON r.from_device = e.to_device AND r.to_device = e.from_device
+             JOIN devices d ON d.id = e.to_device AND d.released_at IS NULL
+             WHERE e.from_device = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
+        for r in &mut released {
+            r.contacts = pairs
+                .iter()
+                .filter(|(from, _)| *from == r.id)
+                .map(|(_, to)| *to)
+                .collect();
+        }
         sqlx::query("DELETE FROM sessions WHERE device_id = ANY($1)")
             .bind(&ids)
             .execute(&mut *tx)
@@ -225,10 +268,75 @@ pub async fn release_inactive(db: &PgPool, cutoff: i64, now: i64) -> Result<u64,
         .bind(now)
         .execute(&mut *tx)
         .await?;
-        // Task 8 hook: send ServerEvent::ContactRemoved to the released devices' former
-        // connected contacts (collect them with contacts::connected_contacts_of before
-        // the DELETE above).
     }
     tx.commit().await?;
-    Ok(ids.len() as u64)
+    // The caller sends ContactRemoved to `contacts` (events::devices_released).
+    Ok(released)
+}
+
+/// The active device whose current transport key is `key`: `(devices.id, device key)`.
+/// The relay's access check.
+pub async fn active_by_transport_key(
+    db: &PgPool,
+    key: &TransportKey,
+) -> Result<Option<(i64, DeviceKey)>, ApiErr> {
+    let row: Option<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, device_key FROM devices WHERE transport_key = $1 AND released_at IS NULL",
+    )
+    .bind(key.as_bytes().as_slice())
+    .fetch_optional(db)
+    .await?;
+    row.map(|(id, k)| Ok((id, stored_device_key(&k)?)))
+        .transpose()
+}
+
+/// The current transport key of active device `id`.
+pub async fn transport_key_of(db: &PgPool, id: i64) -> Result<Option<TransportKey>, ApiErr> {
+    let key: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT transport_key FROM devices WHERE id = $1 AND released_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    key.map(|k| {
+        TransportKey::from_slice(&k).map_err(|_| {
+            tracing::error!("stored transport key has the wrong length");
+            ApiErr::internal()
+        })
+    })
+    .transpose()
+}
+
+/// The current transport keys of the active devices among `ids` (released ones are
+/// absent). The relay audit.
+pub async fn current_transport_keys(
+    db: &PgPool,
+    ids: &[i64],
+) -> Result<Vec<(i64, TransportKey)>, ApiErr> {
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, transport_key FROM devices WHERE id = ANY($1) AND released_at IS NULL",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, k)| Some((id, TransportKey::from_slice(&k).ok()?)))
+        .collect())
+}
+
+/// The device key of device `id` (active or released).
+pub async fn device_key_of(db: &PgPool, id: i64) -> Result<Option<DeviceKey>, ApiErr> {
+    let key: Option<Vec<u8>> = sqlx::query_scalar("SELECT device_key FROM devices WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    key.map(|k| stored_device_key(&k)).transpose()
+}
+
+fn stored_device_key(bytes: &[u8]) -> Result<DeviceKey, ApiErr> {
+    DeviceKey::from_slice(bytes).map_err(|_| {
+        tracing::error!("stored device key has the wrong length");
+        ApiErr::internal()
+    })
 }

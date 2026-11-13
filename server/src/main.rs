@@ -21,8 +21,25 @@ async fn main() -> Result<()> {
     );
 
     let pool = db::connect(&config).await?;
-    let state = AppState::new(config.clone(), pool.clone(), Arc::new(SystemClock));
+    // Hold store (task 9): storage from SYNK_HOLD_STORAGE; events are a no-op until the
+    // event bus is wired in.
+    let hold_storage = synk_server::storage::from_config(&config.holds.storage)?;
+    let state = AppState::with_holds(
+        config.clone(),
+        pool.clone(),
+        Arc::new(SystemClock),
+        hold_storage,
+        Arc::new(synk_server::holds::NoopHoldNotifier),
+    );
     let jobs = jobs::spawn(state.clone());
+    let hold_sweeper = synk_server::holds::spawn_sweeper(state.clone());
+    // Relay (task 8): own listeners, same process; see PROTOCOL §8.2 "Relay deployment".
+    let relay = if config.relay.enabled {
+        Some(synk_server::relay::spawn(&state).await?)
+    } else {
+        tracing::info!("relay disabled");
+        None
+    };
 
     let listener = tokio::net::TcpListener::bind(config.listen_addr)
         .await
@@ -30,6 +47,10 @@ async fn main() -> Result<()> {
     synk_server::serve(listener, state, shutdown_signal()).await?;
 
     jobs.abort();
+    hold_sweeper.abort();
+    if let Some(relay) = relay {
+        relay.shutdown().await;
+    }
     pool.close().await;
     tracing::info!("stopped");
     Ok(())
@@ -37,6 +58,8 @@ async fn main() -> Result<()> {
 
 fn init_logging(config: &Config) -> Result<()> {
     let filter = EnvFilter::try_new(&config.log_filter).context("SYNK_LOG")?;
+    // The iroh crates log endpoint ids (transport keys) below WARN (task 8).
+    let filter = synk_server::relay::cap_dependency_logs(filter);
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     let result = match config.log_format {
         LogFormat::Text => builder.try_init(),

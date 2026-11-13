@@ -7,6 +7,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result, anyhow};
 
 use crate::rate_limit::Limit;
+use crate::storage::{S3Config, Secret, StorageConfig};
 
 /// Rate limits (PROTOCOL §8.2). Every unauthenticated endpoint is limited per IP, and
 /// per public key where the request names one.
@@ -36,6 +37,21 @@ pub struct RateLimits {
     pub invite_create_device: Limit,
     /// The other contact and invite calls (list, remove, list invites, cancel) per device.
     pub contacts_device: Limit,
+    /// `POST /v1/holds` per device (suggested 30/h).
+    pub hold_create_device: Limit,
+    /// Every other hold call (header, segments, status, list, complete, delivered,
+    /// cancel) per device. A 5 GB file is 1,193 segment uploads.
+    pub holds_device: Limit,
+    /// `GET /v1/presence/{device_key}` per device (suggested 60/min).
+    pub presence_get_device: Limit,
+    /// `PUT /v1/presence` per device.
+    pub presence_put_device: Limit,
+    /// `GET /v1/events` (new event connections) per device.
+    pub events_connect_device: Limit,
+    /// Relay connection attempts per transport key.
+    pub relay_connect_key: Limit,
+    /// Relay connection attempts per client IP (only behind a trusted proxy).
+    pub relay_connect_ip: Limit,
 }
 
 impl Default for RateLimits {
@@ -53,6 +69,146 @@ impl Default for RateLimits {
             invite_use_ip: Limit::per_hour(30),
             invite_create_device: Limit::per_hour(20),
             contacts_device: Limit::per_minute(120),
+            hold_create_device: Limit::per_hour(30),
+            holds_device: Limit::per_minute(6000),
+            presence_get_device: Limit::per_minute(60),
+            presence_put_device: Limit::per_minute(60),
+            events_connect_device: Limit::per_minute(30),
+            relay_connect_key: Limit::per_minute(30),
+            relay_connect_ip: Limit::per_minute(300),
+        }
+    }
+}
+
+/// Where the relay's TLS certificate comes from (`SYNK_RELAY_CERT`). Needed for HTTPS
+/// (`SYNK_RELAY_HTTPS_ADDR`) and for QUIC address discovery (`SYNK_RELAY_QUIC_ADDR`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayCert {
+    /// No certificate (`none`): plain HTTP only, no QUIC address discovery.
+    None,
+    /// A certificate for `localhost`/`127.0.0.1`/`::1` generated at start (`self-signed`,
+    /// development and tests only: clients must skip verification).
+    SelfSigned,
+    /// PEM certificate chain and private key (`files`: `SYNK_RELAY_CERT_PATH`,
+    /// `SYNK_RELAY_KEY_PATH`), re-read every `SYNK_RELAY_CERT_RELOAD_SECS`.
+    Files {
+        /// Certificate chain (PEM).
+        cert: std::path::PathBuf,
+        /// Private key (PEM). A secret: readable by the server user only.
+        key: std::path::PathBuf,
+    },
+}
+
+/// Relay settings (task 8; PROTOCOL §8.2 "Relay deployment").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelaySettings {
+    /// Run the relay in this process (`SYNK_RELAY_ENABLED`, default true).
+    pub enabled: bool,
+    /// Plain-HTTP listener (`SYNK_RELAY_HTTP_ADDR`, default `127.0.0.1:3340`): the whole
+    /// relay when it does not terminate TLS (behind a proxy, or development), otherwise
+    /// only the captive-portal probe.
+    pub http_addr: SocketAddr,
+    /// HTTPS listener when the relay terminates TLS itself (`SYNK_RELAY_HTTPS_ADDR`).
+    pub https_addr: Option<SocketAddr>,
+    /// QUIC address discovery, UDP (`SYNK_RELAY_QUIC_ADDR`; clients use port 7842).
+    pub quic_addr: Option<SocketAddr>,
+    /// Certificate source for HTTPS and QUIC.
+    pub cert: RelayCert,
+    /// How often certificate files are re-read.
+    pub cert_reload_secs: u64,
+    /// The relay URL clients use (`SYNK_RELAY_PUBLIC_URL`), reported as the address of an
+    /// online device that has not published one.
+    pub public_url: Option<String>,
+    /// Per-client receive limit in bytes/s (`SYNK_RELAY_CLIENT_RX_BYTES_PER_SEC`, `off`
+    /// for none).
+    pub client_rx_bytes_per_sec: Option<u32>,
+    /// Burst allowance for that limit (`SYNK_RELAY_CLIENT_RX_BURST_BYTES`).
+    pub client_rx_burst_bytes: Option<u32>,
+    /// How often live relay connections are re-checked against current keys.
+    pub audit_secs: u64,
+}
+
+impl Default for RelaySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            http_addr: SocketAddr::from(([127, 0, 0, 1], 3340)),
+            https_addr: None,
+            quic_addr: None,
+            cert: RelayCert::None,
+            cert_reload_secs: 86_400,
+            public_url: None,
+            client_rx_bytes_per_sec: Some(8 * 1024 * 1024),
+            client_rx_burst_bytes: Some(16 * 1024 * 1024),
+            audit_secs: 60,
+        }
+    }
+}
+
+/// Presence and event-connection settings (task 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresenceSettings {
+    /// How long an address outlives the device's last relay connection or publish
+    /// (`SYNK_PRESENCE_ADDR_TTL_SECS`).
+    pub addr_ttl_secs: i64,
+    /// Events buffered per event connection before it is closed as too slow
+    /// (`SYNK_EVENTS_QUEUE`).
+    pub event_queue: usize,
+    /// Event connections per device; a newer one replaces the oldest
+    /// (`SYNK_EVENTS_MAX_PER_DEVICE`).
+    pub events_per_device: usize,
+    /// Ping and session re-check interval (`SYNK_EVENTS_PING_SECS`).
+    pub ping_interval: std::time::Duration,
+    /// Longest a single write to an event connection may take
+    /// (`SYNK_EVENTS_WRITE_TIMEOUT_SECS`).
+    pub write_timeout: std::time::Duration,
+}
+
+impl Default for PresenceSettings {
+    fn default() -> Self {
+        Self {
+            addr_ttl_secs: 300,
+            event_queue: 256,
+            events_per_device: 4,
+            ping_interval: std::time::Duration::from_secs(30),
+            write_timeout: std::time::Duration::from_secs(10),
+        }
+    }
+}
+
+/// Hold store settings (PROTOCOL §7.3; synk-server skill "Hold store rules").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldConfig {
+    /// Largest file (plaintext bytes) one hold may carry (SPEC: 5 GB).
+    pub max_file_bytes: u64,
+    /// Plaintext bytes one sender may have in open (uploading or ready) holds at once
+    /// (SPEC: 20 GB).
+    pub max_sender_bytes: u64,
+    /// How long a completed hold waits for the receiver (24 h from completion).
+    pub ttl_secs: i64,
+    /// An upload with no write for this long is dropped (24 h).
+    pub idle_secs: i64,
+    /// Tombstones (delivered, expired, cancelled rows, no objects) are kept this long so
+    /// the sender can still learn the outcome.
+    pub tombstone_secs: i64,
+    /// How often the hold sweeper runs.
+    pub sweep_interval_secs: u64,
+    /// Where ciphertext is stored.
+    pub storage: StorageConfig,
+}
+
+impl Default for HoldConfig {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: 5_000_000_000,
+            max_sender_bytes: 20_000_000_000,
+            ttl_secs: 86_400,
+            idle_secs: 86_400,
+            tombstone_secs: 7 * 86_400,
+            sweep_interval_secs: 300,
+            storage: StorageConfig::Filesystem {
+                root: "data".into(),
+            },
         }
     }
 }
@@ -98,6 +254,12 @@ pub struct Config {
     pub trust_forwarded_for: bool,
     /// Rate limits.
     pub rate_limits: RateLimits,
+    /// Hold store.
+    pub holds: HoldConfig,
+    /// Relay (task 8).
+    pub relay: RelaySettings,
+    /// Presence and events (task 8).
+    pub presence: PresenceSettings,
     /// `tracing` filter directive.
     pub log_filter: String,
     /// Log format.
@@ -121,6 +283,9 @@ impl Config {
             max_body_bytes: 16 * 1024,
             trust_forwarded_for: false,
             rate_limits: RateLimits::default(),
+            holds: HoldConfig::default(),
+            relay: RelaySettings::default(),
+            presence: PresenceSettings::default(),
             log_filter: "info".into(),
             log_format: LogFormat::Text,
         }
@@ -193,6 +358,89 @@ impl Config {
             limit
         );
         set!(rl.contacts_device, "SYNK_RATE_CONTACTS_PER_DEVICE", limit);
+        set!(
+            rl.hold_create_device,
+            "SYNK_RATE_HOLD_CREATE_PER_DEVICE",
+            limit
+        );
+        set!(rl.holds_device, "SYNK_RATE_HOLDS_PER_DEVICE", limit);
+        let h = &mut c.holds;
+        set!(h.max_file_bytes, "SYNK_HOLD_MAX_FILE_BYTES", positive_into);
+        set!(
+            h.max_sender_bytes,
+            "SYNK_HOLD_MAX_SENDER_BYTES",
+            positive_into
+        );
+        set!(h.ttl_secs, "SYNK_HOLD_TTL_SECS", positive);
+        set!(h.idle_secs, "SYNK_HOLD_IDLE_SECS", positive);
+        set!(h.tombstone_secs, "SYNK_HOLD_TOMBSTONE_SECS", positive);
+        set!(
+            h.sweep_interval_secs,
+            "SYNK_HOLD_SWEEP_INTERVAL_SECS",
+            positive_into
+        );
+        h.storage = storage_config(&get)?;
+        let rl = &mut c.rate_limits;
+        set!(
+            rl.presence_get_device,
+            "SYNK_RATE_PRESENCE_GET_PER_DEVICE",
+            limit
+        );
+        set!(
+            rl.presence_put_device,
+            "SYNK_RATE_PRESENCE_PUT_PER_DEVICE",
+            limit
+        );
+        set!(
+            rl.events_connect_device,
+            "SYNK_RATE_EVENTS_CONNECT_PER_DEVICE",
+            limit
+        );
+        set!(
+            rl.relay_connect_key,
+            "SYNK_RATE_RELAY_CONNECT_PER_KEY",
+            limit
+        );
+        set!(rl.relay_connect_ip, "SYNK_RATE_RELAY_CONNECT_PER_IP", limit);
+        let r = &mut c.relay;
+        set!(r.enabled, "SYNK_RELAY_ENABLED", parse_bool);
+        set!(r.http_addr, "SYNK_RELAY_HTTP_ADDR", parse_from);
+        set!(r.https_addr, "SYNK_RELAY_HTTPS_ADDR", some_addr);
+        set!(r.quic_addr, "SYNK_RELAY_QUIC_ADDR", some_addr);
+        r.cert = relay_cert(&get)?;
+        set!(
+            r.cert_reload_secs,
+            "SYNK_RELAY_CERT_RELOAD_SECS",
+            positive_into
+        );
+        set!(r.public_url, "SYNK_RELAY_PUBLIC_URL", relay_url);
+        set!(
+            r.client_rx_bytes_per_sec,
+            "SYNK_RELAY_CLIENT_RX_BYTES_PER_SEC",
+            optional_u32
+        );
+        set!(
+            r.client_rx_burst_bytes,
+            "SYNK_RELAY_CLIENT_RX_BURST_BYTES",
+            optional_u32
+        );
+        set!(r.audit_secs, "SYNK_RELAY_AUDIT_SECS", positive_into);
+        if (r.https_addr.is_some() || r.quic_addr.is_some()) && r.cert == RelayCert::None {
+            return Err(anyhow!(
+                "SYNK_RELAY_HTTPS_ADDR and SYNK_RELAY_QUIC_ADDR need SYNK_RELAY_CERT \
+                 (self-signed or files)"
+            ));
+        }
+        let p = &mut c.presence;
+        set!(p.addr_ttl_secs, "SYNK_PRESENCE_ADDR_TTL_SECS", positive);
+        set!(p.event_queue, "SYNK_EVENTS_QUEUE", positive_into);
+        set!(
+            p.events_per_device,
+            "SYNK_EVENTS_MAX_PER_DEVICE",
+            positive_into
+        );
+        set!(p.ping_interval, "SYNK_EVENTS_PING_SECS", seconds);
+        set!(p.write_timeout, "SYNK_EVENTS_WRITE_TIMEOUT_SECS", seconds);
         set!(c.log_filter, "SYNK_LOG", |v: &str| Ok::<_, anyhow::Error>(
             v.to_owned()
         ));
@@ -248,8 +496,103 @@ fn domain(v: &str) -> Result<Option<String>> {
     Ok(Some(v.to_ascii_lowercase()))
 }
 
+/// `SYNK_HOLD_STORAGE` = `fs` (default; `SYNK_HOLD_FS_ROOT`, default `data`) or `s3`
+/// (`SYNK_S3_*`; endpoint, bucket, and both credentials required).
+fn storage_config(get: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    let val = |k: &str| {
+        get(k)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    let need = |k: &str| val(k).ok_or_else(|| anyhow!("{k} is required with SYNK_HOLD_STORAGE=s3"));
+    match val("SYNK_HOLD_STORAGE").as_deref().unwrap_or("fs") {
+        "fs" => Ok(StorageConfig::Filesystem {
+            root: val("SYNK_HOLD_FS_ROOT")
+                .unwrap_or_else(|| "data".into())
+                .into(),
+        }),
+        "s3" => {
+            let flag = |k: &str, default: bool| -> Result<bool> {
+                val(k).map_or(Ok(default), |v| {
+                    parse_bool(&v).with_context(|| format!("{k}={v:?}"))
+                })
+            };
+            Ok(StorageConfig::S3(S3Config {
+                endpoint: need("SYNK_S3_ENDPOINT")?,
+                region: val("SYNK_S3_REGION").unwrap_or_else(|| "us-east-1".into()),
+                bucket: need("SYNK_S3_BUCKET")?,
+                access_key_id: Secret(need("SYNK_S3_ACCESS_KEY_ID")?),
+                secret_access_key: Secret(need("SYNK_S3_SECRET_ACCESS_KEY")?),
+                path_style: flag("SYNK_S3_PATH_STYLE", true)?,
+                allow_http: flag("SYNK_S3_ALLOW_HTTP", false)?,
+                prefix: val("SYNK_S3_PREFIX").unwrap_or_else(|| "holds".into()),
+            }))
+        }
+        other => Err(anyhow!("SYNK_HOLD_STORAGE={other:?}: expected fs or s3")),
+    }
+}
+
 fn limit(v: &str) -> Result<Limit> {
     v.parse::<Limit>().map_err(|e| anyhow!(e))
+}
+
+/// `SYNK_RELAY_CERT` = `none` (default), `self-signed`, or `files` (with
+/// `SYNK_RELAY_CERT_PATH` and `SYNK_RELAY_KEY_PATH`).
+fn relay_cert(get: &impl Fn(&str) -> Option<String>) -> Result<RelayCert> {
+    let val = |k: &str| {
+        get(k)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    match val("SYNK_RELAY_CERT").as_deref().unwrap_or("none") {
+        "none" => Ok(RelayCert::None),
+        "self-signed" => Ok(RelayCert::SelfSigned),
+        "files" => {
+            let need = |k: &str| {
+                val(k)
+                    .map(std::path::PathBuf::from)
+                    .ok_or_else(|| anyhow!("{k} is required with SYNK_RELAY_CERT=files"))
+            };
+            Ok(RelayCert::Files {
+                cert: need("SYNK_RELAY_CERT_PATH")?,
+                key: need("SYNK_RELAY_KEY_PATH")?,
+            })
+        }
+        other => Err(anyhow!(
+            "SYNK_RELAY_CERT={other:?}: expected none, self-signed, or files"
+        )),
+    }
+}
+
+/// An `http(s)://` URL without spaces, at most 512 bytes.
+fn relay_url(v: &str) -> Result<Option<String>> {
+    let ok = v.len() <= 512
+        && (v.starts_with("https://") || v.starts_with("http://"))
+        && !v.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !ok {
+        return Err(anyhow!(
+            "expected an http(s) URL such as https://relay.example.com"
+        ));
+    }
+    Ok(Some(v.to_owned()))
+}
+
+/// A socket address (`ip:port`).
+fn some_addr(v: &str) -> Result<Option<SocketAddr>> {
+    parse_from(v).map(Some)
+}
+
+/// A positive number, or `off` for none.
+fn optional_u32(v: &str) -> Result<Option<u32>> {
+    if v.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    positive_into(v).map(Some)
+}
+
+/// Whole seconds (positive).
+fn seconds(v: &str) -> Result<std::time::Duration> {
+    positive_into(v).map(std::time::Duration::from_secs)
 }
 
 #[cfg(test)]
@@ -299,6 +642,97 @@ mod tests {
         assert_eq!(c.rate_limits.contact_add_day, Limit::per_day(50));
         assert_eq!(c.invite_ttl_secs, 3600);
         assert_eq!(c.public_domain.as_deref(), Some("synk.example.com"));
+    }
+
+    #[test]
+    fn hold_settings() {
+        let c =
+            Config::from_lookup(lookup(&[("SYNK_DATABASE_URL", "postgres://x")])).expect("config");
+        assert_eq!(c.holds, HoldConfig::default());
+        assert_eq!(c.holds.max_file_bytes, 5_000_000_000);
+        assert_eq!(c.holds.max_sender_bytes, 20_000_000_000);
+        assert_eq!(c.rate_limits.hold_create_device, Limit::per_hour(30));
+
+        let c = Config::from_lookup(lookup(&[
+            ("SYNK_DATABASE_URL", "postgres://x"),
+            ("SYNK_HOLD_MAX_FILE_BYTES", "1000"),
+            ("SYNK_HOLD_STORAGE", "s3"),
+            ("SYNK_S3_ENDPOINT", "https://ewr1.vultrobjects.com"),
+            ("SYNK_S3_BUCKET", "synk-holds"),
+            ("SYNK_S3_ACCESS_KEY_ID", "AKID"),
+            ("SYNK_S3_SECRET_ACCESS_KEY", "very-secret"),
+        ]))
+        .expect("config");
+        assert_eq!(c.holds.max_file_bytes, 1000);
+        let StorageConfig::S3(s3) = &c.holds.storage else {
+            panic!("expected s3");
+        };
+        assert!(s3.path_style && !s3.allow_http);
+        assert_eq!(s3.prefix, "holds");
+        assert!(!format!("{c:?}").contains("very-secret"));
+
+        for pairs in [
+            &[("SYNK_HOLD_STORAGE", "s3")][..],
+            &[("SYNK_HOLD_STORAGE", "gcs")][..],
+            &[("SYNK_HOLD_MAX_SENDER_BYTES", "0")][..],
+        ] {
+            let mut all = vec![("SYNK_DATABASE_URL", "postgres://x")];
+            all.extend_from_slice(pairs);
+            assert!(Config::from_lookup(lookup(&all)).is_err(), "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn relay_and_presence_settings() {
+        let c =
+            Config::from_lookup(lookup(&[("SYNK_DATABASE_URL", "postgres://x")])).expect("config");
+        assert_eq!(c.relay, RelaySettings::default());
+        assert_eq!(c.presence, PresenceSettings::default());
+        assert_eq!(c.rate_limits.presence_get_device, Limit::per_minute(60));
+
+        let c = Config::from_lookup(lookup(&[
+            ("SYNK_DATABASE_URL", "postgres://x"),
+            ("SYNK_RELAY_HTTP_ADDR", "127.0.0.1:3340"),
+            ("SYNK_RELAY_QUIC_ADDR", "0.0.0.0:7842"),
+            ("SYNK_RELAY_CERT", "files"),
+            ("SYNK_RELAY_CERT_PATH", "/etc/synk/relay.crt"),
+            ("SYNK_RELAY_KEY_PATH", "/etc/synk/relay.key"),
+            ("SYNK_RELAY_PUBLIC_URL", "https://relay.synk.example"),
+            ("SYNK_RELAY_CLIENT_RX_BYTES_PER_SEC", "off"),
+            ("SYNK_EVENTS_PING_SECS", "15"),
+            ("SYNK_RATE_RELAY_CONNECT_PER_KEY", "5/min"),
+        ]))
+        .expect("config");
+        assert_eq!(c.relay.quic_addr.map(|a| a.port()), Some(7842));
+        assert_eq!(c.relay.https_addr, None);
+        assert_eq!(
+            c.relay.cert,
+            RelayCert::Files {
+                cert: "/etc/synk/relay.crt".into(),
+                key: "/etc/synk/relay.key".into(),
+            }
+        );
+        assert_eq!(
+            c.relay.public_url.as_deref(),
+            Some("https://relay.synk.example")
+        );
+        assert_eq!(c.relay.client_rx_bytes_per_sec, None);
+        assert_eq!(c.presence.ping_interval.as_secs(), 15);
+        assert_eq!(c.rate_limits.relay_connect_key, Limit::per_minute(5));
+
+        for pairs in [
+            // QUIC address discovery and HTTPS need a certificate.
+            &[("SYNK_RELAY_QUIC_ADDR", "0.0.0.0:7842")][..],
+            &[("SYNK_RELAY_HTTPS_ADDR", "0.0.0.0:443")][..],
+            &[("SYNK_RELAY_CERT", "files")][..],
+            &[("SYNK_RELAY_CERT", "acme")][..],
+            &[("SYNK_RELAY_PUBLIC_URL", "relay.example")][..],
+            &[("SYNK_EVENTS_QUEUE", "0")][..],
+        ] {
+            let mut all = vec![("SYNK_DATABASE_URL", "postgres://x")];
+            all.extend_from_slice(pairs);
+            assert!(Config::from_lookup(lookup(&all)).is_err(), "{pairs:?}");
+        }
     }
 
     #[test]

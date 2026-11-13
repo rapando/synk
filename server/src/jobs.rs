@@ -36,6 +36,9 @@ pub async fn run_once(state: &AppState) -> Result<MaintenanceReport, sqlx::Error
     let now = state.now();
     let cutoff = now - state.config.release_after_days * 86_400;
     let released = db::devices::release_inactive(&state.db, cutoff, now).await?;
+    // Former contacts get ContactRemoved; relay and event connections close (task 8).
+    crate::events::devices_released(state, &released);
+    let released = released.len() as u64;
     let sessions_deleted = db::sessions::delete_expired(&state.db, now).await?;
     let challenges_deleted =
         db::challenges::delete_expired(&state.db, now - CHALLENGE_GRACE_SECS).await?;

@@ -7,6 +7,7 @@
 pub mod challenges;
 pub mod contacts;
 pub mod devices;
+pub mod holds;
 pub mod invites;
 pub mod sessions;
 

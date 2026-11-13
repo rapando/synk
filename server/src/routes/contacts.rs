@@ -56,7 +56,7 @@ pub(super) async fn add(
             contact: None,
         },
         AddOutcome::Connected(c) => {
-            on_connected(&state, authed.device_id, c.device_id);
+            on_connected(&state, authed.device_id, c.device_id).await;
             AddContactResponse {
                 state: ContactState::Connected,
                 contact: Some(c.contact),
@@ -74,7 +74,9 @@ pub(super) async fn remove(
     limit_misc(&state, &authed)?;
     let me = caller_name(&state, &authed).await?;
     match contacts::remove(&state.db, authed.device_id, &me, &req.username).await? {
-        RemoveOutcome::Disconnected(other) => on_removed(&state, authed.device_id, other),
+        RemoveOutcome::Disconnected(other) => {
+            on_removed(&state, authed.device_id, authed.device_key, other).await;
+        }
         RemoveOutcome::Withdrawn | RemoveOutcome::Nothing => {}
     }
     Ok(StatusCode::NO_CONTENT)
@@ -96,15 +98,16 @@ pub(super) fn limit_misc(state: &AppState, authed: &Authed) -> Result<(), ApiErr
     )
 }
 
-/// Devices `a` and `b` just became connected (mutual add or invite accept).
-pub(super) fn on_connected(_state: &AppState, a: i64, b: i64) {
+/// Devices `a` and `b` just became connected (mutual add or invite accept): both get
+/// `ContactConnected`, then the other's `ContactOnline` if it is online (task 8).
+pub(super) async fn on_connected(state: &AppState, a: i64, b: i64) {
     tracing::info!(device_a = a, device_b = b, "contacts connected");
-    // TASK 8 HOOK: broadcast ServerEvent::ContactConnected to both devices, each with
-    // the other's Contact (db::contacts::connected_contacts_of / connected_rows).
+    crate::events::contacts_connected(state, a, b).await;
 }
 
-/// The connection between `a` and `b` was removed by `a`.
-fn on_removed(_state: &AppState, a: i64, b: i64) {
+/// The connection between `a` (device key `a_key`) and `b` was removed by `a`: both get
+/// `ContactRemoved` (task 8).
+async fn on_removed(state: &AppState, a: i64, a_key: synk_proto::identity::DeviceKey, b: i64) {
     tracing::info!(device_a = a, device_b = b, "contacts disconnected");
-    // TASK 8 HOOK: send ServerEvent::ContactRemoved { device_key of a } to `b`.
+    crate::events::contact_removed(state, a, a_key, b).await;
 }

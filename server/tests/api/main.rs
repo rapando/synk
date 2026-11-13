@@ -6,8 +6,13 @@ mod support;
 
 mod certs;
 mod contacts;
+mod events;
+mod holds;
 mod http;
 mod invites;
 mod jobs;
+mod live;
 mod login;
+mod presence;
 mod register;
+mod relay;

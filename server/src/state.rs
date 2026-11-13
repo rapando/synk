@@ -6,7 +6,9 @@ use sqlx::PgPool;
 
 use crate::clock::Clock;
 use crate::config::Config;
+use crate::holds::{HoldNotifier, NoopHoldNotifier};
 use crate::rate_limit::RateLimiter;
+use crate::storage::{HoldStorage, Unconfigured};
 
 /// Cheap to clone.
 #[derive(Debug, Clone)]
@@ -23,17 +25,58 @@ pub struct Inner {
     pub clock: Arc<dyn Clock>,
     /// Rate limiter (same clock).
     pub limiter: RateLimiter,
+    /// Hold store objects (task 9).
+    pub hold_storage: Arc<dyn HoldStorage>,
+    /// Hold events (task 9; wired to the event bus later).
+    pub hold_notifier: Arc<dyn HoldNotifier>,
+    /// Presence: relay connections and published addresses (task 8).
+    pub presence: crate::presence::Presence,
+    /// Server events to open `/v1/events` connections (task 8): `events.publish_to`.
+    pub events: crate::events::Events,
+    /// Live relay connections, closed on certificate rotation and release (task 8).
+    pub relay: crate::relay::RelayLink,
 }
 
 impl AppState {
-    /// Builds state from parts (the pool is already connected and migrated).
+    /// Builds state from parts (the pool is already connected and migrated). The hold
+    /// endpoints answer 503 until storage is given ([`Self::with_holds`]).
     pub fn new(config: Config, db: PgPool, clock: Arc<dyn Clock>) -> Self {
+        Self::with_holds(
+            config,
+            db,
+            clock,
+            Arc::new(Unconfigured),
+            Arc::new(NoopHoldNotifier),
+        )
+    }
+
+    /// [`Self::new`] with hold storage and a hold notifier.
+    pub fn with_holds(
+        config: Config,
+        db: PgPool,
+        clock: Arc<dyn Clock>,
+        hold_storage: Arc<dyn HoldStorage>,
+        hold_notifier: Arc<dyn HoldNotifier>,
+    ) -> Self {
         let limiter = RateLimiter::new(clock.clone());
+        let presence = crate::presence::Presence::in_memory(
+            config.presence.addr_ttl_secs,
+            config.relay.public_url.clone(),
+        );
+        let events = crate::events::Events::in_memory(
+            config.presence.event_queue,
+            config.presence.events_per_device,
+        );
         Self(Arc::new(Inner {
             config,
             db,
             clock,
             limiter,
+            hold_storage,
+            hold_notifier,
+            presence,
+            events,
+            relay: crate::relay::RelayLink::default(),
         }))
     }
 

@@ -60,6 +60,7 @@ fn all_control_messages() -> Vec<ControlMessage> {
             cert: sample_cert(),
             app_version: "0.1.0".into(),
             features: vec!["zstd".into()],
+            instance: 0x0102_0304_0506_0708,
         }),
         ControlMessage::Offer(Offer {
             transfer_id: tid(),
@@ -149,6 +150,39 @@ fn lane_requests_round_trip() {
         let frame = encode_frame(&req).expect("encodes");
         assert_eq!(decode_lane_request(&frame[4..]).as_ref(), Ok(&req));
     }
+}
+
+/// Fields added after the first release are optional on the wire: a `Hello` from a
+/// peer that does not send `instance` decodes with 0 ("not stated"), and the `paused`
+/// error code decodes as `unknown` for a peer that does not know it (same disposition).
+#[test]
+fn hello_without_instance_and_new_error_codes_stay_compatible() {
+    #[derive(Serialize)]
+    struct OldHello {
+        protocol_version: u16,
+        min_protocol_version: u16,
+        cert: crate::identity::DeviceCert,
+    }
+    let old = to_cbor(&OldHello {
+        protocol_version: PROTOCOL_VERSION,
+        min_protocol_version: MIN_PROTOCOL_VERSION,
+        cert: sample_cert(),
+    })
+    .expect("encodes");
+    let hello: Hello = from_cbor(&old).expect("an old hello decodes");
+    assert_eq!(hello.instance, 0);
+    assert!(hello.features.is_empty());
+
+    let code = to_cbor(&ErrorCode::Paused).expect("encodes");
+    assert_eq!(from_cbor::<ErrorCode>(&code), Ok(ErrorCode::Paused));
+    assert_eq!(
+        serde_json::to_string(&ErrorCode::Paused).expect("json"),
+        "\"paused\""
+    );
+    assert_eq!(
+        ErrorCode::Unknown.disposition(),
+        ErrorCode::Paused.disposition()
+    );
 }
 
 #[test]

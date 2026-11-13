@@ -137,6 +137,39 @@ impl LeafLayout {
     pub fn held_total_len(&self) -> u64 {
         self.size + self.leaf_count() * HOLD_AEAD_TAG_LEN
     }
+
+    /// The hold segment that stores sealed leaf `leaf`, and the leaf's byte range inside
+    /// that segment (`leaf_len + HOLD_AEAD_TAG_LEN` bytes). This is what a ranged
+    /// `GET /v1/holds/{id}/chunks/{s}` asks for: `Range: bytes=start-(end - 1)`.
+    pub fn held_leaf_range(&self, leaf: u64) -> Option<(u64, Range<u64>)> {
+        let len = self.leaf_len(leaf)? + HOLD_AEAD_TAG_LEN;
+        let segment = leaf / HOLD_LEAVES_PER_SEGMENT;
+        // Every leaf before the file's last is full, so offsets are uniform.
+        let start = (leaf % HOLD_LEAVES_PER_SEGMENT) * (self.leaf_size() + HOLD_AEAD_TAG_LEN);
+        Some((segment, start..start + len))
+    }
+
+    /// True when `range` is non-empty, starts at the start of a sealed leaf of `segment`,
+    /// and ends at the end of a sealed leaf of the same segment (the only ranges the hold
+    /// store serves).
+    pub fn held_range_is_aligned(&self, segment: u64, range: &Range<u64>) -> bool {
+        let Some(leaves) = self.segment_leaves(segment) else {
+            return false;
+        };
+        if range.start >= range.end {
+            return false;
+        }
+        let sealed = self.leaf_size() + HOLD_AEAD_TAG_LEN;
+        let first = leaves.start + range.start / sealed;
+        let last = leaves.start + (range.end - 1) / sealed;
+        if last >= leaves.end {
+            return false;
+        }
+        match (self.held_leaf_range(first), self.held_leaf_range(last)) {
+            (Some((_, a)), Some((_, b))) => a.start == range.start && b.end == range.end,
+            _ => false,
+        }
+    }
 }
 
 /// A set of indices (leaves or segments) stored as sorted, disjoint, non-adjacent
@@ -316,6 +349,46 @@ mod tests {
         assert_eq!(l.segment_count(), 2);
         assert_eq!(l.held_segment_len(0), Some(4 * 1024 * KIB + 16 * 16));
         assert_eq!(l.held_segment_len(1), Some(1 + 16));
+    }
+
+    #[test]
+    fn held_leaf_ranges_tile_each_segment() {
+        for size in [1, 256 * KIB, 4 * 1024 * KIB, 4 * 1024 * KIB + 1, 77_777_777] {
+            let l = v1(size);
+            let mut expect = (0u64, 0u64); // (segment, next offset)
+            for leaf in 0..l.leaf_count() {
+                let (seg, r) = l.held_leaf_range(leaf).expect("in range");
+                if seg != expect.0 {
+                    assert_eq!(expect.1, l.held_segment_len(expect.0).expect("segment"));
+                    expect = (seg, 0);
+                }
+                assert_eq!(r.start, expect.1, "size {size} leaf {leaf}");
+                assert_eq!(r.end - r.start, l.leaf_len(leaf).expect("leaf") + 16);
+                assert!(l.held_range_is_aligned(seg, &r));
+                expect.1 = r.end;
+            }
+            assert_eq!(expect.1, l.held_segment_len(expect.0).expect("segment"));
+            assert_eq!(l.held_leaf_range(l.leaf_count()), None);
+        }
+    }
+
+    #[test]
+    fn only_sealed_leaf_boundaries_are_aligned() {
+        let l = v1(4 * 1024 * KIB + 1);
+        let sealed = 256 * KIB + 16;
+        let seg0 = l.held_segment_len(0).expect("segment");
+        assert!(l.held_range_is_aligned(0, &(0..seg0)));
+        assert!(l.held_range_is_aligned(0, &(sealed..3 * sealed)));
+        assert!(l.held_range_is_aligned(0, &(15 * sealed..seg0)));
+        assert!(!l.held_range_is_aligned(0, &(0..0)));
+        assert!(!l.held_range_is_aligned(0, &(1..sealed)));
+        assert!(!l.held_range_is_aligned(0, &(0..sealed - 1)));
+        assert!(!l.held_range_is_aligned(0, &(0..seg0 + 1)));
+        assert!(!l.held_range_is_aligned(0, &(0..seg0 + sealed)));
+        assert!(l.held_range_is_aligned(1, &(0..17)));
+        assert!(!l.held_range_is_aligned(1, &(0..16)));
+        assert!(!l.held_range_is_aligned(2, &(0..17)));
+        assert_eq!(l.held_leaf_range(16), Some((1, 0..17)));
     }
 
     #[test]

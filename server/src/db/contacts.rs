@@ -69,6 +69,27 @@ pub async fn connected_contacts_of(
     connected_rows(&mut conn, device, None).await
 }
 
+/// `devices.id` of `me`'s connected contact whose device key is `key`, or `None` when
+/// there is none: unknown key, released device, one-sided add, or a stranger all look
+/// the same. One indexed query either way (presence lookups must not reveal more).
+pub async fn connected_contact_by_key(
+    db: &PgPool,
+    me: i64,
+    key: &DeviceKey,
+) -> Result<Option<i64>, ApiErr> {
+    Ok(sqlx::query_scalar(
+        "SELECT d.id FROM devices d
+         JOIN contact_edges e ON e.from_device = $1 AND e.to_device = d.id
+         JOIN contact_edges r ON r.from_device = d.id AND r.to_device = $1
+         JOIN devices m ON m.id = $1 AND m.released_at IS NULL
+         WHERE d.device_key = $2 AND d.released_at IS NULL",
+    )
+    .bind(me)
+    .bind(key.as_bytes().as_slice())
+    .fetch_optional(db)
+    .await?)
+}
+
 /// The caller's connected contacts and their own waiting adds (username only).
 pub async fn list(db: &PgPool, me: i64) -> Result<ContactList, ApiErr> {
     let mut conn = db.acquire().await?;

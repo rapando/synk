@@ -124,6 +124,12 @@ pub struct Hello {
     /// Optional capabilities (for example `"zstd"`). Unknown names are ignored.
     #[serde(default)]
     pub features: Vec<String>,
+    /// Random value chosen when the sending process started (0 = not stated). A new
+    /// connection whose `Hello` carries a different non-zero value than the session
+    /// already held with that device comes from a restarted peer: the old connection
+    /// is dead and the new one replaces it (`docs/PROTOCOL.md` §4.1).
+    #[serde(default)]
+    pub instance: u64,
 }
 
 /// One file in an [`Offer`].
@@ -326,6 +332,8 @@ pub enum ErrorCode {
     VerificationFailed,
     /// Temporary overload; try again later.
     Busy,
+    /// A person paused the transfer on the device reporting this.
+    Paused,
     /// Unexpected internal failure.
     Internal,
     /// A code this version does not know.
@@ -353,6 +361,7 @@ impl ErrorCode {
             ErrorCode::StorageFull
             | ErrorCode::SourceUnavailable
             | ErrorCode::Busy
+            | ErrorCode::Paused
             | ErrorCode::Internal
             | ErrorCode::Unknown => Disposition::Pause,
             ErrorCode::BadCertificate | ErrorCode::NotContact => Disposition::Block,
@@ -583,6 +592,7 @@ mod tests {
         assert_eq!(ErrorCode::SourceChanged.disposition(), Disposition::Fail);
         assert_eq!(ErrorCode::BadCertificate.disposition(), Disposition::Block);
         assert_eq!(ErrorCode::Unknown.disposition(), Disposition::Pause);
+        assert_eq!(ErrorCode::Paused.disposition(), Disposition::Pause);
     }
 
     #[test]

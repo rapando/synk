@@ -14,6 +14,10 @@
 //! - [`db`]: one module per table group, runtime-checked queries;
 //! - [`routes`]: one module per API area;
 //! - [`jobs`]: background maintenance.
+//! - [`holds`], [`storage`]: the hold store (task 9): notifier hook, sweeper, and
+//!   object storage (S3-compatible or local directory).
+//! - [`relay`], [`presence`], [`events`]: the in-process iroh relay with device-key
+//!   access, presence, and the server-event bus (task 8).
 
 pub mod auth;
 pub mod client_ip;
@@ -22,10 +26,15 @@ pub mod config;
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod events;
+pub mod holds;
 pub mod jobs;
+pub mod presence;
 pub mod rate_limit;
+pub mod relay;
 pub mod routes;
 pub mod state;
+pub mod storage;
 
 use std::future::Future;
 use std::net::SocketAddr;

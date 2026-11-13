@@ -1,5 +1,7 @@
-//! Nothing secret reaches the logs during register, login, rotation, contacts, and
-//! invites, even at TRACE level; usernames appear only at DEBUG or below.
+//! Nothing secret reaches the logs during register, login, rotation, contacts,
+//! invites, relay connections, presence, and events, even at TRACE level for our own
+//! crate (the iroh crates are held at WARN by `relay::cap_dependency_logs`, as in
+//! production); usernames appear only at DEBUG or below.
 //!
 //! Its own test binary: it installs a global subscriber (a thread-local one misses
 //! events whose callsite interest another test thread cached first).
@@ -8,6 +10,10 @@
 #[allow(dead_code)]
 mod support;
 
+#[path = "api/live.rs"]
+#[allow(dead_code)]
+mod live;
+
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -15,10 +21,12 @@ use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
 use reqwest::StatusCode;
 use synk_proto::api::{
     AcceptInviteResponse, AddContactRequest, AddContactResponse, ChallengeResponse,
-    CreateInviteResponse, InvitePreview, InviteTokenRequest, RotateCertRequest, SessionResponse,
+    CreateInviteResponse, InvitePreview, InviteTokenRequest, PROTOCOL_HEADER, PeerAddr,
+    PresenceResponse, PublishPresenceRequest, RotateCertRequest, ServerEvent, SessionResponse,
     paths,
 };
 use synk_proto::identity::rotation_proof_bytes;
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
 
 use support::TestDevice;
@@ -51,12 +59,14 @@ async fn register_login_rotate_logs_nothing_secret() {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
-        .with_max_level(tracing::Level::TRACE)
+        .with_env_filter(synk_server::relay::cap_dependency_logs(EnvFilter::new(
+            "trace",
+        )))
         .with_ansi(false)
         .finish();
     tracing::subscriber::set_global_default(subscriber).expect("only test in this binary");
 
-    let srv = server!();
+    let srv = server!(live::tls_relay);
     let mut dev = TestDevice::new();
     let name = "logwatcher";
 
@@ -136,6 +146,45 @@ async fn register_login_rotate_logs_nothing_secret() {
         .await
         .ok::<AddContactResponse>();
 
+    // Relay, presence, and events (task 8): the peer comes online, publishes an
+    // address, the other side looks it up and listens; a stranger is refused.
+    let relay = live::TestRelay::start(&srv).await;
+    let (mut events, _) = live::EventClient::connect_ok(&srv, &login.session).await;
+    let ep = relay.endpoint(peer.transport_seed()).await;
+    live::wait_online(&ep).await;
+    assert!(matches!(
+        events.event().await,
+        ServerEvent::ContactOnline { .. }
+    ));
+    let addr = PeerAddr {
+        transport_key: peer.transport_key(),
+        relay_url: Some(relay.url.clone()),
+        direct_addrs: vec!["192.0.2.33:4433".into()],
+    };
+    let put = srv
+        .http
+        .put(format!("{}{}", srv.base, paths::PRESENCE))
+        .header(PROTOCOL_HEADER, "1")
+        .bearer_auth(peer_reg.session.to_base64())
+        .json(&PublishPresenceRequest { addr: addr.clone() })
+        .send()
+        .await
+        .expect("publish");
+    assert_eq!(put.status(), StatusCode::NO_CONTENT);
+    let presence_path =
+        paths::CONTACT_PRESENCE.replace("{device_key}", &peer.device_key().to_base64());
+    let seen: PresenceResponse = srv.get(&presence_path, &login.session).await.ok();
+    assert_eq!(seen.addr, Some(addr));
+    let stranger_seed = live::stranger_seed();
+    let stranger = relay.endpoint(stranger_seed).await;
+    live::wait_denied(&stranger).await;
+    ep.close().await;
+    assert!(matches!(
+        events.event().await,
+        ServerEvent::ContactOnline { .. } | ServerEvent::ContactOffline { .. }
+    ));
+    let stranger_key = iroh::SecretKey::from_bytes(&stranger_seed).public();
+
     let text = String::from_utf8(
         capture
             .0
@@ -147,6 +196,14 @@ async fn register_login_rotate_logs_nothing_secret() {
     assert!(text.contains("device registered"), "logs captured:\n{text}");
     assert!(text.contains("logged in"), "logs captured:\n{text}");
     assert!(text.contains("invite accepted"), "logs captured:\n{text}");
+    assert!(
+        text.contains("relay connection admitted"),
+        "logs captured:\n{text}"
+    );
+    assert!(
+        text.contains("event connection opened"),
+        "logs captured:\n{text}"
+    );
 
     let mut secrets: Vec<(&str, Vec<u8>)> = vec![
         ("device key", dev.device_key().0.to_vec()),
@@ -169,6 +226,8 @@ async fn register_login_rotate_logs_nothing_secret() {
         synk_server::db::invites::token_hash(&invite.token).to_vec(),
     ));
     secrets.push(("peer device key", peer.device_key().0.to_vec()));
+    secrets.push(("peer transport key", peer.transport_key().0.to_vec()));
+    secrets.push(("stranger transport key", stranger_key.as_bytes().to_vec()));
     secrets.push(("peer session", peer_reg.session.0.to_vec()));
     secrets.push((
         "session hash",

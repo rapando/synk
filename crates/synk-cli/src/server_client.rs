@@ -15,6 +15,9 @@ use synk_proto::api::{
     RegisterRequest, RemoveContactRequest, RotateCertRequest, SessionResponse, paths,
 };
 use synk_proto::ids::{InviteId, InviteToken, SessionToken};
+// Holds (task 9).
+use synk_proto::api::{CreateHoldRequest, HoldList, HoldStatus, OCTET_STREAM};
+use synk_proto::ids::HoldId;
 
 /// A failed call.
 #[derive(Debug)]
@@ -263,5 +266,278 @@ impl ServerClient {
         let req = InviteTokenRequest { token: *token };
         self.post_json(paths::INVITE_ACCEPT, Some(&req), Some(session))
             .await
+    }
+
+    // --- holds (task 9) ---
+
+    /// `POST /v1/holds`.
+    pub async fn create_hold(
+        &self,
+        session: &SessionToken,
+        req: &CreateHoldRequest,
+    ) -> Result<HoldStatus, ClientError> {
+        self.post_json(paths::HOLDS, Some(req), Some(session)).await
+    }
+
+    /// `GET /v1/holds/{hold_id}`.
+    pub async fn hold_status(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+    ) -> Result<HoldStatus, ClientError> {
+        self.send::<(), _>(
+            reqwest::Method::GET,
+            &hold_path(paths::HOLD, id),
+            None,
+            Some(session),
+        )
+        .await?
+        .ok_or_else(|| ClientError::Http("empty response body".into()))
+    }
+
+    /// `GET /v1/holds?role=sender|receiver`.
+    pub async fn holds(&self, session: &SessionToken, role: &str) -> Result<HoldList, ClientError> {
+        let path = format!("{}?role={role}", paths::HOLDS);
+        self.send::<(), _>(reqwest::Method::GET, &path, None, Some(session))
+            .await?
+            .ok_or_else(|| ClientError::Http("empty response body".into()))
+    }
+
+    /// `POST /v1/holds/{hold_id}/complete`.
+    pub async fn complete_hold(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+    ) -> Result<HoldStatus, ClientError> {
+        self.post_json::<(), _>(&hold_path(paths::HOLD_COMPLETE, id), None, Some(session))
+            .await
+    }
+
+    /// `POST /v1/holds/{hold_id}/delivered` (204).
+    pub async fn hold_delivered(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+    ) -> Result<(), ClientError> {
+        self.post::<(), serde_json::Value>(
+            &hold_path(paths::HOLD_DELIVERED, id),
+            None,
+            Some(session),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE /v1/holds/{hold_id}` (204).
+    pub async fn cancel_hold(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+    ) -> Result<(), ClientError> {
+        self.send::<(), serde_json::Value>(
+            reqwest::Method::DELETE,
+            &hold_path(paths::HOLD, id),
+            None,
+            Some(session),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PUT` an opaque hold object (header, or segment `Some(index)`).
+    pub async fn put_hold_object(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+        segment: Option<u64>,
+        body: Vec<u8>,
+    ) -> Result<(), ClientError> {
+        let req = self
+            .raw(
+                reqwest::Method::PUT,
+                &hold_object_path(id, segment),
+                session,
+            )
+            .header(reqwest::header::CONTENT_TYPE, OCTET_STREAM)
+            .body(body);
+        Self::bytes_of(req).await.map(|_| ())
+    }
+
+    /// `GET` an opaque hold object (header, or segment `Some(index)`), optionally one
+    /// `Range` (`bytes=a-b`, at sealed-leaf boundaries).
+    pub async fn get_hold_object(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+        segment: Option<u64>,
+        range: Option<&str>,
+    ) -> Result<Vec<u8>, ClientError> {
+        let mut req = self.raw(
+            reqwest::Method::GET,
+            &hold_object_path(id, segment),
+            session,
+        );
+        if let Some(r) = range {
+            req = req.header(reqwest::header::RANGE, r);
+        }
+        Self::bytes_of(req).await
+    }
+
+    fn raw(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        session: &SessionToken,
+    ) -> reqwest::RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION.to_string())
+            .bearer_auth(session.to_base64())
+    }
+
+    async fn bytes_of(req: reqwest::RequestBuilder) -> Result<Vec<u8>, ClientError> {
+        let res = req
+            .send()
+            .await
+            .map_err(|e| ClientError::Http(e.without_url().to_string()))?;
+        let status = res.status();
+        let bytes = res
+            .bytes()
+            .await
+            .map_err(|e| ClientError::Http(e.without_url().to_string()))?;
+        if !status.is_success() {
+            let error = serde_json::from_slice(&bytes)
+                .map_err(|_| ClientError::Http(format!("{status} without an ApiError body")))?;
+            return Err(ClientError::Api {
+                status: status.as_u16(),
+                error,
+            });
+        }
+        Ok(bytes.to_vec())
+    }
+}
+
+/// `template` with `{hold_id}` filled in.
+fn hold_path(template: &str, id: &HoldId) -> String {
+    template.replace("{hold_id}", &id.to_base64())
+}
+
+/// The header (`None`) or segment path of a hold.
+fn hold_object_path(id: &HoldId, segment: Option<u64>) -> String {
+    match segment {
+        None => hold_path(paths::HOLD_HEADER, id),
+        Some(i) => hold_path(paths::HOLD_CHUNK, id).replace("{index}", &i.to_string()),
+    }
+}
+
+// --- presence and events (task 8) ---
+
+impl ServerClient {
+    /// `PUT /v1/presence` (204).
+    pub async fn publish_presence(
+        &self,
+        session: &SessionToken,
+        addr: &synk_proto::api::PeerAddr,
+    ) -> Result<(), ClientError> {
+        let req = synk_proto::api::PublishPresenceRequest { addr: addr.clone() };
+        self.send::<_, serde_json::Value>(
+            reqwest::Method::PUT,
+            paths::PRESENCE,
+            Some(&req),
+            Some(session),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `GET /v1/presence/{device_key}` (connected contacts only; 404 otherwise).
+    pub async fn presence(
+        &self,
+        session: &SessionToken,
+        device_key: &synk_proto::identity::DeviceKey,
+    ) -> Result<synk_proto::api::PresenceResponse, ClientError> {
+        let path = paths::CONTACT_PRESENCE.replace("{device_key}", &device_key.to_base64());
+        self.send::<(), _>(reqwest::Method::GET, &path, None, Some(session))
+            .await?
+            .ok_or_else(|| ClientError::Http("empty response body".into()))
+    }
+
+    /// Opens `GET /v1/events` (WebSocket; `ws://` or `wss://` from the base URL). The
+    /// session goes in the upgrade's `Authorization` header, never in the URL.
+    pub async fn events(&self, session: &SessionToken) -> Result<EventStream, ClientError> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        use tokio_tungstenite::tungstenite::http::HeaderValue;
+        let url = match self.base.split_once("://") {
+            Some(("https", rest)) => format!("wss://{rest}{}", paths::EVENTS),
+            Some(("http", rest)) => format!("ws://{rest}{}", paths::EVENTS),
+            _ => return Err(ClientError::Http("server URL must be http(s)".into())),
+        };
+        let mut req = url
+            .into_client_request()
+            .map_err(|e| ClientError::Http(e.to_string()))?;
+        let auth = HeaderValue::from_str(&format!("Bearer {}", session.to_base64()))
+            .map_err(|_| ClientError::Http("bad session".into()))?;
+        req.headers_mut().insert("authorization", auth);
+        req.headers_mut().insert(
+            PROTOCOL_HEADER,
+            HeaderValue::from_str(&PROTOCOL_VERSION.to_string())
+                .map_err(|_| ClientError::Http("bad protocol header".into()))?,
+        );
+        match tokio_tungstenite::connect_async(req).await {
+            Ok((ws, _)) => Ok(EventStream { ws }),
+            Err(tokio_tungstenite::tungstenite::Error::Http(res)) => {
+                let status = res.status().as_u16();
+                let error = res
+                    .body()
+                    .as_deref()
+                    .and_then(|b| serde_json::from_slice(b).ok())
+                    .ok_or_else(|| {
+                        ClientError::Http(format!("{status} without an ApiError body"))
+                    })?;
+                Err(ClientError::Api { status, error })
+            }
+            Err(e) => Err(ClientError::Http(e.to_string())),
+        }
+    }
+}
+
+/// One frame of the event stream.
+#[derive(Debug)]
+pub enum EventFrame {
+    /// A server event.
+    Event(Box<synk_proto::api::ServerEvent>),
+    /// The server closed the stream with this code and reason (see
+    /// `synk_proto::api::event_close`).
+    Closed(Option<(u16, String)>),
+}
+
+/// An open `/v1/events` WebSocket.
+#[derive(Debug)]
+pub struct EventStream {
+    ws: tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+}
+
+impl EventStream {
+    /// The next event or the close; `None` once the connection is gone.
+    pub async fn next(&mut self) -> Option<Result<EventFrame, ClientError>> {
+        use futures_util::StreamExt as _;
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            return match self.ws.next().await? {
+                Ok(Message::Text(text)) => Some(
+                    serde_json::from_str(text.as_str())
+                        .map(|e| EventFrame::Event(Box::new(e)))
+                        .map_err(|e| ClientError::Http(format!("bad event: {e}"))),
+                ),
+                Ok(Message::Close(frame)) => Some(Ok(EventFrame::Closed(
+                    frame.map(|f| (u16::from(f.code), f.reason.as_str().to_owned())),
+                ))),
+                // Pings are answered by the WebSocket layer.
+                Ok(_) => continue,
+                Err(e) => Some(Err(ClientError::Http(e.to_string()))),
+            };
+        }
     }
 }

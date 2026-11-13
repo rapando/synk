@@ -119,7 +119,7 @@ pub(super) async fn accept(
     match invites::accept(&state.db, &hash, authed.device_id, &me, state.now()).await? {
         Ok(Accepted::Connected(c)) => {
             tracing::info!(device_id = authed.device_id, "invite accepted");
-            on_connected(&state, authed.device_id, c.device_id);
+            on_connected(&state, authed.device_id, c.device_id).await;
             Ok(ApiJson(AcceptInviteResponse { contact: c.contact }))
         }
         Ok(Accepted::AlreadyConnected(c)) => {

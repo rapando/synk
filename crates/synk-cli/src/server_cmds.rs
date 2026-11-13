@@ -1,4 +1,4 @@
-//! `register`, `login`, `rotate`, `contacts`, and `invite` against a Synk server, with
+//! `register`, `login`, `rotate`, `contacts`, `invite`, and `hold` against a Synk server, with
 //! software keys kept in a local key directory. CLI and test use only: the app's device key lives in secure
 //! hardware (task 14); here it is a P-256 PKCS#8 file.
 //!
@@ -29,6 +29,10 @@ use synk_proto::ids::{InviteId, InviteToken, SessionToken};
 use synk_proto::username::Username;
 
 use crate::server_client::ServerClient;
+// Holds (task 9).
+use synk_proto::api::{CreateHoldRequest, HoldStatus};
+use synk_proto::chunking::LEAF_LOG2_V1;
+use synk_proto::ids::HoldId;
 
 /// Usage lines for `main`'s help text.
 pub const USAGE: &str = "  synk-cli register --server URL --keys DIR USERNAME
@@ -38,13 +42,33 @@ pub const USAGE: &str = "  synk-cli register --server URL --keys DIR USERNAME
   synk-cli contacts list --server URL --keys DIR
   synk-cli invite create|list --server URL --keys DIR
   synk-cli invite cancel --server URL --keys DIR INVITE_ID
-  synk-cli invite preview|accept --server URL --keys DIR TOKEN_OR_LINK";
+  synk-cli invite preview|accept --server URL --keys DIR TOKEN_OR_LINK
+  synk-cli hold create --server URL --keys DIR --to DEVICE_KEY --size N --header-len N
+  synk-cli hold put-header|get-header --server URL --keys DIR HOLD_ID FILE
+  synk-cli hold put-chunk --server URL --keys DIR HOLD_ID INDEX FILE
+  synk-cli hold get-chunk --server URL --keys DIR HOLD_ID INDEX FILE [--range bytes=A-B]
+  synk-cli hold status|complete|delivered|cancel --server URL --keys DIR HOLD_ID
+  synk-cli hold list --server URL --keys DIR sender|receiver
+      (opaque bytes from and to files; encryption is the engine's job)
+  synk-cli presence publish --server URL --keys DIR --relay URL [--seconds N]
+      (this device online on the relay with its address published, until stopped)
+  synk-cli presence get --server URL --keys DIR @USERNAME|DEVICE_KEY
+  synk-cli events --server URL --keys DIR [--count N]   (one JSON event per line)";
 
 /// True when `args[0]` is one of these commands.
 pub fn handles(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
-        Some("register" | "login" | "rotate" | "contacts" | "invite")
+        Some(
+            "register"
+                | "login"
+                | "rotate"
+                | "contacts"
+                | "invite"
+                | "hold"
+                | "presence"
+                | "events"
+        )
     )
 }
 
@@ -72,7 +96,9 @@ pub async fn run(args: &[String]) -> Result<()> {
         bail!("no command");
     };
     let mut rest = rest.to_vec();
-    let sub = if matches!(cmd.as_str(), "contacts" | "invite") && !rest.is_empty() {
+    let sub = if matches!(cmd.as_str(), "contacts" | "invite" | "hold" | "presence")
+        && !rest.is_empty()
+    {
         Some(rest.remove(0))
     } else {
         None
@@ -91,6 +117,9 @@ pub async fn run(args: &[String]) -> Result<()> {
         "rotate" if rest.is_empty() => rotate(&client, &keys).await,
         "contacts" => contacts(&client, &keys, sub.as_deref(), &rest).await,
         "invite" => invite(&client, &keys, sub.as_deref(), &rest).await,
+        "hold" => hold(&client, &keys, sub.as_deref(), rest).await,
+        "presence" => presence(&client, &keys, sub.as_deref(), rest).await,
+        "events" => events(&client, &keys, rest).await,
         _ => bail!("usage:\n{USAGE}"),
     }
 }
@@ -202,6 +231,113 @@ async fn invite(
         _ => bail!("usage:\n{USAGE}"),
     }
     Ok(())
+}
+
+/// `hold SUB` (task 9): drives the hold store with opaque bytes from and to files.
+async fn hold(
+    client: &ServerClient,
+    dir: &Path,
+    sub: Option<&str>,
+    mut rest: Vec<String>,
+) -> Result<()> {
+    let session = Keys::load(dir)?.load_session()?;
+    let id = |s: &str| HoldId::from_base64(s.trim()).context("invalid hold id");
+    let index = |s: &str| s.trim().parse::<u64>().context("invalid segment index");
+    match (sub, rest.as_slice()) {
+        (Some("create"), _) => {
+            let to = take(&mut rest, "--to")?.context("--to DEVICE_KEY is required")?;
+            let size = take(&mut rest, "--size")?.context("--size N is required")?;
+            let header_len =
+                take(&mut rest, "--header-len")?.context("--header-len N is required")?;
+            if !rest.is_empty() {
+                bail!("usage:\n{USAGE}");
+            }
+            let req = CreateHoldRequest {
+                receiver_device_key: DeviceKey::from_base64(to.trim())
+                    .context("invalid device key")?,
+                size: size.parse().context("invalid --size")?,
+                leaf_log2: LEAF_LOG2_V1,
+                header_len: header_len.parse().context("invalid --header-len")?,
+            };
+            let st = client.create_hold(&session, &req).await?;
+            print_hold(&st);
+        }
+        (Some("put-header"), [h, file]) => {
+            let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+            client
+                .put_hold_object(&session, &id(h)?, None, bytes)
+                .await?;
+            println!("header stored");
+        }
+        (Some("put-chunk"), [h, i, file]) => {
+            let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+            client
+                .put_hold_object(&session, &id(h)?, Some(index(i)?), bytes)
+                .await?;
+            println!("segment {} stored", index(i)?);
+        }
+        (Some("get-header"), [h, file]) => {
+            let bytes = client
+                .get_hold_object(&session, &id(h)?, None, None)
+                .await?;
+            std::fs::write(file, &bytes).with_context(|| format!("writing {file}"))?;
+            println!("header: {} bytes", bytes.len());
+        }
+        (Some("get-chunk"), _) => {
+            let range = take(&mut rest, "--range")?;
+            let [h, i, file] = rest.as_slice() else {
+                bail!("usage:\n{USAGE}");
+            };
+            let bytes = client
+                .get_hold_object(&session, &id(h)?, Some(index(i)?), range.as_deref())
+                .await?;
+            std::fs::write(file, &bytes).with_context(|| format!("writing {file}"))?;
+            println!("segment {}: {} bytes", index(i)?, bytes.len());
+        }
+        (Some("status"), [h]) => print_hold(&client.hold_status(&session, &id(h)?).await?),
+        (Some("complete"), [h]) => print_hold(&client.complete_hold(&session, &id(h)?).await?),
+        (Some("delivered"), [h]) => {
+            client.hold_delivered(&session, &id(h)?).await?;
+            println!("delivered");
+        }
+        (Some("cancel"), [h]) => {
+            client.cancel_hold(&session, &id(h)?).await?;
+            println!("cancelled");
+        }
+        (Some("list"), [role]) if matches!(role.as_str(), "sender" | "receiver") => {
+            let list = client.holds(&session, role).await?;
+            println!("holds: {}", list.holds.len());
+            for st in &list.holds {
+                print_hold(st);
+            }
+        }
+        _ => bail!("usage:\n{USAGE}"),
+    }
+    Ok(())
+}
+
+fn print_hold(st: &HoldStatus) {
+    println!("hold {}", st.hold_id.to_base64());
+    println!("  state {:?}", st.state);
+    println!("  size {} in {} segments", st.size, st.chunk_count);
+    println!(
+        "  uploaded {} of {}, header {}",
+        st.uploaded.count(),
+        st.chunk_count,
+        if st.header_uploaded { "yes" } else { "no" }
+    );
+    let missing = st.uploaded.missing(st.chunk_count);
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|r| format!("{}..{}", r.start, r.end))
+            .collect();
+        println!("  missing {}", list.join(", "));
+    }
+    println!("  receiver {}", st.receiver_device_key.to_base64());
+    if let Some(e) = st.expires_at {
+        println!("  expires at {e} (Unix seconds)");
+    }
 }
 
 /// A bare token, `synk://i/<token>`, or `https://<domain>/i/<token>`.
@@ -461,5 +597,172 @@ fn take(args: &mut Vec<String>, flag: &str) -> Result<Option<String>> {
             args.remove(i);
             Ok(Some(v))
         }
+    }
+}
+
+// --- presence and events (task 8) ---
+
+/// `presence publish|get` (task 8).
+async fn presence(
+    client: &ServerClient,
+    dir: &Path,
+    sub: Option<&str>,
+    mut rest: Vec<String>,
+) -> Result<()> {
+    let keys = Keys::load(dir)?;
+    let session = keys.load_session()?;
+    match sub {
+        Some("publish") => {
+            let relay = take(&mut rest, "--relay")?.context("--relay URL is required")?;
+            let seconds = take(&mut rest, "--seconds")?
+                .map(|s| s.parse::<u64>())
+                .transpose()
+                .context("invalid --seconds")?;
+            if !rest.is_empty() {
+                bail!("usage:\n{USAGE}");
+            }
+            go_online(client, &keys, &session, &relay, seconds).await
+        }
+        Some("get") => {
+            let [who] = rest.as_slice() else {
+                bail!("usage:\n{USAGE}");
+            };
+            let device_key = resolve_device(client, &session, who).await?;
+            let p = client.presence(&session, &device_key).await?;
+            if p.online {
+                println!("online");
+            } else {
+                println!("offline");
+            }
+            if let Some(addr) = &p.addr {
+                println!("  address {}", serde_json::to_string(addr)?);
+            }
+            Ok(())
+        }
+        _ => bail!("usage:\n{USAGE}"),
+    }
+}
+
+/// Connects an endpoint with this device's transport key to `relay` (the device is
+/// online while it stays connected), publishes the endpoint's address, and stays
+/// online for `seconds`, or until the process is stopped.
+async fn go_online(
+    client: &ServerClient,
+    keys: &Keys,
+    session: &SessionToken,
+    relay: &str,
+    seconds: Option<u64>,
+) -> Result<()> {
+    let generation = std::fs::read(keys.dir.join(CERT))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<DeviceCert>(&b).ok())
+        .map_or(1, |c| c.generation);
+    let signer = synk_core::SoftwareDeviceSigner::from_pkcs8(
+        &std::fs::read(keys.dir.join(DEVICE)).context("reading device.p8")?,
+    )?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let identity = synk_core::LocalIdentity::certify(
+        &signer,
+        synk_core::TransportSecret::from_bytes(keys.transport_seed()?),
+        &synk_core::HoldSecret::from_bytes(keys.hold_secret),
+        generation,
+        now,
+    )?;
+    let save_dir = std::env::temp_dir().join(format!("synk-cli-presence-{}", std::process::id()));
+    let mut cfg = synk_core::EngineConfig::new(
+        identity,
+        std::sync::Arc::new(synk_core::MemoryDirectory::new()),
+        save_dir.clone(),
+    );
+    cfg.relay_url = Some(relay.to_owned());
+    let (engine, _events) = synk_core::Engine::start(cfg).await?;
+    let addr = engine.addr();
+    client.publish_presence(session, &addr).await?;
+    println!("online through {relay}");
+    println!("published {}", serde_json::to_string(&addr)?);
+    match seconds {
+        Some(s) => tokio::time::sleep(std::time::Duration::from_secs(s)).await,
+        None => {
+            println!("stop the process to go offline");
+            std::future::pending::<()>().await;
+        }
+    }
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(&save_dir);
+    println!("offline");
+    Ok(())
+}
+
+/// A contact's device key from `@username` (via the contact list) or a base64url key.
+async fn resolve_device(
+    client: &ServerClient,
+    session: &SessionToken,
+    who: &str,
+) -> Result<DeviceKey> {
+    if let Ok(key) = DeviceKey::from_base64(who.trim()) {
+        return Ok(key);
+    }
+    let name = Username::parse(who.trim().trim_start_matches('@')).context("invalid username")?;
+    let list = client.contacts(session).await?;
+    list.contacts
+        .iter()
+        .find(|c| c.username == name)
+        .map(|c| c.device_key)
+        .with_context(|| format!("@{name} is not a connected contact"))
+}
+
+/// `events` (task 8): prints each server event as one JSON line until the server
+/// closes the stream, `--count N` events arrived, or the process is stopped.
+async fn events(client: &ServerClient, dir: &Path, mut rest: Vec<String>) -> Result<()> {
+    use crate::server_client::EventFrame;
+    let count = take(&mut rest, "--count")?
+        .map(|s| s.parse::<usize>())
+        .transpose()
+        .context("invalid --count")?;
+    if !rest.is_empty() {
+        bail!("usage:\n{USAGE}");
+    }
+    let session = Keys::load(dir)?.load_session()?;
+    let mut stream = client.events(&session).await?;
+    let mut seen = 0usize;
+    while let Some(frame) = stream.next().await {
+        match frame? {
+            EventFrame::Event(ev) => {
+                println!("{}", serde_json::to_string(&ev)?);
+                seen += 1;
+                if count.is_some_and(|c| seen >= c) {
+                    return Ok(());
+                }
+            }
+            EventFrame::Closed(Some((code, reason))) => {
+                println!("closed by the server: {code} {reason}");
+                return Ok(());
+            }
+            EventFrame::Closed(None) => {
+                println!("closed by the server");
+                return Ok(());
+            }
+        }
+    }
+    println!("connection lost");
+    Ok(())
+}
+
+impl Keys {
+    /// The Ed25519 seed inside `transport.p8` (ring's PKCS#8 v2 layout: a 16-byte
+    /// prefix, the 32-byte seed, then the public key), for the engine's endpoint.
+    fn transport_seed(&self) -> Result<[u8; 32]> {
+        let p = &self.transport_pkcs8;
+        let seed: [u8; 32] = p
+            .get(16..48)
+            .and_then(|s| s.try_into().ok())
+            .context("transport.p8 is not ring's Ed25519 PKCS#8 layout")?;
+        if p.len() < 32 || p[p.len() - 32..] != self.transport_key().0 {
+            bail!("transport.p8 is not ring's Ed25519 PKCS#8 layout");
+        }
+        Ok(seed)
     }
 }

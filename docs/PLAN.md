@@ -13,8 +13,8 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 5 | Engine compression and adaptive streams | careful | 4 | todo |
 | 6 | Server registry and login | medium | 2 | done |
 | 7 | Server contacts and invites | medium | 6 | done |
-| 8 | Server presence and relay | heavy | 6 | todo |
-| 9 | Server hold store | careful | 6 | todo |
+| 8 | Server presence and relay | heavy | 6 | done |
+| 9 | Server hold store | careful | 6 | done |
 | 10 | Engine held route and encryption | fable | 4, 9 | todo |
 | 11 | Network test harness | heavy | 4, 8 | todo |
 | 12 | FFI surface | careful | 4, 7 | todo |

@@ -27,6 +27,12 @@ flutter_rust_bridge = "=2.13.0"
 iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "fast-apple-datapath"] }
 # Relay server, same release train as iroh. Only the server (task 8) uses it.
 iroh-relay = { version = "=1.4.1", default-features = false, features = ["server"] }
+# The relay's endpoint id type, and a self-signed relay certificate for development
+# (both only in server/src/relay.rs).
+iroh-base = { version = "=1.4.1", default-features = false, features = ["key"] }
+rcgen = "0.14.10"
+# WebSocket client for the server-event stream (synk-cli, server tests).
+tokio-tungstenite = "0.29.0"
 
 # Wire encoding (synk-proto): CBOR for the peer protocol, JSON for the server API.
 serde = { version = "1.0.229", features = ["derive"] }
@@ -55,6 +61,11 @@ tower = "0.5.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 curve25519-dalek = "5.0.0"
+# Server hold store (task 9). object_store (Apache Arrow): S3-compatible client with
+# custom endpoint and path-style addressing; ring instead of aws-lc-rs, reqwest shared.
+object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "reqwest", "ring"] }
+bytes = "1.12.1"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 # Denied everywhere. Only synk-ffi's generated bridge module opts out, with a

@@ -51,6 +51,9 @@ pub mod paths {
     /// `GET /v1/presence/{device_key}` → [`super::PresenceResponse`] (contacts only).
     pub const CONTACT_PRESENCE: &str = "/v1/presence/{device_key}";
     /// `GET` WebSocket upgrade; server sends [`super::ServerEvent`] JSON text frames.
+    /// The session goes in the upgrade request's `Authorization: Bearer` header (never in
+    /// the URL); the first frame is [`super::ServerEvent::PresenceSnapshot`]. The server
+    /// closes with one of [`super::event_close`] when the client must act.
     pub const EVENTS: &str = "/v1/events";
     /// `POST` [`super::CreateHoldRequest`] → [`super::HoldStatus`];
     /// `GET ?role=receiver|sender` → [`super::HoldList`].
@@ -299,9 +302,23 @@ pub struct PresenceResponse {
     pub device_key: DeviceKey,
     /// Connected to the relay now.
     pub online: bool,
-    /// Last published address, when online.
+    /// When online: the last address the device published for its current transport key,
+    /// or, if it published none, its transport key and the server's relay URL.
     #[serde(default)]
     pub addr: Option<PeerAddr>,
+}
+
+/// WebSocket close codes the server uses on [`paths::EVENTS`] (application range).
+/// Any other close (network loss, 1001 on server shutdown): reconnect with backoff.
+pub mod event_close {
+    /// The session expired, was deleted, or the device was released: log in again,
+    /// then reconnect.
+    pub const SESSION_ENDED: u16 = 4001;
+    /// The client did not read its events fast enough and some were dropped: reconnect
+    /// at once (the new connection starts with a fresh snapshot).
+    pub const TOO_SLOW: u16 = 4008;
+    /// A newer event connection of the same device replaced this one: do not reconnect.
+    pub const REPLACED: u16 = 4009;
 }
 
 /// Server → client events on the WebSocket at [`paths::EVENTS`].
@@ -349,6 +366,15 @@ pub enum ServerEvent {
     HoldExpired {
         /// The hold.
         hold_id: HoldId,
+    },
+    /// First frame of every event connection: the presence of every connected contact
+    /// at that moment (offline ones too). The client replaces its presence cache with
+    /// it; later `ContactOnline` / `ContactOffline` events update it. Events missed while
+    /// disconnected are not replayed, so a client also re-reads `GET /v1/contacts`
+    /// after connecting.
+    PresenceSnapshot {
+        /// One entry per connected contact.
+        contacts: Vec<PresenceResponse>,
     },
     /// An event this version does not know.
     #[serde(other)]
@@ -484,4 +510,53 @@ pub struct ApiError {
     /// For `RateLimited`.
     #[serde(default)]
     pub retry_after_secs: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presence_snapshot_round_trips_and_is_tagged() {
+        let key = DeviceKey([4; 65]);
+        let snapshot = ServerEvent::PresenceSnapshot {
+            contacts: vec![
+                PresenceResponse {
+                    device_key: key,
+                    online: true,
+                    addr: Some(PeerAddr {
+                        transport_key: TransportKey([7; 32]),
+                        relay_url: Some("https://relay.example/".into()),
+                        direct_addrs: vec!["10.0.0.2:4433".into()],
+                    }),
+                },
+                PresenceResponse {
+                    device_key: key,
+                    online: false,
+                    addr: None,
+                },
+            ],
+        };
+        let text = serde_json::to_string(&snapshot).expect("encode");
+        assert!(text.starts_with(r#"{"type":"presence_snapshot","contacts":["#));
+        let back: ServerEvent = serde_json::from_str(&text).expect("decode");
+        assert_eq!(back, snapshot);
+        // An empty snapshot (no contacts) is valid too.
+        let empty: ServerEvent =
+            serde_json::from_str(r#"{"type":"presence_snapshot","contacts":[]}"#).expect("decode");
+        assert_eq!(empty, ServerEvent::PresenceSnapshot { contacts: vec![] });
+    }
+
+    #[test]
+    fn event_close_codes_are_in_the_application_range() {
+        for code in [
+            event_close::SESSION_ENDED,
+            event_close::TOO_SLOW,
+            event_close::REPLACED,
+        ] {
+            assert!((4000..5000).contains(&code));
+        }
+        assert_ne!(event_close::SESSION_ENDED, event_close::TOO_SLOW);
+        assert_ne!(event_close::TOO_SLOW, event_close::REPLACED);
+    }
 }

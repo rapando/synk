@@ -26,3 +26,6 @@ app/rust_builder/cargokit/build_tool/.dart_tool/
 app/rust_builder/android/build/
 *.apk
 *.aab
+# Server hold store objects in local development (SYNK_HOLD_STORAGE=fs, SYNK_HOLD_FS_ROOT)
+/data/
+/server/data/

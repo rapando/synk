@@ -3,9 +3,12 @@
 
 mod certs;
 mod contacts;
+mod events;
 mod health;
+mod holds;
 mod invites;
 mod login;
+mod presence;
 mod register;
 
 use std::time::Instant;
@@ -15,7 +18,7 @@ use axum::extract::{DefaultBodyLimit, MatchedPath, Request};
 use axum::http::HeaderValue;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use synk_proto::api::{PROTOCOL_HEADER, paths};
 use synk_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 
@@ -37,6 +40,23 @@ pub fn router(state: AppState) -> Router {
         .route(paths::INVITE, delete(invites::cancel))
         .route(paths::INVITE_PREVIEW, post(invites::preview))
         .route(paths::INVITE_ACCEPT, post(invites::accept))
+        // Hold store (task 9). Bodies are read by the handlers with exact-length limits.
+        .route(paths::HOLDS, get(holds::list).post(holds::create))
+        .route(paths::HOLD, get(holds::status).delete(holds::cancel))
+        .route(
+            paths::HOLD_HEADER,
+            get(holds::get_header).put(holds::put_header),
+        )
+        .route(
+            paths::HOLD_CHUNK,
+            get(holds::get_chunk).put(holds::put_chunk),
+        )
+        .route(paths::HOLD_COMPLETE, post(holds::complete))
+        .route(paths::HOLD_DELIVERED, post(holds::delivered))
+        // Presence and events (task 8).
+        .route(paths::PRESENCE, put(presence::publish))
+        .route(paths::CONTACT_PRESENCE, get(presence::get))
+        .route(paths::EVENTS, get(events::connect))
         .route_layer(from_fn(require_protocol_header))
         .route_layer(from_fn(log_request));
     let ops = Router::new()
