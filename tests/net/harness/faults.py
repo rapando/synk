@@ -162,12 +162,14 @@ def case5(topo: Topology, opts: FaultOptions, log_root: Path) -> dict:
 def case6(topo: Topology, opts: FaultOptions, log_root: Path) -> dict:
     if not opts.with_server:
         return _summary(6, "NOT RUN", "needs the server (relay); run without --no-server", [])
+    # Each "route" wait only counts lines printed after the previous step: the first
+    # route event is often Relayed (the relay answers first), then Direct.
     steps = [
         Step("mark", on_line=("receiver", r"route Direct"), timeout_s=60),
         Step("block-udp", at_fraction=0.15, interruption=True, timeout_s=600),
-        Step("mark", on_line=("receiver", r"route Relayed"), timeout_s=120),
+        Step("mark", on_line=("receiver", r"route Relayed"), timeout_s=120, params={"new": True}),
         Step("unblock-udp", after_s=10, interruption=True),
-        Step("mark", on_line=("receiver", r"route Direct"), timeout_s=180, params={"min_count": 2}),
+        Step("mark", on_line=("receiver", r"route Direct"), timeout_s=180, params={"new": True}),
     ]
     # Long enough for the direct path to be given up, a relayed phase, and the way back.
     secs6 = max(opts.secs * 6, 24.0)

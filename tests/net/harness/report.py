@@ -231,6 +231,11 @@ def compare(a: dict, b: dict, tolerance: float = 0.10) -> tuple[str, int]:
     for name, ok, cells in rows:
         lines.append("| " + " | ".join([name, ok] + cells) + " |")
     lines.append("")
+    few = [" / ".join(k[:3]) for k in sorted(set(ca) & set(cb)) if min(ca[k]["n"], cb[k]["n"]) < 3]
+    if few:
+        lines.append(f"Note: {len(few)} cell(s) have fewer than 3 runs on one side; the skill asks for "
+                     "medians of at least 3 before any claim.")
+        lines.append("")
     if gp_changes:
         lines.append(f"Mean goodput change over comparable cells: {statistics.mean(gp_changes):+.1%} "
                      f"({len(gp_changes)} cells); improvements flagged: {improvements}.")

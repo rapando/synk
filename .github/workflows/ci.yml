@@ -55,7 +55,7 @@ jobs:
           test -z "$(git status --porcelain)"
       - name: Dart format
         working-directory: app
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test test_native
       - name: flutter analyze
         working-directory: app
         run: flutter analyze

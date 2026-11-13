@@ -1,0 +1,1678 @@
+{
+  "environment": {
+    "cpuset": "0-3",
+    "timer_keeper": false
+  },
+  "kind": "faults",
+  "commit": "c0233c75432f04baca01144deb230a33b65a5115",
+  "tree": "807c5b3f3ac28e4b69d3674bbf4ef5b89b3e5903",
+  "image": "synk-net:c0233c75432f",
+  "image_src": "git HEAD",
+  "started_at": "2026-11-13T23:09:36Z",
+  "host": {
+    "platform": "Darwin arm64",
+    "docker": "29.8.1",
+    "kernel": "7.0.14-linuxkit",
+    "cpus": "8",
+    "mem_gib": 3.8
+  },
+  "tuning": {
+    "cli": "identity-file",
+    "engine": {
+      "lanes": 4,
+      "leaves_per_request": 4,
+      "pipeline_depth": 2,
+      "checkpoint_ms": 1000,
+      "note": "fixed: no tuning flags in this CLI"
+    },
+    "cli_env": {},
+    "send_args": [],
+    "recv_args": [],
+    "relay_rx_bytes_per_sec": "server default (8388608)",
+    "note": "timer keeper off to save battery (laptop on battery): 4g RTT about 67 ms instead of 60"
+  },
+  "profiles": {
+    "4g": {
+      "digest": "0204ecac2544",
+      "summary": "20 Mbit/s down / 5 up, 60 ms RTT, 1% loss (asymmetric)",
+      "down": "20 Mbit/s, +30 ms, \u00b15 ms, loss 1%",
+      "up": "5 Mbit/s, +30 ms, \u00b15 ms, loss 1%"
+    }
+  },
+  "options": {
+    "cases": [
+      2,
+      3,
+      5,
+      8,
+      6,
+      4,
+      7,
+      1
+    ],
+    "profile": "4g",
+    "secs": 4.0,
+    "drop_secs": 35.0
+  },
+  "faults": [
+    {
+      "case": 1,
+      "name": "connection dropped 10 times at random offsets",
+      "status": "PASS",
+      "detail": "10 outages of 35 s at 19%, 26%, 34%, 41%, 51%, 57%, 64%, 78%, 85%, 94% on 4g; resume after each: [1.41, 1.95, 36.44, 1.3, 37.02, 1.63, 0.52, 1.74, 2.09, 1.97]; ok",
+      "runs": [
+        {
+          "label": "fault1_drops",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 388.352,
+          "ttfb_s": 0.32,
+          "data_s": 388.032,
+          "goodput_mbit": 0.205,
+          "goodput_pct": 1.0,
+          "served_bytes": 42467328,
+          "unique_bytes": 9961472,
+          "resent_bytes": 32505856,
+          "scripted_interruptions": 10,
+          "receiver_pauses": 9,
+          "interruptions": 10,
+          "resent_bound_bytes": 83886080,
+          "wire_down_bytes": 12753014,
+          "wire_up_bytes": 478158,
+          "wire_ratio": 1.28,
+          "resumes": [
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.41
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.95
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 36.44
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.3
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 37.02
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.63
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 0.52
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.74
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 2.09
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "resume_s": 1.97
+            }
+          ],
+          "resume_s_max": 37.02,
+          "resume_s_median": 1.95,
+          "rss_send_mib": 26.17,
+          "cpu_send_s": 1.01,
+          "rss_recv_mib": 19.78,
+          "cpu_recv_s": 1.06,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612190.333314,
+                "duration": 35.021
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612230.163267,
+                "duration": 35.033
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612268.940479,
+                "duration": 35.023
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612304.080703,
+                "duration": 35.022
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612342.221409,
+                "duration": 35.026
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612377.614639,
+                "duration": 35.027
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612419.219396,
+                "duration": 35.035
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612455.525775,
+                "duration": 35.019
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612495.036488,
+                "duration": 35.028
+              }
+            },
+            {
+              "action": "outage",
+              "side": null,
+              "status": "done",
+              "result": {
+                "t_up": 1794612534.724921,
+                "duration": 35.03
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault1_drops"
+        }
+      ],
+      "resent_bytes": 32505856,
+      "resent_bound_bytes": 83886080,
+      "resume_s_max": 37.02,
+      "wall_s": 390.5
+    },
+    {
+      "case": 2,
+      "name": "sender killed (SIGKILL) mid-transfer, restarted",
+      "status": "PASS",
+      "detail": "sender killed at 48% on 4g; resume [0.68] s; ok",
+      "runs": [
+        {
+          "label": "fault2_kill-sender",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 32.23,
+          "ttfb_s": 0.306,
+          "data_s": 31.924,
+          "goodput_mbit": 2.496,
+          "goodput_pct": 12.5,
+          "served_bytes": 14155776,
+          "unique_bytes": 9961472,
+          "resent_bytes": 4194304,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 0,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10798141,
+          "wire_up_bytes": 279087,
+          "wire_ratio": 1.084,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "resume_s": 0.68
+            }
+          ],
+          "resume_s_max": 0.68,
+          "resume_s_median": 0.68,
+          "rss_send_mib": 21.46,
+          "cpu_send_s": 0.68,
+          "rss_recv_mib": 17.09,
+          "cpu_recv_s": 0.82,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 2,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "kill",
+              "side": "sender",
+              "status": "done"
+            },
+            {
+              "action": "restart",
+              "side": "sender",
+              "status": "done",
+              "result": {
+                "tag": "send-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault2_kill-sender"
+        }
+      ],
+      "resent_bytes": 4194304,
+      "resent_bound_bytes": 8388608,
+      "resume_s_max": 0.68,
+      "wall_s": 34.5
+    },
+    {
+      "case": 3,
+      "name": "receiver killed (SIGKILL) mid-transfer, restarted",
+      "status": "PASS",
+      "detail": "receiver killed at 54% on 4g; resume [0.57] s; ok",
+      "runs": [
+        {
+          "label": "fault3_kill-receiver",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 35.899,
+          "ttfb_s": 0.305,
+          "data_s": 35.594,
+          "goodput_mbit": 2.239,
+          "goodput_pct": 11.2,
+          "served_bytes": 13369344,
+          "unique_bytes": 9961472,
+          "resent_bytes": 3407872,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10646249,
+          "wire_up_bytes": 276742,
+          "wire_ratio": 1.069,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 0.57
+            }
+          ],
+          "resume_s_max": 0.57,
+          "resume_s_median": 0.57,
+          "rss_send_mib": 26.08,
+          "cpu_send_s": 0.89,
+          "rss_recv_mib": 16.08,
+          "cpu_recv_s": 0.86,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "kill",
+              "side": "receiver",
+              "status": "done"
+            },
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault3_kill-receiver"
+        }
+      ],
+      "resent_bytes": 3407872,
+      "resent_bound_bytes": 8388608,
+      "resume_s_max": 0.57,
+      "wall_s": 38.5
+    },
+    {
+      "case": 4,
+      "name": "process killed inside a resume-state write (each step, both sides)",
+      "status": "PASS",
+      "detail": "8 runs on 4g (9.5 MiB); all byte-identical",
+      "runs": [
+        {
+          "label": "fault4_receiver_temp-written",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 36.245,
+          "ttfb_s": 0.391,
+          "data_s": 35.854,
+          "goodput_mbit": 2.223,
+          "goodput_pct": 11.1,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10587354,
+          "wire_up_bytes": 275897,
+          "wire_ratio": 1.063,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 0.86
+            }
+          ],
+          "resume_s_max": 0.86,
+          "resume_s_median": 0.86,
+          "rss_send_mib": 25.9,
+          "cpu_send_s": 0.86,
+          "rss_recv_mib": 17.54,
+          "cpu_recv_s": 0.75,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_receiver_temp-written",
+          "crashed": true
+        },
+        {
+          "label": "fault4_receiver_temp-synced",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 31.391,
+          "ttfb_s": 0.331,
+          "data_s": 31.061,
+          "goodput_mbit": 2.566,
+          "goodput_pct": 12.8,
+          "served_bytes": 16252928,
+          "unique_bytes": 9961472,
+          "resent_bytes": 6291456,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 11344785,
+          "wire_up_bytes": 298420,
+          "wire_ratio": 1.139,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 0.68
+            }
+          ],
+          "resume_s_max": 0.68,
+          "resume_s_median": 0.68,
+          "rss_send_mib": 26.95,
+          "cpu_send_s": 0.62,
+          "rss_recv_mib": 18.01,
+          "cpu_recv_s": 0.67,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_receiver_temp-synced",
+          "crashed": true
+        },
+        {
+          "label": "fault4_receiver_renamed",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 38.051,
+          "ttfb_s": 0.331,
+          "data_s": 37.72,
+          "goodput_mbit": 2.113,
+          "goodput_pct": 10.6,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10617366,
+          "wire_up_bytes": 284964,
+          "wire_ratio": 1.066,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 0.7
+            }
+          ],
+          "resume_s_max": 0.7,
+          "resume_s_median": 0.7,
+          "rss_send_mib": 27.77,
+          "cpu_send_s": 0.87,
+          "rss_recv_mib": 18.17,
+          "cpu_recv_s": 0.78,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_receiver_renamed",
+          "crashed": true
+        },
+        {
+          "label": "fault4_receiver_dir-synced",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 36.785,
+          "ttfb_s": 0.359,
+          "data_s": 36.426,
+          "goodput_mbit": 2.188,
+          "goodput_pct": 10.9,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10652362,
+          "wire_up_bytes": 278753,
+          "wire_ratio": 1.069,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 1.75
+            }
+          ],
+          "resume_s_max": 1.75,
+          "resume_s_median": 1.75,
+          "rss_send_mib": 25.21,
+          "cpu_send_s": 0.7,
+          "rss_recv_mib": 18.04,
+          "cpu_recv_s": 0.8,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_receiver_dir-synced",
+          "crashed": true
+        },
+        {
+          "label": "fault4_sender_temp-written",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 34.878,
+          "ttfb_s": 0.344,
+          "data_s": 34.534,
+          "goodput_mbit": 2.308,
+          "goodput_pct": 11.5,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 0,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10676014,
+          "wire_up_bytes": 277356,
+          "wire_ratio": 1.072,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "resume_s": 0.88
+            }
+          ],
+          "resume_s_max": 0.88,
+          "resume_s_median": 0.88,
+          "rss_send_mib": 24.01,
+          "cpu_send_s": 0.7,
+          "rss_recv_mib": 16.77,
+          "cpu_recv_s": 0.77,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 2,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "status": "done",
+              "result": {
+                "tag": "send-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_sender_temp-written",
+          "crashed": true
+        },
+        {
+          "label": "fault4_sender_temp-synced",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 38.734,
+          "ttfb_s": 0.337,
+          "data_s": 38.398,
+          "goodput_mbit": 2.075,
+          "goodput_pct": 10.4,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 0,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10616088,
+          "wire_up_bytes": 275029,
+          "wire_ratio": 1.066,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "resume_s": 0.62
+            }
+          ],
+          "resume_s_max": 0.62,
+          "resume_s_median": 0.62,
+          "rss_send_mib": 22.08,
+          "cpu_send_s": 0.76,
+          "rss_recv_mib": 16.83,
+          "cpu_recv_s": 0.82,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 2,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "status": "done",
+              "result": {
+                "tag": "send-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_sender_temp-synced",
+          "crashed": true
+        },
+        {
+          "label": "fault4_sender_renamed",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 36.363,
+          "ttfb_s": 0.322,
+          "data_s": 36.041,
+          "goodput_mbit": 2.211,
+          "goodput_pct": 11.1,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 0,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10645739,
+          "wire_up_bytes": 275951,
+          "wire_ratio": 1.069,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "resume_s": 0.73
+            }
+          ],
+          "resume_s_max": 0.73,
+          "resume_s_median": 0.73,
+          "rss_send_mib": 21.84,
+          "cpu_send_s": 0.73,
+          "rss_recv_mib": 16.9,
+          "cpu_recv_s": 0.78,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 2,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "status": "done",
+              "result": {
+                "tag": "send-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_sender_renamed",
+          "crashed": true
+        },
+        {
+          "label": "fault4_sender_dir-synced",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 30.838,
+          "ttfb_s": 0.345,
+          "data_s": 30.493,
+          "goodput_mbit": 2.613,
+          "goodput_pct": 13.1,
+          "served_bytes": 15204352,
+          "unique_bytes": 9961472,
+          "resent_bytes": 5242880,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 0,
+          "interruptions": 1,
+          "resent_bound_bytes": 8388608,
+          "wire_down_bytes": 10771287,
+          "wire_up_bytes": 260579,
+          "wire_ratio": 1.081,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "resume_s": 0.64
+            }
+          ],
+          "resume_s_max": 0.64,
+          "resume_s_median": 0.64,
+          "rss_send_mib": 22.52,
+          "cpu_send_s": 0.68,
+          "rss_recv_mib": 17.09,
+          "cpu_recv_s": 0.75,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Offline)",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 2,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "restart",
+              "side": "sender",
+              "status": "done",
+              "result": {
+                "tag": "send-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault4_sender_dir-synced",
+          "crashed": true
+        }
+      ],
+      "resent_bytes": 42991616,
+      "resent_bound_bytes": 67108864,
+      "resume_s_max": 1.75,
+      "wall_s": 303.6
+    },
+    {
+      "case": 5,
+      "name": "one leaf corrupted in the partial file before resuming",
+      "status": "PASS",
+      "detail": "corrupted {'leaf': 10, 'file': 0, 'partial': '/work/out/data.bin.synkpart', 'progress': 5242880}; corrupted leaf sent again: True; ok",
+      "runs": [
+        {
+          "label": "fault5_corrupt",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "9.5 MiB",
+          "route": "direct",
+          "bytes": 9961472,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 39.808,
+          "ttfb_s": 0.378,
+          "data_s": 39.43,
+          "goodput_mbit": 2.021,
+          "goodput_pct": 10.1,
+          "served_bytes": 14417920,
+          "unique_bytes": 9961472,
+          "resent_bytes": 4456448,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 1,
+          "interruptions": 1,
+          "resent_bound_bytes": 8650752,
+          "corrupted_leaf_resent": true,
+          "wire_down_bytes": 11062197,
+          "wire_up_bytes": 291488,
+          "wire_ratio": 1.11,
+          "resumes": [
+            {
+              "action": "restart",
+              "side": "receiver",
+              "resume_s": 0.77
+            }
+          ],
+          "resume_s_max": 0.77,
+          "resume_s_median": 0.77,
+          "rss_send_mib": 26.06,
+          "cpu_send_s": 0.82,
+          "rss_recv_mib": 16.53,
+          "cpu_recv_s": 0.82,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Offline)",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 2
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "kill",
+              "side": "receiver",
+              "status": "done"
+            },
+            {
+              "action": "corrupt",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "leaf": 10,
+                "file": 0,
+                "partial": "/work/out/data.bin.synkpart",
+                "progress": 5242880
+              }
+            },
+            {
+              "action": "restart",
+              "side": "receiver",
+              "status": "done",
+              "result": {
+                "tag": "recv-2"
+              }
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault5_corrupt"
+        }
+      ],
+      "resent_bytes": 4456448,
+      "resent_bound_bytes": 8650752,
+      "resume_s_max": 0.77,
+      "wall_s": 42.3
+    },
+    {
+      "case": 6,
+      "name": "route change direct \u2192 relayed \u2192 direct",
+      "status": "PASS",
+      "detail": "receiver route events ['Direct', 'Relayed', 'Direct']; ok; route Relayed reported 15.1 s after UDP was blocked, Direct 1.0 s after unblocking (re-run at 02:29 after a harness fix: the first attempt counted the initial 'route Relayed' line printed before the first Direct, so it unblocked too early)",
+      "runs": [
+        {
+          "label": "fault6_route",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "57.2 MiB",
+          "route": "relay+direct",
+          "bytes": 59965440,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 240.927,
+          "ttfb_s": 3.652,
+          "data_s": 237.275,
+          "goodput_mbit": 2.022,
+          "goodput_pct": 10.1,
+          "served_bytes": 59965440,
+          "unique_bytes": 59965440,
+          "resent_bytes": 0,
+          "scripted_interruptions": 2,
+          "receiver_pauses": 0,
+          "interruptions": 2,
+          "resent_bound_bytes": 16777216,
+          "wire_down_bytes": 67313982,
+          "wire_up_bytes": 1715200,
+          "wire_ratio": 1.123,
+          "resumes": [
+            {
+              "action": "unblock-udp",
+              "side": null,
+              "resume_s": 0.36
+            }
+          ],
+          "resume_s_max": 0.36,
+          "resume_s_median": 0.36,
+          "rss_send_mib": 30.69,
+          "cpu_send_s": 4.71,
+          "rss_recv_mib": 22.84,
+          "cpu_recv_s": 4.39,
+          "routes": [
+            "Direct",
+            "Relayed",
+            "Direct",
+            "Relayed",
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct",
+            "Relayed",
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "mark",
+              "side": null,
+              "status": "done"
+            },
+            {
+              "action": "block-udp",
+              "side": null,
+              "status": "done"
+            },
+            {
+              "action": "mark",
+              "side": null,
+              "status": "done"
+            },
+            {
+              "action": "unblock-udp",
+              "side": null,
+              "status": "done"
+            },
+            {
+              "action": "mark",
+              "side": null,
+              "status": "done"
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head-case6/logs/fault6_route"
+        }
+      ],
+      "resent_bytes": 0,
+      "resent_bound_bytes": 16777216,
+      "resume_s_max": 0.36,
+      "wall_s": 247.1
+    },
+    {
+      "case": 7,
+      "name": "receiver offline mid-transfer, remainder through the hold store",
+      "status": "PENDING",
+      "detail": "needs the engine's held route (PLAN task 10, todo): the server hold store exists (task 9) but the engine never uploads to it, so there is nothing to drive yet",
+      "runs": [],
+      "wall_s": 0.0
+    },
+    {
+      "case": 8,
+      "name": "disk full on the receiver, resumes after space is freed",
+      "status": "PASS",
+      "detail": "receiver states ['Receiving', 'Paused(Error(StorageFull))', 'Receiving', 'Paused(Error(StorageFull))', 'Receiving', 'Saved']; sender states ['Sending', 'Paused(Error(StorageFull))', 'Sending', 'Paused(Error(StorageFull))', 'Sending', 'Delivered']; ok",
+      "runs": [
+        {
+          "label": "fault8_disk-full",
+          "profile": "4g",
+          "payload": "incompressible",
+          "payload_label": "24 MiB",
+          "route": "direct",
+          "bytes": 25165824,
+          "files": 1,
+          "outcome": "ok",
+          "errors": [],
+          "identical": true,
+          "verify": {
+            "identical": true,
+            "files_expected": 1,
+            "files_received": 1,
+            "mismatched": [],
+            "partials_left": 0,
+            "state_left": {
+              "sender": 0,
+              "receiver": 0
+            }
+          },
+          "capacity_mbit": 20.0,
+          "total_s": 98.463,
+          "ttfb_s": 0.339,
+          "data_s": 98.123,
+          "goodput_mbit": 2.052,
+          "goodput_pct": 10.3,
+          "served_bytes": 37748736,
+          "unique_bytes": 25165824,
+          "resent_bytes": 12582912,
+          "scripted_interruptions": 1,
+          "receiver_pauses": 2,
+          "interruptions": 2,
+          "resent_bound_bytes": 16777216,
+          "wire_down_bytes": 28735325,
+          "wire_up_bytes": 677737,
+          "wire_ratio": 1.142,
+          "resumes": [
+            {
+              "action": "free-disk",
+              "side": null,
+              "resume_s": 0.18
+            }
+          ],
+          "resume_s_max": 0.18,
+          "resume_s_median": 0.18,
+          "rss_send_mib": 26.84,
+          "cpu_send_s": 1.81,
+          "rss_recv_mib": 17.34,
+          "cpu_recv_s": 1.77,
+          "routes": [
+            "Direct"
+          ],
+          "routes_recv": [
+            "Direct"
+          ],
+          "states_send": [
+            "Sending",
+            "Paused(Error(StorageFull))",
+            "Sending",
+            "Paused(Error(StorageFull))",
+            "Sending",
+            "Delivered"
+          ],
+          "states_recv": [
+            "Receiving",
+            "Paused(Error(StorageFull))",
+            "Receiving",
+            "Paused(Error(StorageFull))",
+            "Receiving",
+            "Saved"
+          ],
+          "process_errors": [],
+          "final_exit": {
+            "sender": 0,
+            "receiver": 0
+          },
+          "launches": {
+            "sender": 1,
+            "receiver": 1
+          },
+          "timer_keeper": false,
+          "cli": "identity-file",
+          "ok": true,
+          "fail_reasons": [],
+          "steps": [
+            {
+              "action": "fill-disk",
+              "side": null,
+              "status": "done",
+              "result": {
+                "free_after": 3145728
+              }
+            },
+            {
+              "action": "mark",
+              "side": null,
+              "status": "done"
+            },
+            {
+              "action": "free-disk",
+              "side": null,
+              "status": "done"
+            }
+          ],
+          "log_dir": "tests/net/results/faults-head/logs/fault8_disk-full"
+        }
+      ],
+      "resent_bytes": 12582912,
+      "resent_bound_bytes": 16777216,
+      "resume_s_max": 0.18,
+      "wall_s": 100.6
+    }
+  ],
+  "finished_at": "2026-11-14T02:33:15+03:00",
+  "schema": 1,
+  "wall_s": 1161.8,
+  "notes": [
+    "Run with --timer-keeper off (laptop on battery): netem delays overshoot by 0-10 ms per hop, so 4g measured about 67 ms RTT instead of 60. Resume behaviour, not speed, is what these cases check."
+  ]
+}

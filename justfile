@@ -13,12 +13,12 @@ check: fmt-check lint test
 # Format Rust and Dart sources in place.
 fmt:
     cargo fmt --all
-    cd {{app}} && dart format lib test
+    cd {{app}} && dart format lib test test_native
 
 # Fail if anything is not formatted.
 fmt-check:
     cargo fmt --all -- --check
-    cd {{app}} && dart format --output=none --set-exit-if-changed lib test
+    cd {{app}} && dart format --output=none --set-exit-if-changed lib test test_native
 
 # Clippy (warnings are errors) and flutter analyze.
 lint:
@@ -70,6 +70,81 @@ test-link:
     SYNK_TEST_REQUIRE_DB=1 \
     SYNK_TEST_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
         cargo test -p synk-link-tests --locked
+
+# Held-route tests (task 10: upload for an offline receiver, download, expiry, quota,
+# cancel, route switches, a tampering store) against the real server with file hold
+# storage and a throwaway PostgreSQL container (needs Docker; fails rather than skips
+# when Docker is not running). `just test-held 10` runs the suite ten times.
+test-held runs="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! docker info >/dev/null 2>&1; then
+        echo "Docker is not running (start Docker Desktop: open -a Docker)." >&2
+        exit 1
+    fi
+    cid="$(docker run -d --rm --label synk-held-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
+    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
+    for _ in $(seq 1 180); do
+        docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    cargo test -p synk-link-tests --locked --test held --no-run
+    for run in $(seq 1 {{runs}}); do
+        echo "== held-route suite, run ${run} of {{runs}} =="
+        SYNK_TEST_REQUIRE_DB=1 \
+        SYNK_TEST_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
+            cargo test -p synk-link-tests --locked --test held
+    done
+
+# Two engines through the generated Dart bindings in one `flutter test` process, against
+# a real synk-server and PostgreSQL in Docker. Skips cleanly when Docker is not running.
+# App <-> engine integration test (task 12, app/test_native).
+test-app-engine:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! docker info >/dev/null 2>&1; then
+        echo "SKIPPED test-app-engine: Docker is not running (start Docker Desktop: open -a Docker)."
+        exit 0
+    fi
+    cargo build --locked -p synk-server -p synk_ffi
+    case "$(uname -s)" in Darwin) lib=libsynk_ffi.dylib ;; *) lib=libsynk_ffi.so ;; esac
+    lib="$PWD/target/debug/$lib"
+    work="$(mktemp -d)"
+    cid="$(docker run -d --rm --label synk-app-engine-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
+    spid=""
+    cleanup() {
+        [ -n "$spid" ] && kill "$spid" >/dev/null 2>&1 || true
+        docker rm -f "$cid" >/dev/null 2>&1 || true
+        rm -rf "$work"
+    }
+    trap cleanup EXIT
+    port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
+    for _ in $(seq 1 180); do
+        docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+    api="$(free_port)"
+    relay="$(free_port)"
+    SYNK_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
+    SYNK_LISTEN_ADDR="127.0.0.1:${api}" \
+    SYNK_RELAY_HTTP_ADDR="127.0.0.1:${relay}" \
+    SYNK_RELAY_PUBLIC_URL="http://127.0.0.1:${relay}" \
+    SYNK_HOLD_STORAGE=fs SYNK_HOLD_FS_ROOT="$work/holds" \
+    SYNK_RATE_REGISTER_CHALLENGE_PER_IP=100/min SYNK_RATE_REGISTER_PER_IP=100/min \
+        target/debug/synk-server >"$work/server.log" 2>&1 &
+    spid=$!
+    for _ in $(seq 1 120); do
+        curl -fsS "http://127.0.0.1:${api}/healthz" >/dev/null 2>&1 && break
+        kill -0 "$spid" 2>/dev/null || { cat "$work/server.log" >&2; exit 1; }
+        sleep 0.5
+    done
+    cd {{app}} && flutter test test_native \
+        --dart-define=SYNK_FFI_LIB="$lib" \
+        --dart-define=SYNK_TEST_SERVER="http://127.0.0.1:${api}" \
+        --dart-define=SYNK_TEST_RELAY="http://127.0.0.1:${relay}" \
+        || { echo "--- server log ---" >&2; tail -n 50 "$work/server.log" >&2; exit 1; }
 
 # Engine large-file test (multi-GB sparse file, release mode). Needs that much free
 # disk for the received copy; `SYNK_LARGE_TEST_GIB=1 just test-large` for 1 GiB.
@@ -137,7 +212,7 @@ net-compare a b *args:
 net-down:
     python3 tests/net/synknet.py down
 
-# Remove everything the harness created: topology, volumes, images, build cache.
+# Remove the harness topology, volumes, synk-net images, and its cargo cache mounts.
 net-clean:
     python3 tests/net/synknet.py clean
 

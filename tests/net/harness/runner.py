@@ -28,7 +28,7 @@ RELAY_CAP_BPS = 8 * 1024 * 1024 * 8
 @dataclass
 class Step:
     """A scripted change during a run. Exactly one trigger: `at_s` (seconds after the
-    sender started), `at_fraction` (of the payload bytes the sender has served),
+    sender started), `at_fraction` (of the payload bytes the receiver has verified),
     `after_s` (seconds after the previous step), `on_line` ((side, regex) in that side's
     current output), or `on_exit` (that side's process ended)."""
 
@@ -83,6 +83,7 @@ class Run:
         self.launches: dict[str, int] = {"sender": 0, "receiver": 0}
         self.errors: list[str] = []
         self.t0: float = 0.0  # host monotonic at sender launch
+        self.last_step_t: float = 0.0  # kernel time of the last step executed
         self.relay = RELAY_URL if plan.route in ("relayed", "relay+direct") else None
 
     # --- processes ---
@@ -153,6 +154,20 @@ class Run:
         except ValueError:
             return 0
 
+    def received_bytes(self) -> int:
+        """Bytes the receiver last reported as durably verified (its progress lines,
+        about once per second): where the transfer really is, whatever the sender has
+        already queued and whatever compression did."""
+        out = docker.sh(
+            RECEIVER,
+            f"cat {RUN_DIR}/recv-*.out 2>/dev/null | grep -o 'progress [0-9]*' | tail -1",
+            check=False,
+        )
+        try:
+            return int(out.split()[-1]) if out.strip() else 0
+        except ValueError:
+            return 0
+
     def _activity(self) -> tuple[int, int]:
         """Sizes of the serve logs and the receiver's output (grow while anything moves)."""
         a = docker.sh(SENDER, f"cat {RUN_DIR}/send-*.serve 2>/dev/null | wc -c", check=False)
@@ -162,11 +177,13 @@ class Run:
         except ValueError:
             return 0, 0
 
-    def _line_seen(self, side: str, pattern: str, min_count: int = 1) -> bool:
-        """`pattern` matched at least `min_count` lines of the side's outputs (all launches)."""
+    def _line_seen(self, side: str, pattern: str, min_count: int = 1, after_t: float = 0.0) -> bool:
+        """`pattern` matched at least `min_count` lines of the side's outputs (all
+        launches) stamped after kernel time `after_t`."""
         out = docker.sh(
             SIDES[side].container,
-            f"cat {RUN_DIR}/{'send' if side == 'sender' else 'recv'}-*.out 2>/dev/null | grep -cE '{pattern}'",
+            f"cat {RUN_DIR}/{'send' if side == 'sender' else 'recv'}-*.out 2>/dev/null "
+            f"| awk '$1 > {after_t:.6f}' | grep -cE '{pattern}'",
             check=False,
         )
         try:
@@ -183,9 +200,12 @@ class Run:
         if step.after_s is not None:
             return now - prev_t >= step.after_s
         if step.at_fraction is not None:
-            return self.served_bytes() >= step.at_fraction * self.files[0]
+            return self.received_bytes() >= step.at_fraction * self.files[0]
         if step.on_line is not None:
-            return self._line_seen(*step.on_line, min_count=int(step.params.get("min_count", 1)))
+            # `new`: only lines that appeared after the previous step ran.
+            after = self.last_step_t if step.params.get("new") else 0.0
+            return self._line_seen(*step.on_line, min_count=int(step.params.get("min_count", 1)),
+                                   after_t=after)
         if step.on_exit is not None:
             proc = self.procs.get(step.on_exit)
             return proc is None or proc.popen.poll() is not None
@@ -278,6 +298,7 @@ class Run:
         if p.route == "relayed":
             topo.block_udp(True)
         order = topo.sampler_start()
+        host0, vm0 = time.monotonic(), topo.now()
         if p.recv_out != OUT_DIR:
             docker.sh(RECEIVER, f"install -d -o synk -g synk {p.recv_out}")
         outcome = "ok"
@@ -303,6 +324,11 @@ class Run:
                 topo.block_udp(False)
             # Leave the link up for the next run / clean-up.
             topo.link(True)
+        # A host that slept pauses the VM, whose clock then jumps: the run's time stamps
+        # are not trustworthy (macOS monotonic time stops during sleep, the VM clock not).
+        drift = (topo.now() - vm0) - (time.monotonic() - host0)
+        if abs(drift) > 3:
+            self.errors.append(f"VM clock and host clock diverged by {drift:.0f} s (host sleep?): run invalid")
         verify = self._verify()
         self._collect()
         return metrics.compute(self, order, verify, outcome)
@@ -326,6 +352,8 @@ class Run:
                 trig_deadline = prev_t + st.timeout_s
                 if self._triggered(st, prev_t):
                     self._execute(st)
+                    if st.t is not None:
+                        self.last_step_t = st.t
                     if st.status == "pending":
                         st.status = "done"
                     prev_t = time.monotonic()

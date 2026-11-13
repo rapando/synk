@@ -1,0 +1,286 @@
+{
+  "started_at": "2026-11-13T21:33:38Z",
+  "host": {
+    "platform": "Darwin arm64",
+    "docker": "29.8.1",
+    "kernel": "7.0.14-linuxkit",
+    "cpus": "8",
+    "mem_gib": 3.8
+  },
+  "image": "synk-net:c0233c75432f",
+  "environment": {
+    "cpuset": "0-3",
+    "timer_keeper": true
+  },
+  "rows": [
+    {
+      "profile": "good-wifi",
+      "summary": "100 Mbit/s, 20 ms RTT, 0.1% loss",
+      "checks": [
+        {
+          "name": "rtt",
+          "ok": true,
+          "detail": "20.56 ms (expected 20.02)"
+        },
+        {
+          "name": "down rate",
+          "ok": true,
+          "detail": "98.896 Mbit/s on the wire (configured 100)"
+        },
+        {
+          "name": "down loss",
+          "ok": true,
+          "detail": "0.14% of 26045 packets (expected 0.10 \u00b1 0.15)"
+        },
+        {
+          "name": "down order",
+          "ok": true,
+          "detail": "0 of 26045 datagrams out of order"
+        },
+        {
+          "name": "up rate",
+          "ok": true,
+          "detail": "99.443 Mbit/s on the wire (configured 100)"
+        },
+        {
+          "name": "up loss",
+          "ok": true,
+          "detail": "0.12% of 26045 packets (expected 0.10 \u00b1 0.15)"
+        },
+        {
+          "name": "up order",
+          "ok": true,
+          "detail": "5 of 26045 datagrams out of order"
+        },
+        {
+          "name": "tcp reference",
+          "ok": true,
+          "detail": "one cubic TCP flow: 23.841 Mbit/s (info)"
+        }
+      ],
+      "rtt_expected_ms": 20.02,
+      "rtt_ms": 20.562,
+      "rtt_mdev_ms": 1.337,
+      "down_rate_cfg_mbit": 100.0,
+      "down_rate_mbit": 98.896,
+      "down_loss_cfg_pct": 0.1,
+      "down_loss_pct": 0.138,
+      "down_jitter_ms": 0.22,
+      "down_out_of_order": 0,
+      "up_rate_cfg_mbit": 100.0,
+      "up_rate_mbit": 99.443,
+      "up_loss_cfg_pct": 0.1,
+      "up_loss_pct": 0.122,
+      "up_jitter_ms": 0.3,
+      "up_out_of_order": 5,
+      "tcp_ref_mbit": 23.841,
+      "tcp_cc": "cubic",
+      "ok": true
+    },
+    {
+      "profile": "4g",
+      "summary": "20 Mbit/s down / 5 up, 60 ms RTT, 1% loss (asymmetric)",
+      "checks": [
+        {
+          "name": "rtt",
+          "ok": true,
+          "detail": "59.74 ms (expected 60.20)"
+        },
+        {
+          "name": "down rate",
+          "ok": true,
+          "detail": "19.117 Mbit/s on the wire (configured 20)"
+        },
+        {
+          "name": "down loss",
+          "ok": true,
+          "detail": "1.07% of 5210 packets (expected 1.00 \u00b1 0.55)"
+        },
+        {
+          "name": "down order",
+          "ok": true,
+          "detail": "0 of 5210 datagrams out of order"
+        },
+        {
+          "name": "up rate",
+          "ok": true,
+          "detail": "4.993 Mbit/s on the wire (configured 5)"
+        },
+        {
+          "name": "up loss",
+          "ok": true,
+          "detail": "0.76% of 1822 packets (expected 1.00 \u00b1 0.93)"
+        },
+        {
+          "name": "up order",
+          "ok": true,
+          "detail": "0 of 1822 datagrams out of order"
+        },
+        {
+          "name": "tcp reference",
+          "ok": true,
+          "detail": "one cubic TCP flow: 4.268 Mbit/s (info)"
+        }
+      ],
+      "rtt_expected_ms": 60.2,
+      "rtt_ms": 59.74,
+      "rtt_mdev_ms": 3.972,
+      "down_rate_cfg_mbit": 20.0,
+      "down_rate_mbit": 19.117,
+      "down_loss_cfg_pct": 1.0,
+      "down_loss_pct": 1.075,
+      "down_jitter_ms": 1.05,
+      "down_out_of_order": 0,
+      "up_rate_cfg_mbit": 5.0,
+      "up_rate_mbit": 4.993,
+      "up_loss_cfg_pct": 1.0,
+      "up_loss_pct": 0.762,
+      "up_jitter_ms": 2.96,
+      "up_out_of_order": 0,
+      "tcp_ref_mbit": 4.268,
+      "tcp_cc": "cubic",
+      "ok": true
+    },
+    {
+      "profile": "lossy-wifi",
+      "summary": "50 Mbit/s, 30 ms RTT, 8% bursty loss (Gilbert-Elliott)",
+      "checks": [
+        {
+          "name": "rtt",
+          "ok": true,
+          "detail": "30.32 ms (expected 30.03)"
+        },
+        {
+          "name": "down rate",
+          "ok": true,
+          "detail": "49.566 Mbit/s on the wire (configured 50)"
+        },
+        {
+          "name": "down loss",
+          "ok": true,
+          "detail": "7.02% of 13024 packets (expected 8.00 \u00b1 2.85)"
+        },
+        {
+          "name": "down order",
+          "ok": true,
+          "detail": "0 of 13024 datagrams out of order"
+        },
+        {
+          "name": "up rate",
+          "ok": true,
+          "detail": "49.805 Mbit/s on the wire (configured 50)"
+        },
+        {
+          "name": "up loss",
+          "ok": true,
+          "detail": "8.69% of 13022 packets (expected 8.00 \u00b1 2.85)"
+        },
+        {
+          "name": "up order",
+          "ok": true,
+          "detail": "1 of 13022 datagrams out of order"
+        },
+        {
+          "name": "tcp reference",
+          "ok": true,
+          "detail": "one cubic TCP flow: None Mbit/s (info)"
+        },
+        {
+          "name": "bursty loss",
+          "ok": true,
+          "detail": "mean run of lost pings 2.73 vs 1.20 for independent loss (round-trip loss 16.6%, 183 runs)"
+        }
+      ],
+      "rtt_expected_ms": 30.03,
+      "rtt_ms": 30.325,
+      "rtt_mdev_ms": 1.62,
+      "down_rate_cfg_mbit": 50.0,
+      "down_rate_mbit": 49.566,
+      "down_loss_cfg_pct": 8.0,
+      "down_loss_pct": 7.018,
+      "down_jitter_ms": 0.53,
+      "down_out_of_order": 0,
+      "up_rate_cfg_mbit": 50.0,
+      "up_rate_mbit": 49.805,
+      "up_loss_cfg_pct": 8.0,
+      "up_loss_pct": 8.695,
+      "up_jitter_ms": 0.46,
+      "up_out_of_order": 1,
+      "tcp_ref_mbit": null,
+      "tcp_cc": "cubic",
+      "ge_round_trip_loss_pct": 16.63,
+      "ge_mean_loss_run": 2.73,
+      "ok": true
+    },
+    {
+      "profile": "flapping",
+      "summary": "4g, link down 5 s every 30 s (resume stress)",
+      "checks": [
+        {
+          "name": "rtt",
+          "ok": true,
+          "detail": "60.47 ms (expected 60.20)"
+        },
+        {
+          "name": "down rate",
+          "ok": true,
+          "detail": "19.647 Mbit/s on the wire (configured 20)"
+        },
+        {
+          "name": "down loss",
+          "ok": true,
+          "detail": "1.09% of 5209 packets (expected 1.00 \u00b1 0.55)"
+        },
+        {
+          "name": "down order",
+          "ok": true,
+          "detail": "0 of 5209 datagrams out of order"
+        },
+        {
+          "name": "up rate",
+          "ok": true,
+          "detail": "4.953 Mbit/s on the wire (configured 5)"
+        },
+        {
+          "name": "up loss",
+          "ok": true,
+          "detail": "1.20% of 1823 packets (expected 1.00 \u00b1 0.93)"
+        },
+        {
+          "name": "up order",
+          "ok": true,
+          "detail": "1 of 1823 datagrams out of order"
+        },
+        {
+          "name": "tcp reference",
+          "ok": true,
+          "detail": "one cubic TCP flow: 2.813 Mbit/s (info)"
+        },
+        {
+          "name": "link-down",
+          "ok": true,
+          "detail": "replies stopped for 5.04 s (configured 5 s; commands 5.05 s apart); link back afterwards: True"
+        }
+      ],
+      "rtt_expected_ms": 60.2,
+      "rtt_ms": 60.468,
+      "rtt_mdev_ms": 3.933,
+      "down_rate_cfg_mbit": 20.0,
+      "down_rate_mbit": 19.647,
+      "down_loss_cfg_pct": 1.0,
+      "down_loss_pct": 1.094,
+      "down_jitter_ms": 1.15,
+      "down_out_of_order": 0,
+      "up_rate_cfg_mbit": 5.0,
+      "up_rate_mbit": 4.953,
+      "up_loss_cfg_pct": 1.0,
+      "up_loss_pct": 1.196,
+      "up_jitter_ms": 2.41,
+      "up_out_of_order": 1,
+      "tcp_ref_mbit": 2.813,
+      "tcp_cc": "cubic",
+      "outage_s": 5.04,
+      "ok": true
+    }
+  ]
+}

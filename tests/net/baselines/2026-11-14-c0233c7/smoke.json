@@ -1,0 +1,500 @@
+{
+  "environment": {
+    "cpuset": "0-3",
+    "timer_keeper": true
+  },
+  "kind": "smoke",
+  "commit": "c0233c75432f04baca01144deb230a33b65a5115",
+  "tree": "807c5b3f3ac28e4b69d3674bbf4ef5b89b3e5903",
+  "image": "synk-net:c0233c75432f",
+  "image_src": "git HEAD",
+  "started_at": "2026-11-13T21:54:38Z",
+  "host": {
+    "platform": "Darwin arm64",
+    "docker": "29.8.1",
+    "kernel": "7.0.14-linuxkit",
+    "cpus": "8",
+    "mem_gib": 3.8
+  },
+  "tuning": {
+    "cli": "identity-file",
+    "engine": {
+      "lanes": 4,
+      "leaves_per_request": 4,
+      "pipeline_depth": 2,
+      "checkpoint_ms": 1000,
+      "note": "fixed: no tuning flags in this CLI"
+    },
+    "cli_env": {},
+    "send_args": [],
+    "recv_args": [],
+    "relay_rx_bytes_per_sec": "server default (8388608)",
+    "note": ""
+  },
+  "profiles": {
+    "lan": {
+      "digest": "8379ed0e5178",
+      "summary": "baseline: unshaped container link, RTT < 1 ms, no loss",
+      "down": "unlimited",
+      "up": "unlimited"
+    },
+    "4g": {
+      "digest": "0204ecac2544",
+      "summary": "20 Mbit/s down / 5 up, 60 ms RTT, 1% loss (asymmetric)",
+      "down": "20 Mbit/s, +30 ms, \u00b15 ms, loss 1%",
+      "up": "5 Mbit/s, +30 ms, \u00b15 ms, loss 1%"
+    }
+  },
+  "options": {
+    "profiles": [
+      "lan",
+      "4g"
+    ],
+    "payloads": [
+      "incompressible"
+    ],
+    "routes": [
+      "direct",
+      "relayed"
+    ],
+    "runs": 1,
+    "scale": "1/128",
+    "max_secs": 20,
+    "data_direction": "down"
+  },
+  "runs": [
+    {
+      "label": "lan_incompressible_direct_run1",
+      "profile": "lan",
+      "payload": "incompressible",
+      "payload_label": "8 MiB",
+      "route": "direct",
+      "bytes": 8388608,
+      "files": 1,
+      "outcome": "ok",
+      "errors": [],
+      "identical": true,
+      "verify": {
+        "identical": true,
+        "files_expected": 1,
+        "files_received": 1,
+        "mismatched": [],
+        "partials_left": 0,
+        "state_left": {
+          "sender": 0,
+          "receiver": 0
+        }
+      },
+      "capacity_mbit": null,
+      "total_s": 0.207,
+      "ttfb_s": 0.07,
+      "data_s": 0.137,
+      "goodput_mbit": 489.985,
+      "served_bytes": 8388608,
+      "unique_bytes": 8388608,
+      "resent_bytes": 0,
+      "scripted_interruptions": 0,
+      "receiver_pauses": 0,
+      "interruptions": 0,
+      "resent_bound_bytes": 0,
+      "wire_down_bytes": 8844544,
+      "wire_up_bytes": 53101,
+      "wire_ratio": 1.054,
+      "resumes": [],
+      "rss_send_mib": 23.04,
+      "cpu_send_s": 0.09,
+      "rss_recv_mib": 16.65,
+      "cpu_recv_s": 0.12,
+      "routes": [
+        "Direct"
+      ],
+      "routes_recv": [
+        "Direct"
+      ],
+      "states_send": [
+        "Sending",
+        "Delivered"
+      ],
+      "states_recv": [
+        "Receiving",
+        "Saved"
+      ],
+      "process_errors": [],
+      "final_exit": {
+        "sender": 0,
+        "receiver": 0
+      },
+      "launches": {
+        "sender": 1,
+        "receiver": 1
+      },
+      "timer_keeper": false,
+      "cli": "identity-file",
+      "ok": true,
+      "fail_reasons": [],
+      "steps": [],
+      "log_dir": "tests/net/results/smoke-head/logs/lan_incompressible_direct_run1",
+      "run": 1,
+      "data_direction": "down",
+      "profile_digest": "8379ed0e5178",
+      "scale": "1/128",
+      "wall_s": 2.3
+    },
+    {
+      "label": "lan_incompressible_relayed_run1",
+      "profile": "lan",
+      "payload": "incompressible",
+      "payload_label": "8 MiB",
+      "route": "relayed",
+      "bytes": 8388608,
+      "files": 1,
+      "outcome": "ok",
+      "errors": [],
+      "identical": true,
+      "verify": {
+        "identical": true,
+        "files_expected": 1,
+        "files_received": 1,
+        "mismatched": [],
+        "partials_left": 0,
+        "state_left": {
+          "sender": 0,
+          "receiver": 0
+        }
+      },
+      "capacity_mbit": null,
+      "total_s": 3.198,
+      "ttfb_s": 3.076,
+      "data_s": 0.122,
+      "goodput_mbit": 552.122,
+      "served_bytes": 8388608,
+      "unique_bytes": 8388608,
+      "resent_bytes": 0,
+      "scripted_interruptions": 0,
+      "receiver_pauses": 0,
+      "interruptions": 0,
+      "resent_bound_bytes": 0,
+      "wire_down_bytes": 9101050,
+      "wire_up_bytes": 97396,
+      "wire_ratio": 1.085,
+      "resumes": [],
+      "rss_send_mib": 25.96,
+      "cpu_send_s": 0.14,
+      "rss_recv_mib": 22.53,
+      "cpu_recv_s": 0.15,
+      "routes": [
+        "Relayed"
+      ],
+      "routes_recv": [
+        "Relayed"
+      ],
+      "states_send": [
+        "Sending",
+        "Delivered"
+      ],
+      "states_recv": [
+        "Receiving",
+        "Saved"
+      ],
+      "process_errors": [],
+      "final_exit": {
+        "sender": 0,
+        "receiver": 0
+      },
+      "launches": {
+        "sender": 1,
+        "receiver": 1
+      },
+      "timer_keeper": false,
+      "cli": "identity-file",
+      "ok": true,
+      "fail_reasons": [],
+      "steps": [],
+      "log_dir": "tests/net/results/smoke-head/logs/lan_incompressible_relayed_run1",
+      "run": 1,
+      "data_direction": "down",
+      "profile_digest": "8379ed0e5178",
+      "scale": "1/128",
+      "wall_s": 8.7
+    },
+    {
+      "label": "4g_incompressible_direct_run1",
+      "profile": "4g",
+      "payload": "incompressible",
+      "payload_label": "8 MiB",
+      "route": "direct",
+      "bytes": 8388608,
+      "files": 1,
+      "outcome": "ok",
+      "errors": [],
+      "identical": true,
+      "verify": {
+        "identical": true,
+        "files_expected": 1,
+        "files_received": 1,
+        "mismatched": [],
+        "partials_left": 0,
+        "state_left": {
+          "sender": 0,
+          "receiver": 0
+        }
+      },
+      "capacity_mbit": 20.0,
+      "total_s": 31.19,
+      "ttfb_s": 0.528,
+      "data_s": 30.662,
+      "goodput_mbit": 2.189,
+      "goodput_pct": 10.9,
+      "served_bytes": 8388608,
+      "unique_bytes": 8388608,
+      "resent_bytes": 0,
+      "scripted_interruptions": 0,
+      "receiver_pauses": 0,
+      "interruptions": 0,
+      "resent_bound_bytes": 0,
+      "wire_down_bytes": 8847702,
+      "wire_up_bytes": 219354,
+      "wire_ratio": 1.055,
+      "resumes": [],
+      "rss_send_mib": 21.96,
+      "cpu_send_s": 0.96,
+      "rss_recv_mib": 16.65,
+      "cpu_recv_s": 0.9,
+      "routes": [
+        "Direct"
+      ],
+      "routes_recv": [
+        "Direct"
+      ],
+      "states_send": [
+        "Sending",
+        "Delivered"
+      ],
+      "states_recv": [
+        "Receiving",
+        "Saved"
+      ],
+      "process_errors": [],
+      "final_exit": {
+        "sender": 0,
+        "receiver": 0
+      },
+      "launches": {
+        "sender": 1,
+        "receiver": 1
+      },
+      "timer_keeper": true,
+      "cli": "identity-file",
+      "ok": true,
+      "fail_reasons": [],
+      "steps": [],
+      "log_dir": "tests/net/results/smoke-head/logs/4g_incompressible_direct_run1",
+      "run": 1,
+      "data_direction": "down",
+      "profile_digest": "0204ecac2544",
+      "scale": "1/128",
+      "wall_s": 34.4
+    },
+    {
+      "label": "4g_incompressible_relayed_run1",
+      "profile": "4g",
+      "payload": "incompressible",
+      "payload_label": "8 MiB",
+      "route": "relayed",
+      "bytes": 8388608,
+      "files": 1,
+      "outcome": "ok",
+      "errors": [],
+      "identical": true,
+      "verify": {
+        "identical": true,
+        "files_expected": 1,
+        "files_received": 1,
+        "mismatched": [],
+        "partials_left": 0,
+        "state_left": {
+          "sender": 0,
+          "receiver": 0
+        }
+      },
+      "capacity_mbit": 20.0,
+      "total_s": 19.184,
+      "ttfb_s": 3.615,
+      "data_s": 15.569,
+      "goodput_mbit": 4.31,
+      "goodput_pct": 21.6,
+      "served_bytes": 8388608,
+      "unique_bytes": 8388608,
+      "resent_bytes": 0,
+      "scripted_interruptions": 0,
+      "receiver_pauses": 0,
+      "interruptions": 0,
+      "resent_bound_bytes": 0,
+      "wire_down_bytes": 9040057,
+      "wire_up_bytes": 217851,
+      "wire_ratio": 1.078,
+      "resumes": [],
+      "rss_send_mib": 25.77,
+      "cpu_send_s": 0.39,
+      "rss_recv_mib": 18.96,
+      "cpu_recv_s": 0.54,
+      "routes": [
+        "Relayed"
+      ],
+      "routes_recv": [
+        "Relayed"
+      ],
+      "states_send": [
+        "Sending",
+        "Delivered"
+      ],
+      "states_recv": [
+        "Receiving",
+        "Saved"
+      ],
+      "process_errors": [],
+      "final_exit": {
+        "sender": 0,
+        "receiver": 0
+      },
+      "launches": {
+        "sender": 1,
+        "receiver": 1
+      },
+      "timer_keeper": true,
+      "cli": "identity-file",
+      "ok": true,
+      "fail_reasons": [],
+      "steps": [],
+      "log_dir": "tests/net/results/smoke-head/logs/4g_incompressible_relayed_run1",
+      "run": 1,
+      "data_direction": "down",
+      "profile_digest": "0204ecac2544",
+      "scale": "1/128",
+      "wall_s": 29.9
+    }
+  ],
+  "skipped": [],
+  "notes": [],
+  "finished_at": "2026-11-13T21:56:08Z",
+  "schema": 1,
+  "cells": [
+    {
+      "profile": "lan",
+      "payload": "incompressible",
+      "route": "direct",
+      "data_direction": "down",
+      "bytes": 8388608,
+      "payload_label": "8 MiB",
+      "files": 1,
+      "n": 1,
+      "ok": 1,
+      "profile_digest": "8379ed0e5178",
+      "capacity_mbit": null,
+      "fail_reasons": [],
+      "routes": [
+        "Direct"
+      ],
+      "goodput_mbit": 489.985,
+      "goodput_pct": null,
+      "ttfb_s": 0.07,
+      "total_s": 0.207,
+      "resent_bytes": 0,
+      "resume_s_max": null,
+      "rss_send_mib": 23.04,
+      "rss_recv_mib": 16.65,
+      "cpu_send_s": 0.09,
+      "cpu_recv_s": 0.12,
+      "wire_ratio": 1.054,
+      "compression_ratio": null
+    },
+    {
+      "profile": "lan",
+      "payload": "incompressible",
+      "route": "relayed",
+      "data_direction": "down",
+      "bytes": 8388608,
+      "payload_label": "8 MiB",
+      "files": 1,
+      "n": 1,
+      "ok": 1,
+      "profile_digest": "8379ed0e5178",
+      "capacity_mbit": null,
+      "fail_reasons": [],
+      "routes": [
+        "Relayed"
+      ],
+      "goodput_mbit": 552.122,
+      "goodput_pct": null,
+      "ttfb_s": 3.076,
+      "total_s": 3.198,
+      "resent_bytes": 0,
+      "resume_s_max": null,
+      "rss_send_mib": 25.96,
+      "rss_recv_mib": 22.53,
+      "cpu_send_s": 0.14,
+      "cpu_recv_s": 0.15,
+      "wire_ratio": 1.085,
+      "compression_ratio": null
+    },
+    {
+      "profile": "4g",
+      "payload": "incompressible",
+      "route": "direct",
+      "data_direction": "down",
+      "bytes": 8388608,
+      "payload_label": "8 MiB",
+      "files": 1,
+      "n": 1,
+      "ok": 1,
+      "profile_digest": "0204ecac2544",
+      "capacity_mbit": 20.0,
+      "fail_reasons": [],
+      "routes": [
+        "Direct"
+      ],
+      "goodput_mbit": 2.189,
+      "goodput_pct": 10.9,
+      "ttfb_s": 0.528,
+      "total_s": 31.19,
+      "resent_bytes": 0,
+      "resume_s_max": null,
+      "rss_send_mib": 21.96,
+      "rss_recv_mib": 16.65,
+      "cpu_send_s": 0.96,
+      "cpu_recv_s": 0.9,
+      "wire_ratio": 1.055,
+      "compression_ratio": null
+    },
+    {
+      "profile": "4g",
+      "payload": "incompressible",
+      "route": "relayed",
+      "data_direction": "down",
+      "bytes": 8388608,
+      "payload_label": "8 MiB",
+      "files": 1,
+      "n": 1,
+      "ok": 1,
+      "profile_digest": "0204ecac2544",
+      "capacity_mbit": 20.0,
+      "fail_reasons": [],
+      "routes": [
+        "Relayed"
+      ],
+      "goodput_mbit": 4.31,
+      "goodput_pct": 21.6,
+      "ttfb_s": 3.615,
+      "total_s": 19.184,
+      "resent_bytes": 0,
+      "resume_s_max": null,
+      "rss_send_mib": 25.77,
+      "rss_recv_mib": 18.96,
+      "cpu_send_s": 0.39,
+      "cpu_recv_s": 0.54,
+      "wire_ratio": 1.078,
+      "compression_ratio": null
+    }
+  ],
+  "wall_s": 89.2
+}

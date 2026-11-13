@@ -373,6 +373,22 @@ def cmd_clean(args) -> None:
     log("removed the harness's containers, networks, volumes, images, and cargo cache mounts")
 
 
+def keep_awake() -> None:
+    """macOS: no idle system sleep while the harness runs. A sleeping host pauses the
+    Docker VM, and the VM clock then jumps on wake: every time stamp across the sleep is
+    wrong (seen once: a laptop on battery slept 2.8 min in the middle of a run)."""
+    import os
+    import shutil
+    import subprocess
+
+    if sys.platform == "darwin" and shutil.which("caffeinate"):
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        batt = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
+        if "Battery Power" in batt:
+            log("warning: running on battery; long runs may not finish (the timer keeper keeps CPUs busy)")
+
+
 def common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--image", help="harness image (default: the last `build`)")
     p.add_argument("--build", action="store_true", help="build the image first if missing")
@@ -456,6 +472,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_clean)
 
     args = ap.parse_args()
+    if args.cmd in ("run", "smoke", "faults", "calibrate", "build", "up"):
+        keep_awake()
     if args.cmd == "smoke" and args.max_secs is None:
         args.max_secs = 20
     args.fn(args)

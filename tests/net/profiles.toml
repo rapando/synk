@@ -104,9 +104,10 @@ duration_s = 5
 summary = "good-wifi, then 4g mid-transfer with a new local address"
 base = "good-wifi"
 
-# At 40% of the payload the switching side's cellular interface gets its address and
-# the default route, then its Wi-Fi interface loses its address and goes down (make
-# before break, like a phone leaving Wi-Fi). The path from then on is shaped as `to`.
+# When the receiver has verified 40% of the payload, the switching side's cellular
+# interface gets its address and the default route, then its Wi-Fi interface loses its
+# address and goes down (make before break, like a phone leaving Wi-Fi). The path from
+# then on is shaped as `to`.
 # card_update: the runner rewrites that side's card with the new address, standing in
 # for the presence update the server will send after task 22 (the card file is the
 # CLI's presence stand-in today).
