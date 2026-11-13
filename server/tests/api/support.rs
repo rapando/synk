@@ -209,20 +209,24 @@ fn relaxed_limits() -> RateLimits {
 /// A hold event seen by [`RecordingNotifier`]: (`devices.id`, what, hold id).
 pub type HoldEvent = (i64, &'static str, synk_proto::ids::HoldId);
 
-/// Records every hold notification (task 9).
+/// Records every hold notification (task 9), then forwards it to the server's event
+/// bus as production does (so `/v1/events` clients see hold events too).
 #[derive(Debug, Default)]
-pub struct RecordingNotifier(pub Mutex<Vec<HoldEvent>>);
+pub struct RecordingNotifier {
+    seen: Mutex<Vec<HoldEvent>>,
+    forward: OnceLock<synk_server::events::Events>,
+}
 
 impl RecordingNotifier {
     pub fn events(&self) -> Vec<HoldEvent> {
-        self.0
+        self.seen
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
     fn push(&self, e: HoldEvent) {
-        self.0
+        self.seen
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(e);
@@ -232,12 +236,21 @@ impl RecordingNotifier {
 impl synk_server::holds::HoldNotifier for RecordingNotifier {
     fn hold_ready(&self, receiver: i64, hold: &synk_proto::api::HoldStatus) {
         self.push((receiver, "ready", hold.hold_id));
+        if let Some(bus) = self.forward.get() {
+            bus.hold_ready(receiver, hold);
+        }
     }
     fn hold_delivered(&self, sender: i64, id: synk_proto::ids::HoldId) {
         self.push((sender, "delivered", id));
+        if let Some(bus) = self.forward.get() {
+            bus.hold_delivered(sender, id);
+        }
     }
     fn hold_expired(&self, sender: i64, id: synk_proto::ids::HoldId) {
         self.push((sender, "expired", id));
+        if let Some(bus) = self.forward.get() {
+            bus.hold_expired(sender, id);
+        }
     }
 }
 
@@ -297,7 +310,15 @@ impl TestServer {
         let storage =
             storage.unwrap_or_else(|| Arc::new(synk_server::storage::FsStorage::new(&hold_root)));
         let notifier = Arc::new(RecordingNotifier::default());
-        let state = AppState::with_holds(config, pool, clock.clone(), storage, notifier.clone());
+        let recorder = notifier.clone();
+        let state =
+            AppState::with_hold_notifier(config, pool, clock.clone(), storage, move |events| {
+                recorder
+                    .forward
+                    .set(events.clone())
+                    .expect("notifier wired once");
+                recorder
+            });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");

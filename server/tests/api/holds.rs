@@ -1,6 +1,7 @@
 //! Hold store (task 9): upload, resume, complete, download (full and ranged), delivery,
 //! cancel, quotas (including racing creates), expiry on read and by the sweeper, idle
-//! uploads, released devices, notifications, a 64 MiB hold end to end, and one storage
+//! uploads, released devices, notifications (recorded, and delivered over the real
+//! `/v1/events` WebSocket), a 64 MiB hold end to end, and one storage
 //! contract suite run against the filesystem store and a real S3-compatible server
 //! (MinIO in Docker).
 
@@ -12,7 +13,8 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use reqwest::StatusCode;
 use synk_proto::api::{
-    ApiErrorCode, CreateHoldRequest, HoldList, HoldState, HoldStatus, PROTOCOL_HEADER, paths,
+    ApiErrorCode, CreateHoldRequest, HoldList, HoldState, HoldStatus, PROTOCOL_HEADER, ServerEvent,
+    paths,
 };
 use synk_proto::chunking::{LEAF_LOG2_V1, LeafLayout};
 use synk_proto::identity::DeviceKey;
@@ -24,6 +26,7 @@ use synk_server::storage::{
 };
 
 use crate::contacts::User;
+use crate::live::EventClient;
 use crate::server;
 use crate::support::{Resp, TestServer, docker, docker_available};
 
@@ -484,6 +487,74 @@ async fn uploads_are_checked() {
     srv.post(paths::HOLDS, Some(&req), Some(s.s()))
         .await
         .assert_err(StatusCode::BAD_REQUEST, ApiErrorCode::BadRequest);
+}
+
+/// A raw HTTP/1.1 `PUT` (reqwest always sends a length for a byte body): `body` is
+/// sent chunked when given, otherwise the request has no body and no length at all.
+/// Returns the response status.
+async fn put_without_length(
+    srv: &TestServer,
+    path: &str,
+    s: &SessionToken,
+    body: Option<&[u8]>,
+) -> u16 {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let addr = srv.base.trim_start_matches("http://");
+    let mut conn = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut req = format!(
+        "PUT {path} HTTP/1.1\r\nhost: {addr}\r\n{PROTOCOL_HEADER}: 1\r\n\
+         authorization: Bearer {}\r\nconnection: close\r\n",
+        s.to_base64()
+    )
+    .into_bytes();
+    match body {
+        Some(b) => {
+            req.extend_from_slice(b"transfer-encoding: chunked\r\n\r\n");
+            req.extend_from_slice(format!("{:x}\r\n", b.len()).as_bytes());
+            req.extend_from_slice(b);
+            req.extend_from_slice(b"\r\n0\r\n\r\n");
+        }
+        None => req.extend_from_slice(b"\r\n"),
+    }
+    conn.write_all(&req).await.expect("write");
+    let mut resp = Vec::new();
+    // The server answers 411 without reading the body and closes; take what arrives.
+    let _ = tokio::time::timeout(Duration::from_secs(15), conn.read_to_end(&mut resp)).await;
+    let head = String::from_utf8_lossy(&resp);
+    let line = head.lines().next().unwrap_or_default();
+    line.split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or_else(|| panic!("no HTTP status line in {head:?}"))
+}
+
+#[tokio::test]
+async fn uploads_without_content_length_are_refused_with_411() {
+    let srv = server!(long_sessions);
+    let (s, r) = pair(&srv).await;
+    let held = Held::new(15, 4 * MIB + 1);
+    let id = held.create_ok(&srv, &s, &r).await;
+
+    // Chunked transfer encoding (the right bytes, but no length up front).
+    let seg = held.segment(1);
+    let code = put_without_length(&srv, &chunk_path(&id, 1), s.s(), Some(&seg)).await;
+    assert_eq!(code, 411, "chunked segment");
+    let header = held.header();
+    let path = hold_path(paths::HOLD_HEADER, &id);
+    let code = put_without_length(&srv, &path, s.s(), Some(&header)).await;
+    assert_eq!(code, 411, "chunked header");
+    // No length and no body.
+    let code = put_without_length(&srv, &chunk_path(&id, 0), s.s(), None).await;
+    assert_eq!(code, 411, "no Content-Length");
+
+    // Nothing was stored, and the same bytes with a length are accepted.
+    assert!(objects(&srv, &id).await.is_empty());
+    let st: HoldStatus = status(&srv, &id, &s).await.ok();
+    assert!(st.uploaded.is_empty() && !st.header_uploaded);
+    assert_eq!(
+        held.put_segment(&srv, &id, 1, &s).await.status,
+        StatusCode::NO_CONTENT
+    );
 }
 
 #[tokio::test]
@@ -1125,4 +1196,101 @@ async fn s3_backed_server_round_trip() {
         StatusCode::NO_CONTENT
     );
     assert!(objects(&srv, &id).await.is_empty());
+}
+
+// --- hold events over `/v1/events` ---
+
+/// How long "nothing arrives" is watched for.
+const QUIET: Duration = Duration::from_millis(400);
+
+/// Sender, receiver, and an onlooker connected to both, each with an open event stream
+/// (opened after the contacts are made, so no contact events are pending).
+async fn listening_trio(srv: &TestServer) -> ([User; 3], [EventClient; 3]) {
+    let (s, r) = pair(srv).await;
+    let o = User::new(srv, "onlooker").await;
+    for name in ["sender", "receiver"] {
+        o.add_ok(srv, name).await;
+    }
+    s.add_ok(srv, "onlooker").await;
+    r.add_ok(srv, "onlooker").await;
+    let (es, _) = EventClient::connect_ok(srv, s.s()).await;
+    let (er, _) = EventClient::connect_ok(srv, r.s()).await;
+    let (eo, _) = EventClient::connect_ok(srv, o.s()).await;
+    ([s, r, o], [es, er, eo])
+}
+
+#[tokio::test]
+async fn ready_and_delivered_events_reach_only_the_right_device() {
+    let srv = server!(long_sessions);
+    let ([s, r, _o], [mut es, mut er, mut eo]) = listening_trio(&srv).await;
+    let held = Held::new(16, 5 * MIB);
+    let id = held.create_ok(&srv, &s, &r).await;
+
+    // Uploading tells nobody; completing tells the receiver.
+    held.put_header(&srv, &id, &s).await;
+    held.put_segment(&srv, &id, 0, &s).await;
+    er.quiet(QUIET).await;
+    held.put_segment(&srv, &id, 1, &s).await;
+    let st: HoldStatus = complete(&srv, &id, &s).await.ok();
+    assert_eq!(er.event().await, ServerEvent::HoldReady { hold: st });
+    es.quiet(QUIET).await;
+    eo.quiet(QUIET).await;
+    // Completing again tells nobody again.
+    complete(&srv, &id, &s).await.ok::<HoldStatus>();
+    er.quiet(QUIET).await;
+
+    // Confirmation tells the sender, once.
+    assert_eq!(
+        delivered(&srv, &id, &r).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(es.event().await, ServerEvent::HoldDelivered { hold_id: id });
+    assert_eq!(
+        delivered(&srv, &id, &r).await.status,
+        StatusCode::NO_CONTENT
+    );
+    es.quiet(QUIET).await;
+    er.quiet(QUIET).await;
+    eo.quiet(QUIET).await;
+}
+
+#[tokio::test]
+async fn expired_events_reach_only_the_sender() {
+    let srv = server!(long_sessions);
+    let ([s, r, _o], [mut es, mut er, mut eo]) = listening_trio(&srv).await;
+
+    // A completed hold passes 24 h unclaimed; the sweeper expires it.
+    let held = Held::new(17, 5 * MIB);
+    let ready = held.create_ok(&srv, &s, &r).await;
+    let st = held.upload_all(&srv, &ready, &s).await;
+    assert_eq!(er.event().await, ServerEvent::HoldReady { hold: st });
+    srv.clock.advance(DAY);
+    // Refused on read before the sweeper runs, but the event comes from the sweeper.
+    srv.get(&chunk_path(&ready, 0), r.s())
+        .await
+        .assert_err(StatusCode::GONE, ApiErrorCode::Expired);
+    es.quiet(QUIET).await;
+    let report = holds::sweep(&srv.state).await.expect("sweep");
+    assert_eq!(report.expired, 1);
+    assert_eq!(
+        es.event().await,
+        ServerEvent::HoldExpired { hold_id: ready }
+    );
+    // A second run (or another instance) tells nobody again.
+    assert_eq!(
+        holds::sweep(&srv.state).await.expect("sweep"),
+        holds::SweepReport::default()
+    );
+
+    // An incomplete upload left idle for 24 h is dropped.
+    let idle = held.create_ok(&srv, &s, &r).await;
+    held.put_segment(&srv, &idle, 0, &s).await;
+    srv.clock.advance(DAY);
+    let report = holds::sweep(&srv.state).await.expect("sweep");
+    assert_eq!(report.idle_dropped, 1);
+    assert_eq!(es.event().await, ServerEvent::HoldExpired { hold_id: idle });
+
+    es.quiet(QUIET).await;
+    er.quiet(QUIET).await;
+    eo.quiet(QUIET).await;
 }

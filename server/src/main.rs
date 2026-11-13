@@ -21,15 +21,14 @@ async fn main() -> Result<()> {
     );
 
     let pool = db::connect(&config).await?;
-    // Hold store (task 9): storage from SYNK_HOLD_STORAGE; events are a no-op until the
-    // event bus is wired in.
+    // Hold store (task 9): storage from SYNK_HOLD_STORAGE; hold events go to the same
+    // event bus that serves `/v1/events`.
     let hold_storage = synk_server::storage::from_config(&config.holds.storage)?;
     let state = AppState::with_holds(
         config.clone(),
         pool.clone(),
         Arc::new(SystemClock),
         hold_storage,
-        Arc::new(synk_server::holds::NoopHoldNotifier),
     );
     let jobs = jobs::spawn(state.clone());
     let hold_sweeper = synk_server::holds::spawn_sweeper(state.clone());

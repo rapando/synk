@@ -18,10 +18,10 @@ use crate::state::AppState;
 
 /// Who to tell when a hold changes. Every method has a no-op default.
 ///
-/// Wiring (after task 8): forward each call to the event bus as
-/// `publish_to(device_id, ServerEvent::HoldReady { hold })`,
-/// `ServerEvent::HoldDelivered { hold_id }`, and `ServerEvent::HoldExpired { hold_id }`.
-/// `device_id` is `devices.id`. Each call happens exactly once per transition (only the
+/// In the server this is [`crate::events::Events`] (the state's own bus, see
+/// [`AppState::with_holds`]), which publishes `ServerEvent::HoldReady { hold }`,
+/// `ServerEvent::HoldDelivered { hold_id }`, and `ServerEvent::HoldExpired { hold_id }`
+/// to the device's open `/v1/events` connections. `device_id` is `devices.id`. Each call happens exactly once per transition (only the
 /// request or sweeper instance whose compare-and-set made the change calls it), after
 /// the change is committed. Implementations must not block.
 pub trait HoldNotifier: Send + Sync + fmt::Debug + 'static {
@@ -42,7 +42,7 @@ pub trait HoldNotifier: Send + Sync + fmt::Debug + 'static {
     }
 }
 
-/// Tells nobody (the default until the event bus is wired).
+/// Tells nobody (for embedders and tests that do not want hold events).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoopHoldNotifier;
 
