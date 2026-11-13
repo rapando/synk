@@ -1,0 +1,650 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations_en.dart';
+
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of AppLocalizations
+/// returned by `AppLocalizations.of(context)`.
+///
+/// Applications need to include `AppLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/app_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: AppLocalizations.localizationsDelegates,
+///   supportedLocales: AppLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the AppLocalizations.supportedLocales
+/// property.
+abstract class AppLocalizations {
+  AppLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
+
+  static AppLocalizations of(BuildContext context) {
+    return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
+  }
+
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
+
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
+
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[Locale('en')];
+
+  /// No description provided for @appTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Synk'**
+  String get appTitle;
+
+  /// No description provided for @tabChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats'**
+  String get tabChats;
+
+  /// No description provided for @tabTransfers.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfers'**
+  String get tabTransfers;
+
+  /// No description provided for @tabYou.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get tabYou;
+
+  /// No description provided for @fileSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending'**
+  String get fileSending;
+
+  /// No description provided for @fileReceiving.
+  ///
+  /// In en, this message translates to:
+  /// **'Receiving'**
+  String get fileReceiving;
+
+  /// No description provided for @filePaused.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused'**
+  String get filePaused;
+
+  /// No description provided for @fileHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'Held · {hours} h left'**
+  String fileHeld(int hours);
+
+  /// No description provided for @fileDelivered.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivered'**
+  String get fileDelivered;
+
+  /// No description provided for @fileSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get fileSaved;
+
+  /// No description provided for @fileExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired'**
+  String get fileExpired;
+
+  /// No description provided for @fileFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get fileFailed;
+
+  /// No description provided for @fileProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total}'**
+  String fileProgress(String done, String total);
+
+  /// No description provided for @statusSeparator.
+  ///
+  /// In en, this message translates to:
+  /// **' · '**
+  String get statusSeparator;
+
+  /// No description provided for @timeLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{time} left'**
+  String timeLeft(String time);
+
+  /// No description provided for @percent.
+  ///
+  /// In en, this message translates to:
+  /// **'{n}%'**
+  String percent(int n);
+
+  /// No description provided for @sendAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Send again'**
+  String get sendAgain;
+
+  /// No description provided for @retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
+  /// No description provided for @pause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get pause;
+
+  /// No description provided for @resume.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume'**
+  String get resume;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @back.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// No description provided for @sizeBytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{value} B'**
+  String sizeBytes(String value);
+
+  /// No description provided for @sizeKilobytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{value} KB'**
+  String sizeKilobytes(String value);
+
+  /// No description provided for @sizeMegabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{value} MB'**
+  String sizeMegabytes(String value);
+
+  /// No description provided for @sizeGigabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{value} GB'**
+  String sizeGigabytes(String value);
+
+  /// No description provided for @durationSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} s'**
+  String durationSeconds(int n);
+
+  /// No description provided for @durationMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} min'**
+  String durationMinutes(int n);
+
+  /// No description provided for @durationHours.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} h'**
+  String durationHours(int n);
+
+  /// No description provided for @statusOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'Online'**
+  String get statusOnline;
+
+  /// No description provided for @statusOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get statusOffline;
+
+  /// No description provided for @statusWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting'**
+  String get statusWaiting;
+
+  /// No description provided for @routeDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get routeDirect;
+
+  /// No description provided for @routeRelayed.
+  ///
+  /// In en, this message translates to:
+  /// **'Relayed'**
+  String get routeRelayed;
+
+  /// No description provided for @connectionBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection. Transfers resume on their own.'**
+  String get connectionBanner;
+
+  /// No description provided for @composerHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to @{name}'**
+  String composerHint(String name);
+
+  /// No description provided for @attachFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Attach files'**
+  String get attachFiles;
+
+  /// No description provided for @send.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get send;
+
+  /// No description provided for @openGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Component gallery'**
+  String get openGallery;
+
+  /// No description provided for @galleryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Component gallery'**
+  String get galleryTitle;
+
+  /// No description provided for @galleryAvatars.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatars and status'**
+  String get galleryAvatars;
+
+  /// No description provided for @galleryRows.
+  ///
+  /// In en, this message translates to:
+  /// **'List rows'**
+  String get galleryRows;
+
+  /// No description provided for @galleryBubbles.
+  ///
+  /// In en, this message translates to:
+  /// **'File bubbles'**
+  String get galleryBubbles;
+
+  /// No description provided for @galleryProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress bars'**
+  String get galleryProgress;
+
+  /// No description provided for @galleryPills.
+  ///
+  /// In en, this message translates to:
+  /// **'Pills'**
+  String get galleryPills;
+
+  /// No description provided for @galleryButtons.
+  ///
+  /// In en, this message translates to:
+  /// **'Buttons'**
+  String get galleryButtons;
+
+  /// No description provided for @galleryFields.
+  ///
+  /// In en, this message translates to:
+  /// **'Text fields'**
+  String get galleryFields;
+
+  /// No description provided for @galleryToggles.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggles'**
+  String get galleryToggles;
+
+  /// No description provided for @galleryBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection banner'**
+  String get galleryBanner;
+
+  /// No description provided for @gallerySheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer details sheet'**
+  String get gallerySheet;
+
+  /// No description provided for @galleryComposer.
+  ///
+  /// In en, this message translates to:
+  /// **'Composer'**
+  String get galleryComposer;
+
+  /// No description provided for @galleryScaffoldPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Scaffold, phone width'**
+  String get galleryScaffoldPhone;
+
+  /// No description provided for @galleryScaffoldDesktop.
+  ///
+  /// In en, this message translates to:
+  /// **'Scaffold, desktop width'**
+  String get galleryScaffoldDesktop;
+
+  /// No description provided for @sampleMyDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'My devices'**
+  String get sampleMyDevices;
+
+  /// No description provided for @samplePeople.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get samplePeople;
+
+  /// No description provided for @sampleActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get sampleActive;
+
+  /// No description provided for @sampleUsernameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'@username'**
+  String get sampleUsernameHint;
+
+  /// No description provided for @sampleAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Available'**
+  String get sampleAvailable;
+
+  /// No description provided for @sampleAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get sampleAdd;
+
+  /// No description provided for @sampleShowCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Show code'**
+  String get sampleShowCode;
+
+  /// No description provided for @sampleContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue with fingerprint'**
+  String get sampleContinue;
+
+  /// No description provided for @sampleShareInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Share invite link'**
+  String get sampleShareInvite;
+
+  /// No description provided for @sampleMobileData.
+  ///
+  /// In en, this message translates to:
+  /// **'Use mobile data'**
+  String get sampleMobileData;
+
+  /// No description provided for @sampleMobileDataOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: wait for Wi-Fi'**
+  String get sampleMobileDataOff;
+
+  /// No description provided for @sampleCompress.
+  ///
+  /// In en, this message translates to:
+  /// **'Compress when it helps'**
+  String get sampleCompress;
+
+  /// No description provided for @sampleFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'From {name}'**
+  String sampleFrom(String name);
+
+  /// No description provided for @sampleTo.
+  ///
+  /// In en, this message translates to:
+  /// **'To {name}'**
+  String sampleTo(String name);
+
+  /// No description provided for @speed.
+  ///
+  /// In en, this message translates to:
+  /// **'{size}/s'**
+  String speed(String size);
+
+  /// No description provided for @sampleSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed'**
+  String get sampleSpeed;
+
+  /// No description provided for @sampleTimeLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Time left'**
+  String get sampleTimeLeft;
+
+  /// No description provided for @sampleRoute.
+  ///
+  /// In en, this message translates to:
+  /// **'Route'**
+  String get sampleRoute;
+
+  /// No description provided for @sampleCompression.
+  ///
+  /// In en, this message translates to:
+  /// **'Compression'**
+  String get sampleCompression;
+
+  /// No description provided for @sampleVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified'**
+  String get sampleVerified;
+
+  /// No description provided for @sampleSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get sampleSearch;
+
+  /// No description provided for @sampleAddPerson.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a person'**
+  String get sampleAddPerson;
+
+  /// No description provided for @sampleSaveDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Save a device'**
+  String get sampleSaveDevice;
+
+  /// No description provided for @sampleThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get sampleThisDevice;
+
+  /// No description provided for @sampleSaveTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Save files to'**
+  String get sampleSaveTo;
+
+  /// No description provided for @sampleSaveToValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloads / Synk'**
+  String get sampleSaveToValue;
+
+  /// No description provided for @sampleNow.
+  ///
+  /// In en, this message translates to:
+  /// **'now'**
+  String get sampleNow;
+
+  /// No description provided for @sampleDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done today'**
+  String get sampleDone;
+
+  /// No description provided for @galleryIcons.
+  ///
+  /// In en, this message translates to:
+  /// **'Icons'**
+  String get galleryIcons;
+
+  /// No description provided for @sampleSmaller.
+  ///
+  /// In en, this message translates to:
+  /// **'{n}% smaller'**
+  String sampleSmaller(int n);
+
+  /// No description provided for @sampleParts.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} parts'**
+  String sampleParts(int done, int total);
+
+  /// No description provided for @sampleWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi'**
+  String get sampleWifi;
+
+  /// No description provided for @sampleTimeToday.
+  ///
+  /// In en, this message translates to:
+  /// **'14:02'**
+  String get sampleTimeToday;
+
+  /// No description provided for @sampleTimeTuesday.
+  ///
+  /// In en, this message translates to:
+  /// **'Tue'**
+  String get sampleTimeTuesday;
+}
+
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
+  const _AppLocalizationsDelegate();
+
+  @override
+  Future<AppLocalizations> load(Locale locale) {
+    return SynchronousFuture<AppLocalizations>(lookupAppLocalizations(locale));
+  }
+
+  @override
+  bool isSupported(Locale locale) =>
+      <String>['en'].contains(locale.languageCode);
+
+  @override
+  bool shouldReload(_AppLocalizationsDelegate old) => false;
+}
+
+AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return AppLocalizationsEn();
+  }
+
+  throw FlutterError(
+    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
+}

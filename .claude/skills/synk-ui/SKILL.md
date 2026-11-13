@@ -29,13 +29,13 @@ The Stitch designs in `designs/` set the visual style. They are too crowded, so 
 | Transfer details | Bottom sheet (right-hand panel on desktop): percent, bytes, speed, time left, route, compression, verified parts, Pause/Cancel. |
 | Transfers | Active (with total speed), Waiting, Done today. Single Pause all / Resume all control. |
 | You | Username + QR code, saved devices, settings: mobile data, compression, save location. |
-| Desktop | Two columns: chat list left, conversation right, drag-and-drop to send. |
+| Desktop | Two columns: chat list left, conversation right, drag-and-drop to send. No tab bar: the sidebar's bottom holds two rows, a Transfers summary ("2 active · 94 MB/s", opens Transfers in the right pane) and a You row (avatar + @username, opens You in the right pane). |
 
 Dark theme only in v1. Files over 100 MB on mobile data ask once per send ("Send now" / "Wait for Wi-Fi"). The approved mockups are in the review artifact linked from SPEC §7.
 
 ## Tokens
 
-Define once in `app/lib/theme/` and reference by name; no literal colours, sizes, or font names in widgets.
+Define once in `app/lib/theme/` and reference by name; no literal colours, sizes, or font names in widgets. The values in `app/lib/theme/tokens.dart` are taken from the approved mockups (`docs/design/review-mockups.html`) and win over the list below where they differ.
 
 - Surfaces: canvas `#0B0F17`, surface-1 `#131B2E`, surface-2 `#1E293B`, divider `#334155`
 - Signal: cyan `#06B6D4`, blue `#3B82F6`, emerald `#10B981`, amber `#F59E0B`, rose `#F43F5E`

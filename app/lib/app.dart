@@ -1,8 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'components/components.dart';
 import 'engine/engine_repository.dart';
+import 'gallery/gallery_screen.dart';
+import 'l10n/app_localizations.dart';
+import 'theme/theme.dart';
 import 'theme/tokens.dart';
+import 'theme/typography.dart';
+
+const bool _openGallery = bool.fromEnvironment('SYNK_GALLERY');
 
 class SynkApp extends StatelessWidget {
   const SynkApp({super.key});
@@ -10,13 +18,21 @@ class SynkApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Synk',
+      onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: SynkColors.canvas,
-      ),
+      theme: buildSynkTheme(),
+      themeMode: ThemeMode.dark,
+      // English only: the app delegate plus MaterialApp's default English
+      // material and widgets localisations.
+      localizationsDelegates: const [AppLocalizations.delegate],
+      supportedLocales: AppLocalizations.supportedLocales,
       home: const HomeScreen(),
+      // Debug-only gallery route. `--dart-define=SYNK_GALLERY=true` opens it
+      // at launch for visual review (desktop ignores `flutter run --route`).
+      initialRoute: kDebugMode && _openGallery ? GalleryScreen.routeName : null,
+      routes: {
+        if (kDebugMode) GalleryScreen.routeName: (_) => const GalleryScreen(),
+      },
     );
   }
 }
@@ -27,6 +43,35 @@ class HomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final version = ref.watch(engineVersionProvider);
-    return Scaffold(body: Center(child: Text(version)));
+    final l10n = AppLocalizations.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: SynkSizes.galleryColumn,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(SynkSpace.gutter),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(version, style: SynkText.monoSmall),
+                  if (kDebugMode) ...[
+                    const SizedBox(height: SynkSpace.s16),
+                    SecondaryButton(
+                      label: l10n.openGallery,
+                      onPressed: () =>
+                          Navigator.of(context)
+                              .pushNamed(GalleryScreen.routeName),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

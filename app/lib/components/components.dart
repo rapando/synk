@@ -1,0 +1,21 @@
+/// Shared Synk components. Screens compose these; none of them hold
+/// transfer logic.
+library;
+
+export 'avatar.dart';
+export 'buttons.dart';
+export 'composer.dart';
+export 'connection_banner.dart';
+export 'file_bubble.dart';
+export 'file_item.dart';
+export 'format.dart';
+export 'list_row.dart';
+export 'pill.dart';
+export 'progress_bar.dart';
+export 'scaffold.dart';
+export 'sheet.dart';
+export 'status_dot.dart';
+export 'synk_icon.dart';
+export 'tappable.dart';
+export 'text_field.dart';
+export 'toggle.dart';

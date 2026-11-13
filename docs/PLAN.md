@@ -18,7 +18,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 10 | Engine held route and encryption | fable | 4, 9 | todo |
 | 11 | Network test harness | heavy | 4, 8 | todo |
 | 12 | FFI surface | careful | 4, 7 | todo |
-| 13 | App theme and components | medium | 1 | todo |
+| 13 | App theme and components | medium | 1 | done |
 | 14 | Device key and unlock | careful | 12 | todo |
 | 15 | App onboarding, chats, contacts | medium | 13, 14 | todo |
 | 16 | App conversation and transfers | careful | 15 | todo |

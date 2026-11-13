@@ -1,0 +1,235 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/app_localizations.dart';
+import '../theme/glyphs.dart';
+import '../theme/tokens.dart';
+import '../theme/typography.dart';
+import 'file_item.dart';
+import 'format.dart';
+import 'progress_bar.dart';
+import 'synk_icon.dart';
+import 'tappable.dart';
+
+/// One file in a conversation: optional media thumbnail, name, one status
+/// line, optional progress bar, optional note, and the one follow-up action
+/// for expired ("Send again") and failed ("Retry") files.
+class FileBubble extends StatelessWidget {
+  const FileBubble({
+    super.key,
+    required this.item,
+    this.thumbnail,
+    this.onTap,
+    this.onPause,
+    this.onResume,
+    this.onSendAgain,
+    this.onRetry,
+    this.widthFraction = SynkSizes.bubbleFraction,
+  });
+
+  final FileItem item;
+
+  /// Media preview slot; rendered 96 px tall with rounded corners.
+  final Widget? thumbnail;
+
+  /// Opens transfer details.
+  final VoidCallback? onTap;
+
+  /// Shown as a trailing pause icon while sending or receiving.
+  final VoidCallback? onPause;
+
+  /// Shown as a trailing play icon while paused.
+  final VoidCallback? onResume;
+  final VoidCallback? onSendAgain;
+  final VoidCallback? onRetry;
+
+  /// Maximum width as a fraction of the conversation column.
+  final double widthFraction;
+
+  static String stateLabel(AppLocalizations l10n, FileItem item) {
+    final state = item.state;
+    final left = item.timeLeft;
+    final word = switch (state) {
+      FileSending() => l10n.fileSending,
+      FileReceiving() => l10n.fileReceiving,
+      FilePaused() => l10n.filePaused,
+      FileHeld(:final hoursLeft) => l10n.fileHeld(hoursLeft),
+      FileDelivered() => l10n.fileDelivered,
+      FileSaved() => l10n.fileSaved,
+      FileExpired() => l10n.fileExpired,
+      FileFailed() => l10n.fileFailed,
+    };
+    final moving = state is FileSending || state is FileReceiving;
+    if (moving && left != null) {
+      return '$word${l10n.statusSeparator}'
+          '${l10n.timeLeft(formatDuration(l10n, left))}';
+    }
+    return word;
+  }
+
+  static String sizeLabel(AppLocalizations l10n, FileItem item) =>
+      item.state.showsProgress
+      ? formatProgress(l10n, item.doneBytes, item.totalBytes)
+      : formatBytes(l10n, item.totalBytes);
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final state = item.state;
+    final outgoing = item.direction == FileDirection.outgoing;
+    final thumb = thumbnail;
+    final note = item.note;
+
+    Widget? control;
+    if ((state is FileSending || state is FileReceiving) && onPause != null) {
+      control = _control(SynkGlyph.pause, l10n.pause, onPause);
+    } else if (state is FilePaused && onResume != null) {
+      control = _control(SynkGlyph.play, l10n.resume, onResume);
+    }
+
+    Widget? action;
+    if (state is FileExpired && onSendAgain != null) {
+      action = _action(l10n.sendAgain, onSendAgain);
+    } else if (state is FileFailed && onRetry != null) {
+      action = _action(l10n.retry, onRetry);
+    }
+
+    final fileRow = Row(
+      children: [
+        if (thumb == null) ...[
+          const SynkIcon(SynkGlyph.file),
+          const SizedBox(width: SynkSpace.s10),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                item.name,
+                style: SynkText.bodyStrong,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '${sizeLabel(l10n, item)}${l10n.statusSeparator}',
+                    ),
+                    TextSpan(
+                      text: stateLabel(l10n, item),
+                      style: TextStyle(color: state.tone.color),
+                    ),
+                  ],
+                ),
+                style: SynkText.status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+        if (control != null) ...[const SizedBox(width: SynkSpace.s10), control],
+      ],
+    );
+
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: _gapped([
+        if (thumb != null)
+          ClipRRect(
+            borderRadius: BorderRadius.circular(SynkRadii.small),
+            child: SizedBox(height: SynkSizes.thumbnailHeight, child: thumb),
+          ),
+        fileRow,
+        if (state.showsProgress)
+          SynkProgressBar(value: item.progress, paused: state is FilePaused),
+        if (note != null && note.isNotEmpty) Text(note, style: SynkText.body),
+        ?action,
+      ]),
+    );
+
+    Widget bubble = DecoratedBox(
+      decoration: BoxDecoration(
+        color: outgoing ? SynkColors.surface2 : SynkColors.surface1,
+        borderRadius: BorderRadius.circular(SynkRadii.bubble),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: SynkSpace.s10,
+          horizontal: SynkSpace.s12,
+        ),
+        child: content,
+      ),
+    );
+
+    final tap = onTap;
+    if (tap != null) {
+      bubble = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: tap,
+        child: MouseRegion(cursor: SystemMouseCursors.click, child: bubble),
+      );
+    }
+
+    return Align(
+      heightFactor: 1,
+      alignment: outgoing
+          ? AlignmentDirectional.centerEnd
+          : AlignmentDirectional.centerStart,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final max = constraints.maxWidth * widthFraction;
+          final sized = state.showsProgress
+              ? SizedBox(width: max, child: bubble)
+              : ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: max),
+                  child: IntrinsicWidth(child: bubble),
+                );
+          return Semantics(container: true, child: sized);
+        },
+      ),
+    );
+  }
+
+  static Widget _control(SynkGlyph glyph, String label, VoidCallback? onTap) =>
+      SynkTappable(
+        onTap: onTap,
+        semanticLabel: label,
+        child: SynkIcon(glyph, color: SynkColors.textMuted),
+      );
+
+  static Widget _action(String label, VoidCallback? onTap) => SynkTappable(
+    onTap: onTap,
+    alignment: AlignmentDirectional.centerStart,
+    child: Text(label, style: SynkText.status.copyWith(color: SynkColors.cyan)),
+  );
+
+  static List<Widget> _gapped(List<Widget> children) => [
+    for (var i = 0; i < children.length; i++) ...[
+      if (i > 0) const SizedBox(height: SynkSpace.s8),
+      children[i],
+    ],
+  ];
+}
+
+/// Placeholder for a media thumbnail: the mockup gradient with a play icon.
+class SynkThumbnailPlaceholder extends StatelessWidget {
+  const SynkThumbnailPlaceholder({super.key, this.glyph = SynkGlyph.play});
+
+  final SynkGlyph glyph;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: SynkColors.thumbGradient,
+        stops: SynkColors.thumbGradientStops,
+      ),
+    ),
+    child: Center(child: SynkIcon(glyph, color: SynkColors.textHigh)),
+  );
+}

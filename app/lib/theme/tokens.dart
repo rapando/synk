@@ -1,7 +1,160 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Design tokens. The full set is defined by the theme task; widgets reference
-/// tokens by name and never use literal colours.
+/// Design tokens. Values come from the approved mockups
+/// (`docs/design/review-mockups.html`, the `--m-*` product palette and the
+/// product-mock CSS). Widgets reference tokens by name and never use literal
+/// colours, sizes, or font names.
 abstract final class SynkColors {
+  // Surfaces.
   static const Color canvas = Color(0xFF0B0F17);
+  static const Color surface1 = Color(0xFF131B2E);
+  static const Color surface2 = Color(0xFF1E293B);
+
+  /// 1 px separators and borders (white at 8%).
+  static const Color line = Color(0x14FFFFFF);
+
+  /// Progress-bar track (white at 9%).
+  static const Color track = Color(0x17FFFFFF);
+
+  /// Sheet grab handle (white at 20%).
+  static const Color grab = Color(0x33FFFFFF);
+
+  /// Dim layer behind a sheet.
+  static const Color scrim = Color(0x9905080E);
+
+  // Text.
+  static const Color textHigh = Color(0xFFF1F5F9);
+  static const Color textMuted = Color(0xFF8492A6);
+
+  // Signal. Cyan text and icons use [cyan]; filled cyan surfaces use
+  // [cyanSolid] with [onCyan] content.
+  static const Color cyan = Color(0xFF22D3EE);
+  static const Color cyanSolid = Color(0xFF06B6D4);
+  static const Color onCyan = Color(0xFF06222A);
+  static const Color emerald = Color(0xFF34D399);
+  static const Color amber = Color(0xFFFBBF24);
+  static const Color rose = Color(0xFFFB7185);
+
+  /// Connection-banner fill (amber at 10%).
+  static const Color amberWash = Color(0x1AFBBF24);
+
+  /// Desktop drop-zone dashed border (cyan at 40%).
+  static const Color dropBorder = Color(0x6622D3EE);
+
+  /// Media thumbnail placeholder gradient.
+  static const List<Color> thumbGradient = [
+    Color(0xFF12303A),
+    Color(0xFF1A2440),
+    Color(0xFF0E1A2C),
+  ];
+  static const List<double> thumbGradientStops = [0, 0.6, 1];
+}
+
+/// Spacing. Named by pixel value; the mockups use a 4 px rhythm with a few
+/// half steps (6, 10, 14, 18) and two hairline offsets (3, 7).
+abstract final class SynkSpace {
+  static const double s2 = 2;
+  static const double s3 = 3;
+  static const double s4 = 4;
+  static const double s5 = 5;
+  static const double s6 = 6;
+  static const double s7 = 7;
+  static const double s8 = 8;
+  static const double s9 = 9;
+  static const double s10 = 10;
+  static const double s12 = 12;
+  static const double s14 = 14;
+  static const double s16 = 16;
+  static const double s18 = 18;
+  static const double s20 = 20;
+  static const double s24 = 24;
+  static const double s32 = 32;
+
+  /// Screen gutter.
+  static const double gutter = s16;
+}
+
+/// Corner radii as used in the mockups.
+abstract final class SynkRadii {
+  /// Progress bars, thumbnails, selected desktop rows.
+  static const double small = 9;
+
+  /// Device avatars, the connection banner.
+  static const double medium = 10;
+
+  /// Inputs and the desktop drop zone.
+  static const double field = 12;
+
+  /// File bubbles and the desktop window.
+  static const double bubble = 14;
+
+  /// Top corners of a bottom sheet.
+  static const double sheet = 22;
+
+  /// Phone frame in the gallery.
+  static const double frame = 28;
+
+  /// Pills, buttons, circles.
+  static const double full = 999;
+}
+
+/// Fixed component dimensions.
+abstract final class SynkSizes {
+  static const double hairline = 1;
+  static const double icon = 18;
+
+  /// Icon stroke width in the 24-unit icon grid.
+  static const double iconStroke = 1.8;
+  static const double iconGrid = 24;
+
+  static const double avatar = 36;
+  static const double avatarCompact = 28;
+  static const double avatarLarge = 64;
+  static const double statusDot = 7;
+  static const double progressBar = 4;
+  static const double circleButton = 36;
+
+  /// Minimum tap target for anything tappable.
+  static const double tapTarget = 44;
+
+  static const double toggleWidth = 34;
+  static const double toggleHeight = 20;
+  static const double toggleKnob = 14;
+  static const double toggleInset = 3;
+
+  static const double grabWidth = 36;
+  static const double grabHeight = 4;
+
+  static const double thumbnailHeight = 96;
+
+  /// Bubble width as a fraction of the conversation width.
+  static const double bubbleFraction = 0.88;
+  static const double bubbleFractionDesktop = 0.6;
+
+  /// Width at and above which the two-column desktop layout is used.
+  static const double desktopBreakpoint = 720;
+  static const double sidebarMin = 210;
+  static const double sidebarMax = 260;
+
+  /// Sidebar width as a fraction of the window, clamped to min/max.
+  static const double sidebarFraction = 0.25;
+
+  /// Gallery frames.
+  static const double phoneFrameWidth = 360;
+  static const double phoneFrameHeight = 600;
+  static const double desktopFrameWidth = 760;
+  static const double desktopFrameHeight = 440;
+
+  /// Width of the component column in the gallery.
+  static const double galleryColumn = 520;
+}
+
+/// Font family names; must match `pubspec.yaml`.
+abstract final class SynkFonts {
+  static const String sans = 'Inter';
+  static const String mono = 'JetBrains Mono';
+}
+
+abstract final class SynkDurations {
+  static const Duration toggle = Duration(milliseconds: 150);
 }
