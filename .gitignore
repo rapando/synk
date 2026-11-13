@@ -18,3 +18,11 @@ app/ios/Pods/
 .idea/
 *.iml
 .claude/settings.local.json
+# Flutter / Android / cargokit build outputs
+app/android/.kotlin/
+app/android/app/.cxx/
+app/macos/Flutter/ephemeral/
+app/rust_builder/cargokit/build_tool/.dart_tool/
+app/rust_builder/android/build/
+*.apk
+*.aab

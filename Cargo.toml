@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/synk-proto",
+    "crates/synk-core",
+    "crates/synk-ffi",
+    "crates/synk-cli",
+    "server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+synk-proto = { path = "crates/synk-proto" }
+synk-core = { path = "crates/synk-core" }
+# Exact pin: the Dart package in app/pubspec.yaml and the codegen binary must match.
+flutter_rust_bridge = "=2.13.0"
+
+[workspace.lints.rust]
+# Denied everywhere. Only synk-ffi's generated bridge module opts out, with a
+# scoped `#[allow(unsafe_code)]` on that module.
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

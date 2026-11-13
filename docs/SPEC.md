@@ -149,3 +149,25 @@ Behaviour:
 ## 11. Recorded versions and platform findings
 
 _Filled in by the scaffold and spike tasks._
+
+### Versions (scaffold, 2026-11-13)
+
+| Tool | Version | Pinned in |
+|---|---|---|
+| Rust | 1.99.1 (edition 2024) | `rust-toolchain.toml`, workspace `rust-version` |
+| Flutter | 3.50.0 stable | `app/.metadata` (record only) |
+| Dart | 3.14.0 | `app/pubspec.yaml` `sdk: ^3.14.0` |
+| flutter_rust_bridge | 2.13.0 (crate, Dart package, codegen binary) | root `Cargo.toml` `=2.13.0`, `app/pubspec.yaml` |
+| Android SDK | compileSdk 36, targetSdk 36, minSdk 24 (Flutter defaults); build-tools 36.0.0 | `flutter.*` in `app/android/app/build.gradle.kts` |
+| Android NDK | 28.2.13676358 (Flutter default; cargokit installs it via sdkmanager on first build) | `flutter.ndkVersion` |
+| Gradle / AGP / Kotlin | 9.5.0 / 9.3.1 / 2.4.20 | `app/android/gradle/wrapper`, `app/android/settings.gradle.kts` |
+| JDK | 17.0.21 (Homebrew `openjdk@17`, set with `flutter config --jdk-dir`) | developer machine |
+| Xcode | 27.2 (27B52), macOS 27.0 host | developer machine |
+| CocoaPods | 1.17.0 | developer machine |
+
+### Platform findings
+
+- **Bridge build glue:** `app/rust_builder/` is the flutter_rust_bridge 2.13.0 template plugin with cargokit. Cargokit names the native library after the Cargo **package** name (`lib<package>.a` / `.so`) and builds with `-p <package>`, so the FFI package is named `synk_ffi` (underscore) to match its lib name. A hyphenated package name makes cargokit find no artifact ("Unable to find bundle for dynamic library" on macOS). The directory stays `crates/synk-ffi`.
+- **macOS:** cargokit links the Rust static library into the `synk_ffi` pod framework with `-force_load`; the app bundle ships `Frameworks/synk_ffi.framework`. Flutter warns the plugin has no Swift Package Manager support; CocoaPods works today, SPM adoption is a later task before Flutter makes it an error.
+- **Android:** cargokit builds `libsynk_ffi.so` per ABI (arm64-v8a, armeabi-v7a, x86_64) with the NDK above; the first build installs that NDK.
+- **Toolchain:** cargokit runs `rustup run stable cargo …`, which bypasses `rust-toolchain.toml` for app builds. Keep the `stable` toolchain at the pinned version (1.99.1 today) on build machines.

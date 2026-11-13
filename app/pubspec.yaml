@@ -1,0 +1,26 @@
+name: synk
+description: "Synk peer-to-peer file sharing"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.0
+  flutter_riverpod: ^3.5.0
+  # Exact pin: must match flutter_rust_bridge in the root Cargo.toml and the codegen binary.
+  flutter_rust_bridge: 2.13.0
+  # Cargokit glue that builds crates/synk-ffi for each platform.
+  synk_ffi:
+    path: rust_builder
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

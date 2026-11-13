@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  FLUTTER_VERSION: "3.50.0"
+  FRB_VERSION: "2.13.0"
+  CARGO_EXPAND_VERSION: "1.0.127"
+
+jobs:
+  rust:
+    name: Rust fmt, clippy, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  flutter:
+    name: Codegen clean, flutter analyze and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Install flutter_rust_bridge_codegen and cargo-expand
+        run: |
+          cargo install flutter_rust_bridge_codegen --version "$FRB_VERSION" --locked
+          cargo install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+      - name: Fetch Dart packages
+        working-directory: app
+        run: flutter pub get
+      - name: Generated bindings are up to date
+        working-directory: app
+        run: |
+          flutter_rust_bridge_codegen generate
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Dart format
+        working-directory: app
+        run: dart format --output=none --set-exit-if-changed lib test
+      - name: flutter analyze
+        working-directory: app
+        run: flutter analyze
+      - name: flutter test
+        working-directory: app
+        run: flutter test

@@ -1,0 +1,20 @@
+[package]
+# Underscore, not hyphen: cargokit names the built library after the package
+# (lib<package>.a / .so), so the package name must equal the lib name.
+name = "synk_ffi"
+description = "Thin flutter_rust_bridge surface over synk-core. The only crate the app links."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+synk-core.workspace = true
+flutter_rust_bridge.workspace = true
+
+[lints]
+workspace = true

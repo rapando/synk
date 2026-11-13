@@ -8,11 +8,17 @@
 - `designs/` — Google Stitch screens and `synk_protocol/DESIGN.md` tokens; reference only
 - `.claude/skills/` — per-area working rules
 - `.claude/agents/` — project agents (core, server, flutter, platform, network-tester, security-reviewer)
-- `crates/synk-proto/` — (planned) wire types shared by engine and server
-- `crates/synk-core/` — (planned) transfer engine; `net` module is the only iroh importer
-- `crates/synk-ffi/` — (planned) flutter_rust_bridge surface
-- `crates/synk-cli/` — (planned) terminal driver for tests and benchmarks
-- `server/` — (planned) registry, login, contacts, relay, hold store; `migrations/` for SQL
-- `app/` — (planned) Flutter app; `lib/theme`, `lib/components`, `lib/engine`, `lib/l10n`
+- `Cargo.toml` — Rust workspace, shared dependency pins, workspace lints; `rust-toolchain.toml`, `rustfmt.toml` beside it
+- `justfile` — all build, test, lint, codegen, and run commands
+- `.github/workflows/ci.yml` — Rust checks, codegen-is-clean, flutter analyze/test
+- `crates/synk-proto/` — wire types shared by engine and server
+- `crates/synk-core/` — transfer engine; `src/net/` is the only iroh importer
+- `crates/synk-ffi/` — package `synk_ffi` (underscore: cargokit names the library after the package); flutter_rust_bridge surface; `src/api/` is scanned by codegen, `src/frb_generated.rs` is generated
+- `crates/synk-cli/` — terminal driver for tests and benchmarks
+- `server/` — `synk-server` binary: registry, login, contacts, relay, hold store; `migrations/` (planned) for SQL
+- `app/` — Flutter app (macOS, Android); `lib/theme`, `lib/engine` (only users of the bindings), `lib/components` and `lib/l10n` (planned)
+- `app/lib/src/rust/` — generated Dart bindings; never edit by hand
+- `app/flutter_rust_bridge.yaml` — codegen config pointing at `crates/synk-ffi`
+- `app/rust_builder/` — cargokit glue (flutter_rust_bridge 2.13.0 template) that compiles `crates/synk-ffi` into the Android and macOS builds; `macos/synk_ffi.podspec`, `android/build.gradle`
 - `tests/net/` — (planned) network profiles and benchmark harness
 - `deploy/` — (planned) Vultr deployment config and runbook

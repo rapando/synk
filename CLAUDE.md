@@ -7,7 +7,7 @@ Rust engine (iroh/QUIC) + Rust server + Flutter app (macOS arm64, Android). Peer
 
 ## Commands
 
-Defined by the scaffold task in `justfile`; list them here once they exist (build, test, lint, codegen, run).
+`just check` (fmt-check + lint + test; run before reporting) · `just fmt` · `just lint` (clippy `-D warnings`, flutter analyze) · `just test` · `just codegen` / `just codegen-check` (bridge bindings; commit them) · `just cli <args>` · `just run-macos` (needs Xcode + CocoaPods) · `just build-android` (debug APK; first run installs the NDK)
 
 ## Conventions
 

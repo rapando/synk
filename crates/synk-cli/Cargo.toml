@@ -1,0 +1,18 @@
+[package]
+name = "synk-cli"
+description = "Drives the Synk engine from a terminal, for tests and benchmarks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "synk-cli"
+path = "src/main.rs"
+
+[dependencies]
+synk-core.workspace = true
+
+[lints]
+workspace = true
