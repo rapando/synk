@@ -493,7 +493,7 @@ Ways to lower cost: more direct connections (no relay), lower
    Object Storage transfer counts against it.
 4. **Block Storage availability** in the region if you choose §6b/§6c.
 5. **Android App Links**: the application id that actually ships. `app/android`
-   currently builds `dev.synk.synk`; the deployment default is `dev.synk`. Set
+   currently builds `dev.synk.synk`, which is also the deployment default. Set
    `SYNK_ANDROID_PACKAGE` to the shipped id and `SYNK_ANDROID_CERT_SHA256` to the
    signing certificate fingerprint(s) (Play Console -> App integrity, or
    `keytool -list -v -keystore ...`), then check with
