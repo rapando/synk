@@ -65,7 +65,7 @@ impl StoreError {
 }
 
 /// Paths are stored as raw bytes, so names that are not UTF-8 survive.
-mod path_bytes {
+pub(crate) mod path_bytes {
     use std::ffi::OsString;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};

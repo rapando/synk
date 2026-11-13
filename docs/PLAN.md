@@ -10,7 +10,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 2 | Protocol and iroh spike | heavy | 1 | done |
 | 3 | Engine direct transfer | careful | 2 | done |
 | 4 | Engine durable resume | fable | 3 | done |
-| 5 | Engine compression and adaptive streams | careful | 4 | todo |
+| 5 | Engine compression and adaptive streams | careful | 4 | done |
 | 6 | Server registry and login | medium | 2 | done |
 | 7 | Server contacts and invites | medium | 6 | done |
 | 8 | Server presence and relay | heavy | 6 | done |
