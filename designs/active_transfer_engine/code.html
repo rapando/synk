@@ -1,0 +1,417 @@
+<!DOCTYPE html><html class="dark" lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Synk - Active Transfer Engine</title>
+<!-- Material Symbols Outlined font -->
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Fonts: Inter & JetBrains Mono -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#002e6a",
+            "on-secondary-container": "#e6ecff",
+            "on-secondary-fixed": "#001a42",
+            "on-tertiary-fixed-variant": "#005236",
+            "surface-container": "#1c2028",
+            "on-error": "#690005",
+            "on-surface": "#dfe2ee",
+            "background": "#0f131c",
+            "surface-dim": "#0f131c",
+            "on-error-container": "#ffdad6",
+            "secondary-container": "#0566d9",
+            "on-primary": "#003640",
+            "secondary": "#adc6ff",
+            "surface": "#0f131c",
+            "secondary-fixed-dim": "#adc6ff",
+            "surface-bright": "#353942",
+            "error-container": "#93000a",
+            "surface-variant": "#31353e",
+            "on-background": "#dfe2ee",
+            "tertiary": "#4edea3",
+            "primary-fixed": "#acedff",
+            "on-secondary-fixed-variant": "#004395",
+            "on-primary-fixed-variant": "#004e5c",
+            "inverse-surface": "#dfe2ee",
+            "error": "#ffb4ab",
+            "on-primary-fixed": "#001f26",
+            "primary-container": "#06b6d4",
+            "secondary-fixed": "#d8e2ff",
+            "on-primary-container": "#00424f",
+            "tertiary-container": "#1bbd85",
+            "on-tertiary": "#003824",
+            "tertiary-fixed": "#6ffbbe",
+            "tertiary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed": "#002113",
+            "surface-container-lowest": "#0a0e16",
+            "inverse-primary": "#00687a",
+            "surface-tint": "#4cd7f6",
+            "surface-container-highest": "#31353e",
+            "on-surface-variant": "#bcc9cd",
+            "primary-fixed-dim": "#4cd7f6",
+            "outline": "#869397",
+            "surface-container-low": "#181c24",
+            "surface-container-high": "#262a33",
+            "outline-variant": "#3d494c",
+            "inverse-on-surface": "#2c3039",
+            "on-tertiary-container": "#00452e",
+            "primary": "#4cd7f6"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "margin": "1rem",
+            "gutter-desktop": "1.5rem",
+            "margin-desktop": "2.5rem",
+            "space-lg": "1.5rem",
+            "space-sm": "0.5rem",
+            "gutter": "1rem",
+            "space-xl": "2.5rem"
+          },
+          "fontFamily": {
+            "headline-lg-mobile": ["Inter"],
+            "headline-md": ["Inter"],
+            "badge-label": ["Inter"],
+            "label-telemetry": ["JetBrains Mono"],
+            "headline-sm": ["Inter"],
+            "label-code": ["JetBrains Mono"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-xl-mobile": ["Inter"],
+            "body-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "headline-xl": ["Inter"]
+          },
+          "fontSize": {
+            "headline-lg-mobile": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "badge-label": ["11px", { "lineHeight": "12px", "letterSpacing": "0.04em", "fontWeight": "600" }],
+            "label-telemetry": ["13px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-sm": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "label-code": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "400" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-xl-mobile": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "headline-xl": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.03em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-family: 'Material Symbols Outlined';
+      font-weight: normal;
+      font-style: normal;
+      font-size: 20px;
+      line-height: 1;
+      display: inline-block;
+      text-transform: none;
+      letter-spacing: normal;
+      word-wrap: normal;
+      white-space: nowrap;
+      direction: ltr;
+      -webkit-font-smoothing: antialiased;
+    }
+    .specular-highlight {
+      box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+    }
+    .active-glow {
+      box-shadow: 0 0 24px -4px rgba(6, 182, 212, 0.22);
+    }
+    .pulse-dot {
+      animation: pulseAnim 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+    @keyframes pulseAnim {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.15); }
+    }
+    .chunk-shimmer {
+      background: linear-gradient(90deg, #06b6d4 0%, #4cd7f6 50%, #06b6d4 100%);
+      background-size: 200% 100%;
+      animation: shimmer 1.8s infinite linear;
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface antialiased min-h-screen pb-24 select-none">
+<!-- Top App Bar (Shared Component Anchor) -->
+<header class="fixed top-0 left-0 w-full z-50 flex items-center justify-between px-margin py-space-sm bg-surface/80 backdrop-blur-md border-b border-outline-variant/30">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary" data-icon="hub">hub</span>
+<span class="text-headline-sm font-headline-sm font-bold tracking-tight text-primary">Synk</span>
+</div>
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface-container-high border border-outline-variant/40">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary pulse-dot"></span>
+<span class="font-label-telemetry text-label-code text-on-surface-variant">MESH 12.4ms</span>
+</div>
+<button class="text-primary hover:text-primary active:scale-95 transition-transform duration-100 flex items-center justify-center p-1 rounded-lg">
+<span class="material-symbols-outlined" data-icon="sensors">sensors</span>
+</button>
+</div>
+</header>
+<!-- Main Mobile Canvas Container -->
+<main class="pt-16 pb-12 px-margin max-w-md mx-auto flex flex-col gap-space-lg">
+<!-- Screen Title & Telemetry Header -->
+<div class="flex items-center justify-between mt-3 mb-1">
+<div>
+<div class="flex items-center gap-2">
+<h1 class="text-headline-lg-mobile font-headline-lg-mobile text-on-surface tracking-tight">Active Engine</h1>
+<span class="px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-badge-label font-badge-label tracking-wide uppercase">Daemon v4.2</span>
+</div>
+<p class="text-body-sm font-body-sm text-on-surface-variant mt-0.5">Multi-path cryptographic chunk distribution</p>
+</div>
+<button class="p-2.5 rounded-xl bg-surface-container-high/60 text-on-surface-variant hover:text-primary active:scale-95 transition-colors border border-outline-variant/20 flex items-center justify-center">
+<span class="material-symbols-outlined" data-icon="tune">tune</span>
+</button>
+</div>
+
+<!-- Live Aggregate Throughput Card (Streamlined & Cleaned) -->
+<section class="rounded-xl p-space-lg bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 relative overflow-hidden flex flex-col gap-space-md">
+<div class="flex items-start justify-between">
+<div>
+<span class="text-badge-label font-badge-label text-on-surface-variant tracking-wider uppercase block mb-1.5">Aggregate Bandwidth</span>
+<div class="flex items-baseline gap-2">
+<span class="text-headline-xl-mobile font-headline-xl-mobile font-bold tracking-tight text-on-surface font-label-telemetry">94.2</span>
+<span class="text-body-md font-body-md text-primary font-semibold">MB/s</span>
+</div>
+</div>
+<div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container border border-outline-variant/30 text-on-surface-variant text-badge-label font-badge-label">
+<span class="w-2 h-2 rounded-full bg-tertiary pulse-dot"></span>
+<span>4 Peers Connected</span>
+</div>
+</div>
+
+<!-- Streamlined Up / Down Metrics -->
+<div class="grid grid-cols-2 gap-3 pt-3 border-t border-outline-variant/20">
+<div class="flex items-center gap-3 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-outline-variant/20">
+<div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary flex-shrink-0">
+<span class="material-symbols-outlined" data-icon="arrow_downward">arrow_downward</span>
+</div>
+<div>
+<span class="text-badge-label font-badge-label text-on-surface-variant uppercase tracking-wider block">Down</span>
+<span class="font-label-telemetry text-body-md font-semibold text-on-surface">78.5 <span class="text-label-code text-on-surface-variant font-normal">MB/s</span></span>
+</div>
+</div>
+<div class="flex items-center gap-3 p-2.5 rounded-lg bg-surface-container-lowest/60 border border-outline-variant/20">
+<div class="w-8 h-8 rounded-lg bg-tertiary/10 flex items-center justify-center text-tertiary flex-shrink-0">
+<span class="material-symbols-outlined" data-icon="arrow_upward">arrow_upward</span>
+</div>
+<div>
+<span class="text-badge-label font-badge-label text-on-surface-variant uppercase tracking-wider block">Up</span>
+<span class="font-label-telemetry text-body-md font-semibold text-on-surface">15.7 <span class="text-label-code text-on-surface-variant font-normal">MB/s</span></span>
+</div>
+</div>
+</div>
+</section>
+
+<!-- Priority & Optimization Control Card (Softened & De-crowded) -->
+<section class="rounded-xl p-space-md bg-surface-container-low/60 backdrop-blur-xl border border-outline-variant/20 flex flex-col gap-3">
+<div class="flex items-center justify-between mb-0.5 px-0.5">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-body-md" data-icon="bolt">bolt</span>
+<span class="text-body-md font-body-md font-semibold text-on-surface">Network Optimizations</span>
+</div>
+<span class="text-badge-label font-badge-label font-label-telemetry text-primary/80">ADAPTIVE</span>
+</div>
+
+<!-- Toggle 1: Prioritize Speed -->
+<div class="p-3.5 rounded-lg bg-surface-container/40 border border-outline-variant/20 flex items-center justify-between gap-4">
+<div class="flex-1">
+<div class="text-body-md font-body-md font-medium text-on-surface">Prioritize Speed on Weak Networks</div>
+<p class="text-body-sm font-body-sm text-on-surface-variant mt-0.5 leading-snug">
+Adaptive chunk sizing + multi-path streaming
+</p>
+</div>
+<button aria-checked="true" class="w-12 h-6 rounded-full bg-primary-container p-0.5 relative transition-all duration-200 active:scale-95 flex-shrink-0" role="switch" type="button">
+<div class="w-5 h-5 rounded-full bg-surface-container-lowest translate-x-6 transition-transform flex items-center justify-center">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+</div>
+</button>
+</div>
+
+<!-- Toggle 2: Auto-Compress on Upload -->
+<div class="p-3.5 rounded-lg bg-surface-container/40 border border-outline-variant/20 flex items-center justify-between gap-4">
+<div class="flex-1">
+<div class="flex items-center gap-2 flex-wrap">
+<span class="text-body-md font-body-md font-medium text-on-surface">Auto-Compress on Upload</span>
+<span class="text-tertiary text-badge-label font-badge-label font-label-telemetry">Saved 3.2 GB</span>
+</div>
+<p class="text-body-sm font-body-sm text-on-surface-variant mt-0.5 leading-snug">
+Lossless compression before send
+</p>
+</div>
+<button aria-checked="true" class="w-12 h-6 rounded-full bg-primary-container p-0.5 relative transition-all duration-200 active:scale-95 flex-shrink-0" role="switch" type="button">
+<div class="w-5 h-5 rounded-full bg-surface-container-lowest translate-x-6 transition-transform flex items-center justify-center">
+<span class="w-2 h-2 rounded-full bg-primary"></span>
+</div>
+</button>
+</div>
+</section>
+
+<!-- Global Batch Actions -->
+<div class="grid grid-cols-2 gap-space-sm">
+<button class="py-2.5 px-4 rounded-xl bg-surface-container-low/70 border border-outline-variant/30 hover:border-outline text-on-surface font-body-md font-medium flex items-center justify-center gap-2 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-outline" data-icon="pause">pause</span>
+<span>Pause All</span>
+</button>
+<button class="py-2.5 px-4 rounded-xl bg-surface-container-high/80 border border-primary/20 hover:border-primary/40 text-primary font-body-md font-medium flex items-center justify-center gap-2 active:scale-95 transition-all">
+<span class="material-symbols-outlined text-primary" data-icon="play_arrow">play_arrow</span>
+<span>Resume All</span>
+</button>
+</div>
+
+<!-- Live Transfers Header & Section -->
+<section class="flex flex-col gap-space-md">
+<div class="flex items-center justify-between px-0.5">
+<div class="flex items-center gap-2">
+<h2 class="text-headline-sm font-headline-sm text-on-surface font-semibold">Active Queue</h2>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-telemetry text-badge-label">3 Streams</span>
+</div>
+<div class="flex items-center gap-1.5 text-on-surface-variant text-label-code">
+<span class="material-symbols-outlined text-tertiary" data-icon="sync" style="font-size: 16px;">sync</span>
+<span>Synced</span>
+</div>
+</div>
+
+<!-- Transfer Item 1: Downloading 4K Drone Footage (Cleaned) -->
+<article class="p-space-lg rounded-xl bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 flex flex-col gap-3.5">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary flex-shrink-0">
+<span class="material-symbols-outlined" data-icon="movie">movie</span>
+</div>
+<div class="min-w-0">
+<span class="text-body-md font-body-md font-semibold text-on-surface truncate block">4K_Drone_Footage_B-Roll.mkv</span>
+<div class="flex items-center gap-2 text-label-code font-label-telemetry text-on-surface-variant mt-1">
+<span class="text-primary font-medium">4.2 / 5.8 GB</span>
+<span>•</span>
+<span class="text-tertiary">8 seeds</span>
+</div>
+</div>
+</div>
+<button class="w-9 h-9 rounded-lg bg-surface-container border border-outline-variant/30 flex items-center justify-center text-on-surface-variant hover:text-primary active:scale-95 transition-all flex-shrink-0" title="Pause Transfer">
+<span class="material-symbols-outlined" data-icon="pause">pause</span>
+</button>
+</div>
+
+<!-- Sleek single-stroke progress bar & speed -->
+<div class="flex flex-col gap-1.5 pt-1">
+<div class="flex items-center justify-between text-body-sm font-body-sm">
+<span class="font-label-telemetry text-on-surface-variant font-medium">54.6 MB/s <span class="text-label-code text-on-surface-variant/70">· ETA 28s</span></span>
+<span class="font-label-telemetry font-bold text-primary">72%</span>
+</div>
+<div class="w-full bg-surface-container-lowest h-1.5 rounded-full overflow-hidden">
+<div class="bg-primary h-full rounded-full transition-all duration-300" style="width: 72%;"></div>
+</div>
+</div>
+</article>
+
+<!-- Transfer Item 2: Uploading Archival Dataset (Cleaned) -->
+<article class="p-space-lg rounded-xl bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 flex flex-col gap-3.5">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-tertiary/10 flex items-center justify-center text-tertiary flex-shrink-0">
+<span class="material-symbols-outlined" data-icon="folder_zip">folder_zip</span>
+</div>
+<div class="min-w-0">
+<span class="text-body-md font-body-md font-semibold text-on-surface truncate block">Archival_Dataset_2025.zip</span>
+<div class="flex items-center gap-2 text-label-code font-label-telemetry text-on-surface-variant mt-1">
+<span class="text-tertiary font-medium">820 MB / 1.1 GB</span>
+<span>•</span>
+<span class="truncate">MacBook Pro M3</span>
+</div>
+</div>
+</div>
+<button class="w-9 h-9 rounded-lg bg-surface-container border border-outline-variant/30 flex items-center justify-center text-on-surface-variant hover:text-primary active:scale-95 transition-all flex-shrink-0" title="Pause Upload">
+<span class="material-symbols-outlined" data-icon="pause">pause</span>
+</button>
+</div>
+
+<!-- Sleek single-stroke progress bar & speed -->
+<div class="flex flex-col gap-1.5 pt-1">
+<div class="flex items-center justify-between text-body-sm font-body-sm">
+<span class="font-label-telemetry text-on-surface-variant font-medium">15.7 MB/s <span class="text-label-code text-on-surface-variant/70">· Direct Link</span></span>
+<span class="font-label-telemetry font-bold text-tertiary">68%</span>
+</div>
+<div class="w-full bg-surface-container-lowest h-1.5 rounded-full overflow-hidden">
+<div class="bg-tertiary h-full rounded-full transition-all duration-300" style="width: 68%;"></div>
+</div>
+</div>
+</article>
+
+<!-- Transfer Item 3: Paused Project Render (Cleaned) -->
+<article class="p-space-lg rounded-xl bg-surface-container-low/40 backdrop-blur-xl border border-outline-variant/20 flex flex-col gap-3.5 opacity-80 hover:opacity-100 transition-opacity">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3.5 min-w-0">
+<div class="w-10 h-10 rounded-lg bg-surface-container border border-outline-variant/30 flex items-center justify-center text-outline flex-shrink-0">
+<span class="material-symbols-outlined" data-icon="image">image</span>
+</div>
+<div class="min-w-0">
+<div class="flex items-center gap-2">
+<span class="text-body-md font-body-md font-medium text-on-surface truncate">Project_Render_v2.exr</span>
+<span class="px-1.5 py-0.2 rounded bg-surface-container-high border border-outline-variant/40 text-on-surface-variant text-badge-label font-badge-label uppercase">Paused</span>
+</div>
+<div class="text-label-code font-label-telemetry text-on-surface-variant mt-1">
+2.1 GB Total · 40%
+</div>
+</div>
+</div>
+<button class="px-3.5 py-1.5 rounded-lg bg-primary text-on-primary font-body-sm font-body-sm font-semibold flex items-center gap-1 hover:brightness-110 active:scale-95 transition-all flex-shrink-0" title="Resume Transfer">
+<span class="material-symbols-outlined text-[18px]" data-icon="play_arrow">play_arrow</span>
+<span>Resume</span>
+</button>
+</div>
+
+<div class="w-full bg-surface-container-lowest h-1.5 rounded-full overflow-hidden">
+<div class="bg-outline h-full rounded-full" style="width: 40%;"></div>
+</div>
+</article>
+</section>
+</main>
+<!-- Bottom Navigation Bar (Shared Component Anchor - Mobile Destination Shell) -->
+<nav class="fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-margin py-space-xs bg-surface-container-lowest/90 backdrop-blur-xl border-t border-outline-variant/30">
+<!-- Tab 1: Activity (ACTIVE as per requirements) -->
+<a class="flex flex-col items-center justify-center text-primary gap-1 py-1 active:scale-95 transition-transform duration-100" href="#">
+<span class="material-symbols-outlined" data-icon="swap_horiz">swap_horiz</span>
+<span class="text-badge-label font-badge-label">Activity</span>
+</a>
+<!-- Tab 2: Feeds (Inactive) -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="dynamic_feed">dynamic_feed</span>
+<span class="text-badge-label font-badge-label">Feeds</span>
+</a>
+<!-- Tab 3: Swarms (Inactive) -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="grain">grain</span>
+<span class="text-badge-label font-badge-label">Swarms</span>
+</a>
+<!-- Tab 4: Devices (Inactive) -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="devices">devices</span>
+<span class="text-badge-label font-badge-label">Devices</span>
+</a>
+</nav>
+
+
+</body></html>

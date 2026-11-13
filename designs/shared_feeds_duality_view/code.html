@@ -1,0 +1,219 @@
+<!DOCTYPE html><html class="dark" lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport">
+<title>Synk • P2P File Feed</title>
+<!-- Material Symbols Outlined -->
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Fonts -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#002e6a",
+            "on-secondary-container": "#e6ecff",
+            "on-secondary-fixed": "#001a42",
+            "on-tertiary-fixed-variant": "#005236",
+            "surface-container": "#1c2028",
+            "on-error": "#690005",
+            "on-surface": "#dfe2ee",
+            "background": "#0f131c",
+            "surface-dim": "#0f131c",
+            "on-error-container": "#ffdad6",
+            "secondary-container": "#0566d9",
+            "on-primary": "#003640",
+            "secondary": "#adc6ff",
+            "surface": "#0f131c",
+            "secondary-fixed-dim": "#adc6ff",
+            "surface-bright": "#353942",
+            "error-container": "#93000a",
+            "surface-variant": "#31353e",
+            "on-background": "#dfe2ee",
+            "tertiary": "#4edea3",
+            "primary-fixed": "#acedff",
+            "on-secondary-fixed-variant": "#004395",
+            "on-primary-fixed-variant": "#004e5c",
+            "inverse-surface": "#dfe2ee",
+            "error": "#ffb4ab",
+            "on-primary-fixed": "#001f26",
+            "primary-container": "#06b6d4",
+            "secondary-fixed": "#d8e2ff",
+            "on-primary-container": "#00424f",
+            "tertiary-container": "#1bbd85",
+            "on-tertiary": "#003824",
+            "tertiary-fixed": "#6ffbbe",
+            "tertiary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed": "#002113",
+            "surface-container-lowest": "#0a0e16",
+            "inverse-primary": "#00687a",
+            "surface-tint": "#4cd7f6",
+            "surface-container-highest": "#31353e",
+            "on-surface-variant": "#bcc9cd",
+            "primary-fixed-dim": "#4cd7f6",
+            "outline": "#869397",
+            "outline-variant": "#3d494c",
+            "surface-container-low": "#181c24",
+            "surface-container-high": "#262a33",
+            "inverse-on-surface": "#2c3039",
+            "on-tertiary-container": "#00452e",
+            "primary": "#4cd7f6"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "margin": "1rem",
+            "gutter-desktop": "1.5rem",
+            "margin-desktop": "2.5rem",
+            "space-lg": "1.5rem",
+            "space-sm": "0.5rem",
+            "gutter": "1rem",
+            "space-xl": "2.5rem"
+          },
+          "fontFamily": {
+            "headline-lg-mobile": ["Inter"],
+            "headline-md": ["Inter"],
+            "badge-label": ["Inter"],
+            "label-telemetry": ["JetBrains Mono"],
+            "headline-sm": ["Inter"],
+            "label-code": ["JetBrains Mono"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-xl-mobile": ["Inter"],
+            "body-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "headline-xl": ["Inter"]
+          },
+          "fontSize": {
+            "headline-lg-mobile": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "badge-label": ["11px", { "lineHeight": "12px", "letterSpacing": "0.04em", "fontWeight": "600" }],
+            "label-telemetry": ["13px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-sm": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "label-code": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "400" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-xl-mobile": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "headline-xl": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.03em", "fontWeight": "700" }]
+          }
+        },
+      },
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-family: 'Material Symbols Outlined';
+      font-weight: normal;
+      font-style: normal;
+      font-size: 20px;
+      line-height: 1;
+      letter-spacing: normal;
+      text-transform: none;
+      display: inline-block;
+      white-space: nowrap;
+      word-wrap: normal;
+      direction: ltr;
+      -webkit-font-feature-settings: 'liga';
+      -webkit-font-smoothing: antialiased;
+    }
+    
+    /* Hardware pulse keyframe */
+    @keyframes telemetryPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .animate-telemetry {
+      animation: telemetryPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    /* Shimmer effect for active chunks */
+    @keyframes chunkStream {
+      0% { background-position: -200% 0; }
+      100% { background-position: 200% 0; }
+    }
+    .chunk-stream-active {
+      background: linear-gradient(90deg, rgba(6, 182, 212, 0.2) 0%, rgba(76, 215, 246, 0.9) 50%, rgba(6, 182, 212, 0.2) 100%);
+      background-size: 200% 100%;
+      animation: chunkStream 1.5s linear infinite;
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-background text-on-surface font-body-md antialiased min-h-screen pb-44 selection:bg-primary-container selection:text-on-primary-container">
+<!-- ================= TOP APP BAR (Shared Components JSON Anchor) ================= -->
+<header class="fixed top-0 left-0 w-full z-50 flex items-center justify-between px-margin py-space-sm bg-surface/80 dark:bg-surface/80 backdrop-blur-md">
+<div class="flex items-center gap-2">
+<button aria-label="Synk Node Hub" class="w-9 h-9 rounded-full flex items-center justify-center bg-surface-container-low border border-outline-variant/30 text-primary active:scale-95 transition-transform">
+<span class="material-symbols-outlined" data-icon="hub">hub</span>
+</button>
+<div class="flex flex-col">
+<span class="text-headline-sm font-headline-sm font-bold tracking-tight text-primary dark:text-primary leading-none">Synk</span>
+<span class="font-label-code text-[10px] text-tertiary tracking-wider mt-0.5 uppercase">mesh::v0.94</span>
+</div>
+</div>
+<!-- Peer Telemetry & Handshake State in Top Bar -->
+<div class="flex items-center gap-1.5 bg-surface-container-low/60 border border-outline-variant/20 rounded-full px-3 py-1"><div class="w-1.5 h-1.5 rounded-full bg-tertiary shadow-[0_0_8px_#4edea3]"></div><span class="font-label-telemetry text-label-telemetry text-on-surface font-medium truncate max-w-[110px]">@elena.lens</span></div>
+<div class="flex items-center gap-1">
+<button aria-label="Search Feed" class="w-8 h-8 rounded-full flex items-center justify-center text-on-surface-variant hover:text-primary active:scale-95 transition-colors">
+<span class="material-symbols-outlined" data-icon="search">search</span>
+</button>
+<button aria-label="Network Sensors" class="w-8 h-8 rounded-full flex items-center justify-center text-primary active:scale-95 transition-colors">
+<span class="material-symbols-outlined" data-icon="sensors">sensors</span>
+</button>
+</div>
+</header>
+<!-- ================= SUB-HEADER & DUALITY CONTROLS ================= -->
+<div class="pt-20 px-margin"><div class="p-3.5 rounded-2xl bg-surface-container-low/50 border border-white/5 backdrop-blur-xl flex items-center justify-between"><div class="flex items-center gap-3"><div class="relative"><div class="w-10 h-10 rounded-full bg-surface-container-high border border-outline-variant/30 flex items-center justify-center overflow-hidden"><span class="font-headline-sm text-primary font-bold">E</span></div><span class="absolute bottom-0 right-0 w-2.5 h-2.5 bg-tertiary rounded-full border-2 border-surface shadow-[0_0_6px_#10B981]"></span></div><div class="flex flex-col"><div class="flex items-center gap-1.5"><span class="font-headline-sm text-body-lg font-semibold text-on-surface">@elena.lens</span><span class="font-badge-label text-badge-label bg-surface-variant/80 px-1.5 py-0.5 rounded text-on-surface-variant">PEER</span></div><span class="font-label-code text-label-code text-tertiary">Direct LAN • 1 Gbps</span></div></div><div class="flex items-center gap-1"><button aria-label="Peer Info" class="w-8 h-8 rounded-full bg-surface-container/60 hover:bg-surface-bright flex items-center justify-center text-on-surface-variant transition-colors"><span class="material-symbols-outlined text-[18px]" data-icon="info">info</span></button></div></div><div class="mt-4 p-1 bg-surface-container-lowest/60 border border-outline-variant/20 rounded-full flex items-center justify-between"><button class="flex-1 py-1.5 px-3 rounded-full text-center font-badge-label text-badge-label text-on-surface-variant hover:text-on-surface transition-all flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-[16px]" data-icon="grid_view">grid_view</span><span>Folder Grid</span></button><button class="flex-1 py-1.5 px-3 rounded-full text-center font-badge-label text-badge-label bg-surface-container-high text-primary border border-primary/20 shadow-[0_0_12px_rgba(6,182,212,0.15)] flex items-center justify-center gap-1.5"><span class="material-symbols-outlined text-[16px]" data-icon="dynamic_feed">dynamic_feed</span><span>File Chat Stream</span></button></div></div>
+<!-- ================= CHRONOLOGICAL FILE FEED (PURE DATA CHAT) ================= -->
+<main class="mt-6 px-margin space-y-7"><div class="flex items-center justify-center"><div class="px-3 py-1 rounded-full bg-surface-container-low/50 border border-outline-variant/20 flex items-center gap-1.5"><span class="material-symbols-outlined text-[13px] text-tertiary" data-icon="lock">lock</span><span class="font-label-code text-label-code text-on-surface-variant">Today, 2:41 PM • Local Network</span></div></div><div class="flex flex-col items-start max-w-[92%] sm:max-w-[85%]"><div class="flex items-center gap-1.5 mb-1.5 ml-1"><span class="font-label-telemetry text-[11px] text-on-surface-variant font-medium">@elena.lens</span><span class="font-label-code text-[10px] text-outline">14:41</span></div><div class="w-full rounded-2xl rounded-tl-sm bg-[#1E293B]/85 border border-primary/20 p-3.5 backdrop-blur-2xl shadow-[0_0_20px_-5px_rgba(6,182,212,0.12)]"><div class="relative w-full h-40 rounded-xl overflow-hidden bg-surface-container-lowest border border-white/5 mb-3.5 group"><img class="w-full h-full object-cover opacity-90 transition-transform duration-300 group-hover:scale-105" data-alt="A cinematic low-angle close-up video frame showing a sleek futuristic telemetry screen glowing in electric cyan and emerald in an architectural dark room. Moody ambient low-glare dark aesthetics with sharp cyber-minimalist reflections and high cryptographic integrity atmosphere." src="https://lh3.googleusercontent.com/aida-public/AB6AXuBgsqJctcemRYFcyfBTJY_UfEBr6DOmp-cugMQ4WRkvQvUzGIO3Xc6mPczj8HDwnDIHXFMYTj8P775Z1Y5nxkyle9f9juwC2eSSGffHYrtz9_5E1xBZTcBaQljg4FE8qDu7cwfI-_ESADKmdkiaaxJiV5IHMMyXFBIE17FzZCI6Rll8aQzGJTQvoEb_AS2lWuogTtY-68IV_0Xk7BP45Sl1URqnkemlrGPk1TxBuBGO"><div class="absolute inset-0 bg-gradient-to-t from-surface-container-lowest/80 via-transparent to-transparent"></div><div class="absolute inset-0 flex items-center justify-center"><div class="w-11 h-11 rounded-full bg-surface-container-lowest/80 backdrop-blur-md border border-primary/40 flex items-center justify-center text-primary group-hover:scale-110 transition-transform"><span class="material-symbols-outlined text-[24px] ml-0.5" data-icon="play_arrow">play_arrow</span></div></div><div class="absolute bottom-2.5 left-2.5 flex items-center gap-1.5"><span class="bg-surface-container-lowest/90 text-primary font-label-code text-label-code px-2 py-0.5 rounded border border-primary/30">4K ProRes</span><span class="bg-surface-container-lowest/90 text-on-surface font-label-code text-label-code px-2 py-0.5 rounded">00:48</span></div></div><div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2.5 min-w-0"><div class="w-8 h-8 rounded-lg bg-surface-container-high flex items-center justify-center text-primary flex-shrink-0"><span class="material-symbols-outlined text-[20px]" data-icon="movie">movie</span></div><div class="min-w-0"><h2 class="font-headline-sm text-body-md font-semibold text-on-surface truncate">Cinematic_Roll_04.mov</h2><span class="font-label-telemetry text-body-sm text-on-surface-variant font-mono">1.4 GB</span></div></div><span class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 bg-tertiary/10 text-tertiary font-badge-label text-badge-label border border-tertiary/30"><span class="material-symbols-outlined text-[12px]" data-icon="check_circle">check_circle</span>68 MB/s</span></div></div></div><div class="flex flex-col items-end ml-auto max-w-[92%] sm:max-w-[85%]"><div class="flex items-center gap-1.5 mb-1.5 mr-1"><span class="font-label-code text-[10px] text-outline">14:43</span><span class="font-label-telemetry text-[11px] text-primary font-medium">You (@alex)</span></div><div class="w-full rounded-2xl rounded-tr-sm bg-surface-container-high/90 border border-outline-variant/40 p-3.5 backdrop-blur-xl"><div class="flex items-center justify-between gap-3"><div class="flex items-center gap-2.5 min-w-0"><div class="w-9 h-9 rounded-lg bg-surface-container-lowest border border-outline-variant/30 flex items-center justify-center text-secondary flex-shrink-0"><span class="material-symbols-outlined text-[20px]" data-icon="folder_zip">folder_zip</span></div><div class="min-w-0"><h2 class="font-headline-sm text-body-md font-semibold text-on-surface truncate">Iceland_RAWs.tar.gz</h2><div class="flex items-center gap-2 mt-0.5"><span class="font-label-telemetry text-body-sm text-on-surface-variant font-mono">420 MB</span><span class="w-1 h-1 rounded-full bg-outline"></span><span class="font-label-code text-label-code text-outline truncate">84 DNG frames</span></div></div></div><div class="flex items-center gap-2"><span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-secondary-container/20 text-secondary-fixed border border-secondary-container/40 font-badge-label text-badge-label">-34%</span><div class="w-6 h-6 rounded-full bg-tertiary/15 text-tertiary flex items-center justify-center flex-shrink-0"><span class="material-symbols-outlined text-[14px]" data-icon="done_all">done_all</span></div></div></div></div></div><div class="flex flex-col items-start max-w-[96%] sm:max-w-[90%]"><div class="flex items-center gap-1.5 mb-1.5 ml-1"><span class="font-label-telemetry text-[11px] text-on-surface-variant font-medium">@elena.lens</span><span class="font-label-code text-[10px] text-primary animate-pulse">STREAMING NOW</span></div><div class="w-full rounded-2xl rounded-tl-sm bg-[#131B2E]/90 border border-primary/30 p-4 backdrop-blur-2xl shadow-[0_0_24px_-4px_rgba(6,182,212,0.2)]"><div class="flex items-center justify-between gap-3 mb-3.5"><div class="flex items-center gap-2.5 min-w-0"><div class="w-10 h-10 rounded-xl bg-primary/10 border border-primary/30 flex items-center justify-center text-primary flex-shrink-0"><span class="material-symbols-outlined text-[22px]" data-icon="draw">draw</span></div><div class="min-w-0"><h2 class="font-headline-sm text-body-md font-semibold text-on-surface truncate flex items-center gap-1.5">Design_System_v3.fig<span class="w-2 h-2 rounded-full bg-primary animate-ping"></span></h2><span class="font-label-telemetry text-body-sm text-on-surface-variant font-mono">115.2 MB / 180 MB</span></div></div><button aria-label="Pause Transfer" class="w-8 h-8 rounded-full bg-surface-container border border-outline-variant/40 flex items-center justify-center text-primary hover:border-primary active:scale-95 transition-all"><span class="material-symbols-outlined text-[16px]" data-icon="pause">pause</span></button></div><div class="grid grid-cols-3 gap-2 mb-3.5 py-2 px-3 bg-surface-container-lowest/60 rounded-xl border border-white/5"><div><span class="font-label-code text-[10px] text-outline block uppercase">SPEED</span><span class="font-label-telemetry text-label-telemetry text-primary font-semibold">42.5 MB/s</span></div><div><span class="font-label-code text-[10px] text-outline block uppercase">ETA</span><span class="font-label-telemetry text-label-telemetry text-on-surface font-semibold">00:01.5</span></div><div><span class="font-label-code text-[10px] text-outline block uppercase">CHUNKS</span><span class="font-label-telemetry text-label-telemetry text-tertiary font-semibold">16 / 24</span></div></div><div class="space-y-2"><div class="flex items-center justify-between font-label-code text-label-code"><span class="text-primary flex items-center gap-1.5"><span class="material-symbols-outlined text-[14px] animate-spin" data-icon="sync">sync</span>Downloading</span><span class="text-on-surface font-semibold font-mono">64%</span></div><div class="w-full h-1.5 bg-surface-container rounded-full overflow-hidden"><div class="h-full bg-primary-container rounded-full" style="width: 64%;"></div></div></div></div></div></main>
+<!-- ================= FIXED BOTTOM ACTION BAR & PROTOCOL DOCK ================= -->
+<!-- Contextual Quick Send Substrate -->
+<div class="fixed bottom-16 left-0 w-full z-40 px-margin pointer-events-none"><div class="pointer-events-auto bg-surface-container-low/90 border border-outline-variant/30 backdrop-blur-2xl rounded-2xl p-2 shadow-[0_-4px_24px_rgba(0,0,0,0.4)] flex items-center justify-between gap-2.5"><button class="flex-1 flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-surface-container-lowest/80 border border-white/5 text-left hover:border-primary/40 transition-colors"><span class="material-symbols-outlined text-outline text-[18px]" data-icon="file_upload">file_upload</span><span class="font-body-md text-body-sm text-outline truncate">Send file or archive to @elena</span></button><button aria-label="Send File" class="w-10 h-10 rounded-xl bg-primary text-on-primary hover:bg-primary-container flex items-center justify-center shadow-[0_0_16px_rgba(6,182,212,0.3)] active:scale-95 transition-all flex-shrink-0"><span class="material-symbols-outlined text-[22px] font-semibold" data-icon="arrow_upward">arrow_upward</span></button></div></div>
+<!-- ================= BOTTOM NAVIGATION BAR (Shared Components JSON Anchor) ================= -->
+<!-- 
+    Destination Rule: Feeds is the active destination representing the Peer File Stream / Feed ecosystem.
+    Active Tab: 'Feeds' (style_active_navigation applied: text-primary)
+  -->
+<nav class="fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-margin py-space-xs bg-surface-container-lowest/90 dark:bg-surface-container-lowest/90 backdrop-blur-xl border-t border-outline-variant/30 dark:border-outline-variant/30">
+<!-- Item 1: Activity -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="swap_horiz">swap_horiz</span>
+<span class="font-badge-label text-badge-label">Activity</span>
+</a>
+<!-- Item 2: Feeds (ACTIVE - Matching Current Screen Intent) -->
+<a class="flex flex-col items-center justify-center text-primary dark:text-primary gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="dynamic_feed" style="font-variation-settings: 'FILL' 1;">dynamic_feed</span>
+<span class="font-badge-label text-badge-label font-semibold">Feeds</span>
+</a>
+<!-- Item 3: Swarms -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="grain">grain</span>
+<span class="font-badge-label text-badge-label">Swarms</span>
+</a>
+<!-- Item 4: Devices -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95" href="#">
+<span class="material-symbols-outlined" data-icon="devices">devices</span>
+<span class="font-badge-label text-badge-label">Devices</span>
+</a>
+</nav>
+
+
+</body></html>

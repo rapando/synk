@@ -1,0 +1,60 @@
+---
+name: synk-ui
+description: Synk's Flutter UI rules - design tokens, the decluttered screen set, component inventory, user-facing wording, and Flutter code conventions for app/. Use before building or reviewing any screen, widget, theme, or copy in the Flutter app, or when translating a Stitch design from designs/ into Flutter.
+---
+
+# Synk UI
+
+The Stitch designs in `designs/` set the visual style. They are too crowded, so these rules override them wherever they conflict. Tokens come from `designs/synk_protocol/DESIGN.md`.
+
+## Declutter rules
+
+1. **One status line per file.** A file bubble shows name, size, and one line of state. Speed, route, chunks, and compression appear only in the transfer-details sheet.
+2. **Plain words.** Use exactly: Direct, Relayed, Offline (connection); Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed (file). Never show: mesh, daemon, swarm, chunk hashes, version badges, latency.
+3. **Three tabs:** Chats, Transfers, You. No Feeds, Swarms, or Devices tabs in v1.
+4. **Few boxes.** Lists are plain rows separated by spacing. Only chat bubbles, sheets, and inputs get a filled surface. No card inside a card.
+5. **Colour is state.** Cyan = the thing in motion or the single primary action on a screen. Emerald = delivered/verified. Amber = waiting, held, paused. Rose = failed. Everything else is neutral.
+6. **One primary action per screen.**
+7. A progress bar appears only while a file is moving or paused.
+
+## Screens (v1)
+
+| Screen | Contents |
+|---|---|
+| Set up | Username field with live availability, one button that triggers native unlock. No QR pairing. |
+| Chats | "My devices" pinned on top, "People" below. Row = name, last file + state, time. Plus button adds a person. |
+| Add a person | Username field with Add; "Share invite link" (single use, expiring); Waiting list of one-sided adds with Cancel. No requests from strangers. |
+| Invite confirmation | Opened from an invite link: "Connect with @name?" with Connect / Not now, and a "This is my device" switch. |
+| Conversation | Header with username and one-word route. File bubbles, each with an optional short note under the file. Composer: attach, "Add a note" once files are picked, send. No text-only messages. Connection-lost banner when offline. |
+| Transfer details | Bottom sheet (right-hand panel on desktop): percent, bytes, speed, time left, route, compression, verified parts, Pause/Cancel. |
+| Transfers | Active (with total speed), Waiting, Done today. Single Pause all / Resume all control. |
+| You | Username + QR code, saved devices, settings: mobile data, compression, save location. |
+| Desktop | Two columns: chat list left, conversation right, drag-and-drop to send. |
+
+Dark theme only in v1. Files over 100 MB on mobile data ask once per send ("Send now" / "Wait for Wi-Fi"). The approved mockups are in the review artifact linked from SPEC §7.
+
+## Tokens
+
+Define once in `app/lib/theme/` and reference by name; no literal colours, sizes, or font names in widgets.
+
+- Surfaces: canvas `#0B0F17`, surface-1 `#131B2E`, surface-2 `#1E293B`, divider `#334155`
+- Signal: cyan `#06B6D4`, blue `#3B82F6`, emerald `#10B981`, amber `#F59E0B`, rose `#F43F5E`
+- Text: high `#F8FAFC`, muted `#64748B`–`#94A3B8` (check contrast ≥ 4.5:1 for body text)
+- Type: Inter for interface text; JetBrains Mono with tabular figures for sizes, speeds, percentages, usernames
+- Spacing: 4 px base; 16 px screen gutter; radius 8 (default), 16 (sheets), full (pills, buttons)
+- No drop shadows. Depth comes from surface tone and 1 px borders at ~7% white.
+
+## Flutter conventions
+
+- The UI never does transfer logic. It calls the generated `synk-ffi` bindings and renders the event stream. See the `flutter-rust-bridge` skill.
+- State: one approach across the app (Riverpod). Transfer state is derived from engine events, never duplicated by hand.
+- Widgets are small and const where possible. A screen file composes named components; shared components live in `app/lib/components/`.
+- Progress updates must not rebuild the whole list; scope rebuilds to the one bubble/row.
+- Layout adapts by width: < 720 px bottom tabs; ≥ 720 px two-column desktop layout. Same components in both.
+- Every tappable target ≥ 44 px. Every icon-only button has a semantic label. Honour reduced-motion.
+- All strings go through localisation (`app/lib/l10n/`), even while English is the only language.
+- Golden tests for each screen in its key states (empty, active, paused, held, expired, offline).
+
+## When translating a Stitch screen
+
+Open the matching `designs/<name>/screen.png` and `code.html` for spacing and type reference, then apply the declutter rules. List what you removed in the PR description.

@@ -1,0 +1,289 @@
+<!DOCTYPE html><html class="dark" lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Synk - Native Onboarding &amp; Device Linking</title>
+<!-- Material Symbols Outlined -->
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Fonts -->
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#002e6a",
+            "on-secondary-container": "#e6ecff",
+            "on-secondary-fixed": "#001a42",
+            "on-tertiary-fixed-variant": "#005236",
+            "surface-container": "#1c2028",
+            "on-error": "#690005",
+            "on-surface": "#dfe2ee",
+            "background": "#0f131c",
+            "surface-dim": "#0f131c",
+            "on-error-container": "#ffdad6",
+            "secondary-container": "#0566d9",
+            "on-primary": "#003640",
+            "secondary": "#adc6ff",
+            "surface": "#0f131c",
+            "secondary-fixed-dim": "#adc6ff",
+            "surface-bright": "#353942",
+            "error-container": "#93000a",
+            "surface-variant": "#31353e",
+            "on-background": "#dfe2ee",
+            "tertiary": "#4edea3",
+            "primary-fixed": "#acedff",
+            "on-secondary-fixed-variant": "#004395",
+            "on-primary-fixed-variant": "#004e5c",
+            "inverse-surface": "#dfe2ee",
+            "error": "#ffb4ab",
+            "on-primary-fixed": "#001f26",
+            "primary-container": "#06b6d4",
+            "secondary-fixed": "#d8e2ff",
+            "on-primary-container": "#00424f",
+            "tertiary-container": "#1bbd85",
+            "on-tertiary": "#003824",
+            "tertiary-fixed": "#6ffbbe",
+            "tertiary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed": "#002113",
+            "surface-container-lowest": "#0a0e16",
+            "inverse-primary": "#00687a",
+            "surface-tint": "#4cd7f6",
+            "surface-container-highest": "#31353e",
+            "on-surface-variant": "#bcc9cd",
+            "primary-fixed-dim": "#4cd7f6",
+            "outline": "#869397",
+            "surface-container-low": "#181c24",
+            "surface-container-high": "#262a33",
+            "outline-variant": "#3d494c",
+            "inverse-on-surface": "#2c3039",
+            "on-tertiary-container": "#00452e",
+            "primary": "#4cd7f6"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "margin": "1rem",
+            "gutter-desktop": "1.5rem",
+            "margin-desktop": "2.5rem",
+            "space-lg": "1.5rem",
+            "space-sm": "0.5rem",
+            "gutter": "1rem",
+            "space-xl": "2.5rem"
+          },
+          "fontFamily": {
+            "headline-lg-mobile": ["Inter"],
+            "headline-md": ["Inter"],
+            "badge-label": ["Inter"],
+            "label-telemetry": ["JetBrains Mono"],
+            "headline-sm": ["Inter"],
+            "label-code": ["JetBrains Mono"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-xl-mobile": ["Inter"],
+            "body-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "headline-xl": ["Inter"]
+          },
+          "fontSize": {
+            "headline-lg-mobile": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "badge-label": ["11px", { "lineHeight": "12px", "letterSpacing": "0.04em", "fontWeight": "600" }],
+            "label-telemetry": ["13px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-sm": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "label-code": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "400" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-xl-mobile": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "headline-xl": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.03em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      display: inline-block;
+      vertical-align: middle;
+      line-height: 1;
+    }
+    
+    @keyframes radar-pulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(76, 215, 246, 0.4), inset 0 0 10px rgba(76, 215, 246, 0.1);
+      }
+      50% {
+        box-shadow: 0 0 20px 4px rgba(76, 215, 246, 0.2), inset 0 0 24px rgba(76, 215, 246, 0.2);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(76, 215, 246, 0), inset 0 0 10px rgba(76, 215, 246, 0.1);
+      }
+    }
+
+    .radar-card {
+      animation: radar-pulse 3s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface min-h-screen flex flex-col justify-between selection:bg-primary-container selection:text-on-primary-container antialiased">
+<!-- Header Anchor -->
+<header class="fixed top-0 left-0 w-full z-50 flex items-center justify-between px-margin py-space-sm bg-surface/80 backdrop-blur-md">
+<div class="flex items-center gap-space-sm">
+<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-surface-container-high border border-outline-variant/30 text-primary">
+<span class="material-symbols-outlined" data-icon="hub">hub</span>
+</div>
+<span class="font-headline-sm text-headline-sm font-bold tracking-tight text-primary">Synk</span>
+</div>
+<!-- P2P Ready State Pill Badge -->
+<div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary-container/15 border border-tertiary/30">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+<span class="font-label-telemetry text-label-code text-tertiary uppercase">P2P Ready</span>
+<span class="material-symbols-outlined text-tertiary" data-icon="sensors" style="font-size: 14px;">sensors</span>
+</div>
+</header>
+<!-- Main Content Flow (Focused Onboarding, BottomNav suppressed per protocol) -->
+<main class="w-full max-w-md mx-auto px-margin pt-20 pb-10 flex flex-col gap-space-lg flex-1">
+<!-- Hero Technical Intro -->
+<div class="flex flex-col gap-1 mt-2"><h1 class="text-2xl font-bold tracking-tight text-on-surface">Identity &amp; Device Linking</h1>
+<p class="text-body-md text-on-surface-variant/80 mt-1.5 leading-relaxed">Initialize an air-gapped cryptographic keypair or seamlessly bridge with your existing mesh cluster.</p></div>
+<!-- Segmented Tab Switcher -->
+<div class="grid grid-cols-2 p-1.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
+  <button class="py-2.5 px-3 text-center rounded-lg font-medium text-body-sm transition-all duration-200 bg-surface-container text-primary shadow-sm" id="tab-create" onclick="switchTab('create')">
+    Create Account
+  </button>
+  <button class="py-2.5 px-3 text-center rounded-lg font-medium text-body-sm transition-all duration-200 text-on-surface-variant hover:text-on-surface" id="tab-link" onclick="switchTab('link')">
+    Link New Device
+  </button>
+</div>
+<!-- Section 1: Create Account Setup (Primary Intent Tab) -->
+<section class="flex flex-col gap-space-md transition-all duration-300" id="panel-create"><div class="p-6 rounded-2xl bg-surface-container/60 border border-outline-variant/30 flex flex-col gap-5">
+  <div class="flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <span class="material-symbols-outlined text-primary text-xl" data-icon="fingerprint">fingerprint</span>
+      <span class="font-semibold text-on-surface text-base">Identity Handle</span>
+    </div>
+    <span class="flex items-center gap-1.5 text-xs font-medium text-tertiary bg-tertiary/10 border border-tertiary/20 px-2.5 py-1 rounded-full">
+      <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+      Available
+    </span>
+  </div>
+  <div class="flex flex-col gap-2">
+    <label class="text-xs font-medium text-on-surface-variant uppercase tracking-wider">Public Swarm Alias</label>
+    <div class="relative flex items-center">
+      <input class="w-full bg-surface-container-lowest/80 border border-outline-variant/40 focus:border-primary focus:ring-1 focus:ring-primary rounded-xl px-4 py-3 font-mono text-sm text-on-surface placeholder:text-on-surface-variant/40 outline-none transition-all" type="text" value="@alex_mesh">
+      <div class="absolute right-3.5 flex items-center text-primary">
+        <span class="material-symbols-outlined text-lg" data-icon="verified">verified</span>
+      </div>
+    </div>
+  </div>
+  <button class="w-full py-3.5 px-5 rounded-xl bg-primary text-on-primary font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-primary/10 active:scale-[0.98] transition-all duration-150 hover:brightness-105">
+    <span class="material-symbols-outlined text-xl" data-icon="passkey">passkey</span>
+    <span>Authenticate with Face ID / Passkey</span>
+  </button>
+</div></section>
+<!-- Section 2: Device Linking Section (Phone & Laptop) -->
+<section class="flex flex-col gap-space-md" id="panel-link"><div class="p-6 rounded-2xl bg-surface-container/60 border border-outline-variant/30 flex flex-col gap-5">
+  <div class="flex flex-col gap-1">
+    <div class="flex items-center gap-2.5">
+      <span class="material-symbols-outlined text-primary text-xl" data-icon="devices">devices</span>
+      <span class="font-semibold text-on-surface text-base">Pair Phone &amp; Laptop</span>
+    </div>
+    <p class="text-body-sm text-on-surface-variant mt-0.5 leading-relaxed">
+      Scan from your authorized device to sync keys over local Wi-Fi with zero passwords.
+    </p>
+  </div>
+  <div class="relative mx-auto my-2 p-5 rounded-2xl bg-surface-container-lowest/90 border border-outline-variant/30 flex flex-col items-center justify-center gap-3.5">
+    <div class="relative w-40 h-40 bg-surface-container-low rounded-xl p-3 flex flex-col justify-between border border-outline-variant/20 overflow-hidden">
+      <div class="w-full h-full grid grid-cols-6 grid-rows-6 gap-1">
+        <div class="col-span-2 row-span-2 bg-primary rounded p-1 flex items-center justify-center">
+          <div class="w-full h-full bg-surface-container-lowest flex items-center justify-center rounded-xs">
+            <div class="w-2 h-2 bg-primary rounded-xs"></div>
+          </div>
+        </div>
+        <div class="bg-outline-variant/50 rounded-xs"></div>
+        <div class="bg-primary/70 rounded-xs"></div>
+        <div class="col-span-2 row-span-2 bg-primary rounded p-1 flex items-center justify-center">
+          <div class="w-full h-full bg-surface-container-lowest flex items-center justify-center rounded-xs">
+            <div class="w-2 h-2 bg-primary rounded-xs"></div>
+          </div>
+        </div>
+        <div class="bg-outline-variant/40 rounded-xs"></div>
+        <div class="bg-primary/30 rounded-xs"></div>
+        <div class="bg-primary rounded-xs"></div>
+        <div class="bg-outline-variant/60 rounded-xs"></div>
+        <div class="bg-primary/50 rounded-xs"></div>
+        <div class="bg-primary/30 rounded-xs"></div>
+        <div class="col-span-2 row-span-2 bg-primary rounded p-1 flex items-center justify-center">
+          <div class="w-full h-full bg-surface-container-lowest flex items-center justify-center rounded-xs">
+            <div class="w-2 h-2 bg-primary rounded-xs"></div>
+          </div>
+        </div>
+        <div class="bg-primary rounded-xs"></div>
+        <div class="bg-outline-variant/50 rounded-xs"></div>
+        <div class="bg-primary/60 rounded-xs"></div>
+        <div class="bg-outline-variant/40 rounded-xs"></div>
+        <div class="col-span-2 row-span-2 bg-surface-container border border-primary/40 rounded flex items-center justify-center">
+          <span class="material-symbols-outlined text-primary text-base" data-icon="sync_lock">sync_lock</span>
+        </div>
+        <div class="bg-outline-variant/50 rounded-xs"></div>
+        <div class="bg-primary/80 rounded-xs"></div>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container border border-outline-variant/30 text-xs font-mono text-on-surface-variant">
+      <span class="material-symbols-outlined text-primary text-sm" data-icon="timer">timer</span>
+      <span>Key expires in <span class="text-primary font-semibold">04:59</span></span>
+    </div>
+  </div>
+  <button class="w-full py-3 px-4 rounded-xl bg-surface-container border border-outline-variant/40 hover:border-primary/40 text-on-surface font-medium text-sm flex items-center justify-center gap-2 active:scale-95 transition-all duration-150">
+    <span class="material-symbols-outlined text-primary text-lg" data-icon="photo_camera">photo_camera</span>
+    <span>Scan Peer QR Code</span>
+  </button>
+</div></section>
+<!-- Swarm Mesh Telemetry Card -->
+
+</main>
+<!-- Bottom Security Pill Footer -->
+<footer class="w-full px-margin pb-6 pt-2 flex flex-col items-center gap-2"><div class="w-full max-w-md py-2.5 px-4 rounded-full bg-surface-container/50 border border-outline-variant/20 flex items-center justify-center gap-2 text-center">
+  <span class="material-symbols-outlined text-tertiary text-sm" data-icon="verified_user">verified_user</span>
+  <p class="text-xs text-on-surface-variant/80 tracking-normal">
+    End-to-End Encrypted • Peer Mesh • Zero Cloud Servers
+  </p>
+</div></footer>
+<!-- Micro-interaction Script for Tab Switching & Telemetry Timer -->
+<script>
+    function switchTab(active) {
+      const tabCreate = document.getElementById('tab-create');
+      const tabLink = document.getElementById('tab-link');
+      const panelCreate = document.getElementById('panel-create');
+      const panelLink = document.getElementById('panel-link');
+
+      if (active === 'create') {
+        tabCreate.className = 'py-2 text-center rounded-lg font-badge-label text-badge-label transition-all duration-200 bg-surface-container-high text-primary border border-primary/20 shadow-sm';
+        tabLink.className = 'py-2 text-center rounded-lg font-badge-label text-badge-label transition-all duration-200 text-on-surface-variant hover:text-on-surface';
+        panelCreate.classList.remove('opacity-40');
+        panelLink.classList.add('opacity-80');
+      } else {
+        tabLink.className = 'py-2 text-center rounded-lg font-badge-label text-badge-label transition-all duration-200 bg-surface-container-high text-primary border border-primary/20 shadow-sm';
+        tabCreate.className = 'py-2 text-center rounded-lg font-badge-label text-badge-label transition-all duration-200 text-on-surface-variant hover:text-on-surface';
+        panelCreate.classList.add('opacity-80');
+        panelLink.classList.remove('opacity-40');
+      }
+    }
+  </script>
+
+
+</body></html>

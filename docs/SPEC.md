@@ -1,0 +1,151 @@
+# Synk specification
+
+Status: draft 2, awaiting approval. Decisions marked **(open)** are unanswered follow-ups; the value given is the working default.
+
+## 1. Goals
+
+- Send files between devices in a chat-style UI, directly device to device whenever both are online.
+- Be fast on bad networks; every transfer resumes after network loss, app kill, or reboot.
+- Hold a file on the server for 24 hours when the receiver is offline, then delete it.
+- One username per device, unlocked with the device's native authentication.
+
+Primary use: the owner's Mac (arm64) ↔ the owner's Android phone, plus a few invited people.
+
+## 2. Non-goals (v1)
+
+- iOS, Windows, Linux (iOS waits for an Apple Developer account).
+- Store distribution. Builds are installed directly on the owner's devices.
+- Group sharing (Swarms), free-standing text chat, multi-device accounts, account recovery.
+- Light theme. Lossy compression or re-encoding of any kind.
+- Server-side content access of any kind.
+
+## 3. Stack
+
+| Part | Choice |
+|---|---|
+| Engine | Rust (toolchain pinned in `rust-toolchain.toml`), tokio, iroh (QUIC), BLAKE3, zstd |
+| Server | Rust, axum, PostgreSQL (sqlx), S3-compatible object storage, iroh relay |
+| App | Flutter (macOS arm64, Android), Riverpod, flutter_rust_bridge |
+| Native | Swift (macOS), Kotlin (Android) for keys, unlock, background, share targets |
+| Hosting | Vultr: one VM, region nearest East Africa (expected Johannesburg; confirm object-storage availability) |
+
+Exact versions are chosen as latest stable by the scaffold and spike tasks and recorded here in §11. iroh is used only inside `synk-core::net`.
+
+## 4. Architecture
+
+```
+crates/synk-proto   wire types + protocol version; shared by engine and server
+crates/synk-core    identity, connections, chunking, verify, resume, compression, routes, crypto for held files
+crates/synk-ffi     thin flutter_rust_bridge surface over synk-core
+crates/synk-cli     drives the engine from a terminal (tests, benchmarks)
+server/             registry, login, contacts/invites, presence, relay, hold store, push
+app/                Flutter UI + native plugins
+deploy/             container and reverse-proxy config for Vultr
+tests/net/          network profiles and benchmark harness
+```
+
+The UI holds no transfer logic. It calls `synk-ffi` and renders the engine's event stream. The server never sees plaintext or private keys.
+
+### Routes
+
+Tried in order; a transfer moves to a better route mid-flight.
+
+1. **Direct, same network**
+2. **Direct, internet** (hole punched)
+3. **Relayed** via the Synk relay (ciphertext only)
+4. **Held**: receiver offline → sender uploads encrypted chunks to the server immediately; if the receiver appears mid-upload, the rest goes direct. Receiver downloads on reconnect. Deleted on confirmed delivery or 24 h after upload completes.
+
+UI vocabulary for routes: Direct, Relayed, Held, Offline.
+
+### Transfer invariants
+
+1. Received file is byte-identical; every chunk verified against a BLAKE3 tree, whole file against the root hash.
+2. Resume from the last verified chunk; verified bytes are never re-sent.
+3. Resume state is durable (atomic write) on both sides before progress is reported.
+4. Partial data lives in `<name>.synkpart`; renamed only after full verification.
+5. Memory use does not grow with file size.
+6. Compression is zstd, per chunk, lossless, skipped when a sample shrinks < ~5%. Hashes cover uncompressed bytes.
+7. Multiple QUIC streams per file; stream count and chunk size adapt to measured loss and RTT.
+8. When the OS stops the app, a transfer becomes Paused, never Failed.
+
+## 5. Identity and trust
+
+- **Device key:** generated on first launch in secure hardware (Android Keystore/StrongBox; macOS Secure Enclave). Non-exportable. Gated by biometrics with device-credential fallback. On macOS, if Secure Enclave keys are unavailable without a paid developer team, fall back to a Keychain key gated by Touch ID/password and record that in §11.
+- **Transport key:** if the hardware key type cannot serve as the engine's network identity, the hardware key certifies a separate transport key stored encrypted at rest.
+- **Registration:** username (unique, case-insensitive, 3–24 chars of `a-z 0-9 . _`) + public key, proven by signing a server nonce.
+- **Login:** challenge–response per session. No passwords.
+- **App lock:** native unlock on open and after 5 minutes in background. Running transfers continue while locked.
+- **No recovery.** A username is released after 90 days without a login.
+
+### Contacts
+
+Only connected contacts can send to each other. A connection is created in one of two ways:
+
+- **By username:** A adds @B. Nothing is sendable until B also adds @A. Until then A sees @B under Waiting and B sees nothing **(open: or a quiet Requests list)**.
+- **By invite link:** A creates a link (`https://<domain>/i/<token>`, with `synk://i/<token>` as the app-only form). Single use, expires after 7 days **(open)**, cancellable. When B opens it in Synk (after choosing a username if new) and taps Connect, both are connected at once. Domain is **(open)**.
+
+Each side pins the other's public key at connection time. A username presenting a different key later is blocked with a warning.
+
+**Saved devices ("my devices"):** a contact marked as mine on both sides. Shown pinned in Chats; transfers between them are accepted automatically. Other contacts' incoming files are also accepted automatically (they are already trusted by the mutual-add rule), subject to the mobile-data rule.
+
+### Encryption
+
+- Peer traffic: QUIC/TLS bound to pinned device keys.
+- Held files: encrypted by the sender for the receiver's key before upload; server stores ciphertext and minimal metadata (sender key, receiver key, size, chunk count, timestamps). Filenames and notes are inside the ciphertext.
+- Only reviewed crates and platform APIs; no hand-written primitives.
+
+## 6. Server
+
+| Area | Behaviour |
+|---|---|
+| Registry / login | As §5. Rate limited; lookups resist enumeration. |
+| Contacts / invites | Stores add-edges and invite tokens; reports "connected" only when mutual or invite-accepted. |
+| Presence / brokering | Tells a connected contact whether the peer is reachable and passes addressing info. Never to non-contacts. |
+| Relay | iroh relay for connections that cannot go direct. Authenticated to registered devices. |
+| Hold store | Resumable chunk upload/download. Limits: **5 GB per file, 20 GB held per sender** (config). 24 h clock starts at upload completion; incomplete uploads dropped after 24 h idle. Expiry enforced by a sweeper and on every read. Deleted immediately on confirmed delivery. |
+| Wake-up | Android: FCM data message with an opaque id **(open)**. macOS: the app keeps a connection while running in the menu bar. |
+
+Data model (PostgreSQL): `devices(username, public_key, created_at, last_login_at)`, `contact_edges(from_key, to_key, created_at)`, `invites(token_hash, owner_key, expires_at, used_by, used_at, cancelled_at)`, `held_files(id, sender_key, receiver_key, size, chunk_count, uploaded_chunks, completed_at, expires_at, delivered_at)`, `push_tokens(device_key, platform, token)`. Object storage holds chunk ciphertext keyed by `held_files.id`.
+
+## 7. App
+
+Visual style from `designs/synk_protocol/DESIGN.md`; structure and wording from the approved review artifact (https://claude.ai/artifact/Kp78MfbpAdc6YCoP67wFc2) and the `synk-ui` skill, which override the Stitch screens.
+
+Screens: Set up · Chats (My devices pinned, People) · Add a person (username, invite link, Waiting list) · Invite confirmation · Conversation · Transfer details (sheet; side panel on desktop) · Transfers (Active, Waiting, Done today) · You (username + code, saved devices, settings) · macOS two-column layout.
+
+Rules: three tabs (Chats, Transfers, You); one status line per file; telemetry only in Transfer details; file states are Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed; cyan = motion or primary action, emerald = done, amber = waiting, rose = failed; dark only.
+
+Behaviour:
+- A send is one or more files plus an optional note (≤ 500 characters). No text-only messages.
+- Mobile data: files over 100 MB ask once per send ("Send now" / "Wait for Wi-Fi"); smaller files just go.
+- History is local (SQLite), kept until the user deletes it. Received files are saved to Downloads/Synk by default.
+- Android: foreground service with progress notification during transfers; "Send with Synk" share target.
+- macOS: drag-and-drop to send, menu-bar item keeps the engine alive when the window is closed, App Nap prevented during transfers.
+
+## 8. Key flows
+
+1. **First launch:** choose username → native unlock creates key → registered → Chats.
+2. **Connect:** share invite link → other person opens, confirms → both see each other in Chats.
+3. **Send, both online:** pick files (+ note) → direct or relayed transfer → Delivered.
+4. **Send, receiver offline:** upload to hold store starts at once → bubble shows Held · N h left → receiver wakes, downloads, verifies → Delivered; server copy deleted.
+5. **Interruption:** network drops or app is killed → Paused → resumes automatically from the last verified chunk when possible.
+6. **Expiry:** unclaimed at 24 h → Expired on the sender, with Send again.
+
+## 9. Testing
+
+- Engine: unit, property, and fault-injection tests (see `network-testing` skill: 8 network profiles, 8 fault cases).
+- Server: integration tests against real PostgreSQL and a local S3-compatible store, driven by `synk-cli`, with an injectable clock.
+- App: golden tests per screen state; manual run on the Mac and a real Android phone.
+
+## 10. Definition of done (v1)
+
+1. Release builds run on the owner's Mac and Android phone against the Vultr server.
+2. Two devices connect by invite link and by mutual username add.
+3. A 5 GB file transfers Mac → Android and back, byte-identical, surviving ten link cuts and one app kill on each side.
+4. A file sent to a powered-off phone arrives after it boots; an unclaimed file is absent from storage after 24 hours.
+5. On every network profile, throughput targets agreed in the tuning task are met with no corruption.
+6. Security review has no open critical or high findings.
+
+## 11. Recorded versions and platform findings
+
+_Filled in by the scaffold and spike tasks._

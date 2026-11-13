@@ -1,0 +1,410 @@
+<!DOCTYPE html><html class="dark" lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0" name="viewport">
+<title>Synk - Group Albums &amp; Swarms</title>
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#002e6a",
+            "on-secondary-container": "#e6ecff",
+            "on-secondary-fixed": "#001a42",
+            "on-tertiary-fixed-variant": "#005236",
+            "surface-container": "#1c2028",
+            "on-error": "#690005",
+            "on-surface": "#dfe2ee",
+            "background": "#0f131c",
+            "surface-dim": "#0f131c",
+            "on-error-container": "#ffdad6",
+            "secondary-container": "#0566d9",
+            "on-primary": "#003640",
+            "secondary": "#adc6ff",
+            "surface": "#0f131c",
+            "secondary-fixed-dim": "#adc6ff",
+            "surface-bright": "#353942",
+            "error-container": "#93000a",
+            "surface-variant": "#31353e",
+            "on-background": "#dfe2ee",
+            "tertiary": "#4edea3",
+            "primary-fixed": "#acedff",
+            "on-secondary-fixed-variant": "#004395",
+            "on-primary-fixed-variant": "#004e5c",
+            "inverse-surface": "#dfe2ee",
+            "error": "#ffb4ab",
+            "on-primary-fixed": "#001f26",
+            "primary-container": "#06b6d4",
+            "secondary-fixed": "#d8e2ff",
+            "on-primary-container": "#00424f",
+            "tertiary-container": "#1bbd85",
+            "on-tertiary": "#003824",
+            "tertiary-fixed": "#6ffbbe",
+            "tertiary-fixed-dim": "#4edea3",
+            "on-tertiary-fixed": "#002113",
+            "surface-container-lowest": "#0a0e16",
+            "inverse-primary": "#00687a",
+            "surface-tint": "#4cd7f6",
+            "surface-container-highest": "#31353e",
+            "on-surface-variant": "#bcc9cd",
+            "primary-fixed-dim": "#4cd7f6",
+            "outline": "#869397",
+            "surface-container-low": "#181c24",
+            "surface-container-high": "#262a33",
+            "outline-variant": "#3d494c",
+            "inverse-on-surface": "#2c3039",
+            "on-tertiary-container": "#00452e",
+            "primary": "#4cd7f6"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "full": "9999px"
+          },
+          "spacing": {
+            "space-md": "1rem",
+            "space-xs": "0.25rem",
+            "margin": "1rem",
+            "gutter-desktop": "1.5rem",
+            "margin-desktop": "2.5rem",
+            "space-lg": "1.5rem",
+            "space-sm": "0.5rem",
+            "gutter": "1rem",
+            "space-xl": "2.5rem"
+          },
+          "fontFamily": {
+            "headline-lg-mobile": ["Inter"],
+            "headline-md": ["Inter"],
+            "badge-label": ["Inter"],
+            "label-telemetry": ["JetBrains Mono"],
+            "headline-sm": ["Inter"],
+            "label-code": ["JetBrains Mono"],
+            "body-lg": ["Inter"],
+            "body-md": ["Inter"],
+            "headline-xl-mobile": ["Inter"],
+            "body-sm": ["Inter"],
+            "headline-lg": ["Inter"],
+            "headline-xl": ["Inter"]
+          },
+          "fontSize": {
+            "headline-lg-mobile": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "headline-md": ["24px", { "lineHeight": "32px", "letterSpacing": "-0.015em", "fontWeight": "600" }],
+            "badge-label": ["11px", { "lineHeight": "12px", "letterSpacing": "0.04em", "fontWeight": "600" }],
+            "label-telemetry": ["13px", { "lineHeight": "16px", "letterSpacing": "0.02em", "fontWeight": "500" }],
+            "headline-sm": ["18px", { "lineHeight": "26px", "letterSpacing": "-0.01em", "fontWeight": "600" }],
+            "label-code": ["11px", { "lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "400" }],
+            "body-lg": ["16px", { "lineHeight": "24px", "letterSpacing": "-0.005em", "fontWeight": "400" }],
+            "body-md": ["14px", { "lineHeight": "20px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-xl-mobile": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "700" }],
+            "body-sm": ["12px", { "lineHeight": "16px", "letterSpacing": "0em", "fontWeight": "400" }],
+            "headline-lg": ["32px", { "lineHeight": "40px", "letterSpacing": "-0.02em", "fontWeight": "600" }],
+            "headline-xl": ["48px", { "lineHeight": "56px", "letterSpacing": "-0.03em", "fontWeight": "700" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      display: inline-block;
+      vertical-align: middle;
+      line-height: 1;
+    }
+    /* Ambient hardware backdrop & subtle glass grid */
+    .telemetry-grid {
+      background-size: 24px 24px;
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    }
+  </style>
+</head>
+<body class="bg-background text-on-surface font-body-md min-h-screen flex flex-col justify-between selection:bg-primary-container selection:text-on-primary-container telemetry-grid pb-24">
+<!-- Top App Bar (Shared Components JSON Anchor) -->
+<header class="bg-surface/80 dark:bg-surface/80 backdrop-blur-md border-b border-outline-variant/30 dark:border-outline-variant/30 fixed top-0 left-0 w-full z-50 flex items-center justify-between px-margin py-space-sm">
+<div class="flex items-center gap-space-sm">
+<button aria-label="Swarm Topology" class="w-9 h-9 rounded-lg bg-surface-container-low flex items-center justify-center border border-outline-variant/30 text-primary active:scale-95 transition-transform duration-100">
+<span class="material-symbols-outlined text-[20px]" data-icon="hub">hub</span>
+</button>
+<div class="flex flex-col">
+<span class="text-headline-sm font-headline-sm font-bold tracking-tight text-primary dark:text-primary">Synk</span>
+<span class="font-label-code text-label-code text-on-surface-variant flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary animate-pulse"></span>
+          MESH_P2P :: DAEMON ACTIVE
+        </span>
+</div>
+</div>
+<div class="flex items-center gap-space-xs">
+<button aria-label="Search swarms" class="w-9 h-9 rounded-lg bg-surface-container-low flex items-center justify-center border border-outline-variant/30 text-on-surface-variant hover:text-primary transition-colors duration-150 active:scale-95 duration-100">
+<span class="material-symbols-outlined text-[20px]" data-icon="search">search</span>
+</button>
+<button aria-label="Relay sensors" class="w-9 h-9 rounded-lg bg-surface-container-low flex items-center justify-center border border-outline-variant/30 text-primary active:scale-95 transition-transform duration-100">
+<span class="material-symbols-outlined text-[20px]" data-icon="sensors">sensors</span>
+</button>
+</div>
+</header>
+<!-- Main Canvas / Content -->
+<main class="w-full max-w-md mx-auto pt-24 px-5 flex-1 flex flex-col gap-6">
+<!-- Screen Title & New Swarm Action -->
+<div class="flex items-center justify-between">
+<div>
+<h1 class="text-headline-lg-mobile font-headline-lg-mobile text-on-surface tracking-tight font-bold">Group Swarms</h1>
+<p class="text-body-sm text-on-surface-variant mt-1">Zero-knowledge peer relays</p>
+</div>
+<button class="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-primary/10 border border-primary/30 text-primary hover:bg-primary/20 text-body-sm font-semibold active:scale-95 transition-all shadow-sm">
+<span class="material-symbols-outlined text-[18px]" data-icon="add">add</span>
+<span>New Swarm</span>
+</button>
+</div>
+
+<!-- Summary Swarm Health Banner: Sleek, decluttered minimalist stats strip -->
+<section class="rounded-2xl p-5 bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/30 flex flex-col gap-4 relative overflow-hidden">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="relative flex h-2.5 w-2.5">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-tertiary"></span>
+</span>
+<span class="text-body-md font-semibold text-on-surface tracking-tight">Swarm Health</span>
+</div>
+<span class="text-badge-label font-label-code text-tertiary bg-tertiary/10 border border-tertiary/30 px-2.5 py-0.5 rounded-full">
+99.98% Synced
+</span>
+</div>
+
+<div class="grid grid-cols-3 divide-x divide-outline-variant/20 pt-1 text-center">
+<div class="px-2">
+<span class="block text-body-sm text-on-surface-variant mb-0.5">Down</span>
+<span class="text-body-md font-label-telemetry text-primary font-semibold">142 MB/s</span>
+</div>
+<div class="px-2">
+<span class="block text-body-sm text-on-surface-variant mb-0.5">Upload</span>
+<span class="text-body-md font-label-telemetry text-tertiary font-semibold">88 MB/s</span>
+</div>
+<div class="px-2">
+<span class="block text-body-sm text-on-surface-variant mb-0.5">Latency</span>
+<span class="text-body-md font-label-telemetry text-on-surface font-semibold">&lt;4ms</span>
+</div>
+</div>
+</section>
+
+<!-- Albums List & Swarm Cards: Generous spacing, decluttered layouts -->
+<div class="flex flex-col gap-5">
+<!-- Album Card 1: Creative Studio 2025 -->
+<article class="rounded-2xl p-5 bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 hover:border-outline-variant/40 relative flex flex-col gap-4 transition-colors shadow-sm">
+<!-- Header -->
+<div class="flex items-start justify-between gap-3">
+<div>
+<div class="flex items-center gap-2">
+<h2 class="text-headline-sm font-semibold text-on-surface">Creative Studio 2025</h2>
+<span class="px-2 py-0.5 rounded-full bg-primary/10 border border-primary/20 text-primary text-badge-label font-medium">
+Swarm
+</span>
+</div>
+<p class="text-body-sm text-on-surface-variant mt-1">
+12.8 GB • 42 files • 4 peers online
+</p>
+</div>
+<button aria-label="More swarm options" class="text-on-surface-variant hover:text-primary transition-colors p-1 -mr-1">
+<span class="material-symbols-outlined text-[20px]" data-icon="more_vert">more_vert</span>
+</button>
+</div>
+
+<!-- Media Preview Grid: Clean rounded corners, simplified badges -->
+<div class="grid grid-cols-3 gap-2.5">
+<div class="relative h-20 rounded-xl overflow-hidden border border-outline-variant/20 group">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="A modern cyber-minimalist digital render of architectural glass nodes glowing in deep slate and electric cyan light with subtle volumetric fog in 8k resolution" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBVYFAx_vgMyG_sRYLlmMP3d_zO0ULhhiUaj689n0kN7cH9V3LJC0d3FpyQ6eCnGBWzBdw6xVyKE164c0Hd-ynVouRgYYVlzQBJf9DfXlabFK3PhINN0MUnXoyAhdTjMjeTtGw7CPq-djc9hE6H63-DyoJTZdfQigyzpEZYWaJHUT9aXL38C9nn2fj-9ANmj2JOGsjjaVt09TY1FHJ1T5VVxOVZFesMmt-YX0a31SCB">
+<span class="absolute bottom-1.5 left-1.5 bg-surface-container-lowest/80 text-on-surface px-1.5 py-0.5 rounded text-[10px] font-label-code">Render</span>
+</div>
+<div class="relative h-20 rounded-xl overflow-hidden border border-outline-variant/20 group">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Abstract 3D typographic layout posters with dark graphite textures and luminescent emerald signal lines showcasing brutalist graphic design aesthetics" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB18vWnroTBRllwFeXowjKjC5DcPw2f3AjHuFWd4xrDVPUpdnQeOSXQ_5xvaql8mx5RE1wZy1t-QbrTWLL0pz2QMm-8wlSLxQuVhgpZld4K94I11njCkrOB3KJ_3svFTPmz1myPEYP-GP_ZNpsOGL8kOu2GTGQ5CRRTPvdMrT8efBdu3W_QE26iLQWNe_19MCXr9MP4gPsxKFqlLPDwlRGKUr9TAyLnzs0bxwHNFHLr">
+<span class="absolute bottom-1.5 left-1.5 bg-surface-container-lowest/80 text-on-surface px-1.5 py-0.5 rounded text-[10px] font-label-code">Assets</span>
+</div>
+<div class="relative h-20 rounded-xl overflow-hidden border border-outline-variant/20 bg-surface-container flex flex-col items-center justify-center text-center p-2">
+<span class="material-symbols-outlined text-primary text-[22px]" data-icon="folder_open">folder_open</span>
+<span class="text-body-sm font-medium text-on-surface mt-1">+39</span>
+</div>
+</div>
+
+<!-- Sleek continuous progress bar & clean peer count footer -->
+<div class="flex flex-col gap-2 pt-1">
+<div class="w-full h-1.5 rounded-full bg-surface-container-highest overflow-hidden">
+<div class="h-full bg-tertiary rounded-full w-full"></div>
+</div>
+<div class="flex items-center justify-between text-body-sm">
+<div class="flex items-center -space-x-1.5">
+<div class="w-6 h-6 rounded-full border border-surface-container-low bg-surface-variant flex items-center justify-center text-[10px] text-primary font-bold">AL</div>
+<div class="w-6 h-6 rounded-full border border-surface-container-low bg-surface-bright flex items-center justify-center text-[10px] text-secondary font-bold">MA</div>
+<div class="w-6 h-6 rounded-full border border-surface-container-low bg-surface-container-highest flex items-center justify-center text-[10px] text-primary-fixed-dim font-bold">SA</div>
+<div class="w-6 h-6 rounded-full border border-surface-container-low bg-secondary-container flex items-center justify-center text-[10px] text-on-secondary-container font-bold">+1</div>
+</div>
+<span class="text-body-sm text-tertiary font-medium">100% Seeded</span>
+</div>
+</div>
+</article>
+
+<!-- Album Card 2: Dev Sprint Raw Logs & Builds -->
+<article class="rounded-2xl p-5 bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 hover:border-outline-variant/40 relative flex flex-col gap-4 transition-colors shadow-sm">
+<div class="flex items-start justify-between gap-3">
+<div>
+<div class="flex items-center gap-2">
+<h2 class="text-headline-sm font-semibold text-on-surface">Dev Sprint Logs &amp; Builds</h2>
+<span class="px-2 py-0.5 rounded-full bg-tertiary/10 border border-tertiary/20 text-tertiary text-badge-label font-medium">
+Synced
+</span>
+</div>
+<p class="text-body-sm text-on-surface-variant mt-1">
+Auto-decompress • 8 peers connected
+</p>
+</div>
+<button aria-label="More swarm options" class="text-on-surface-variant hover:text-primary transition-colors p-1 -mr-1">
+<span class="material-symbols-outlined text-[20px]" data-icon="more_vert">more_vert</span>
+</button>
+</div>
+
+<!-- Simplified build banner -->
+<div class="p-3 rounded-xl bg-surface-container/60 border border-outline-variant/20 flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-primary text-[20px]" data-icon="deployed_code">deployed_code</span>
+<div>
+<span class="text-body-sm font-semibold text-on-surface block">build_v4.2.apk</span>
+<span class="text-[11px] text-on-surface-variant font-label-code">Pushed by @chen</span>
+</div>
+</div>
+<span class="text-body-sm text-on-surface-variant">5m ago</span>
+</div>
+
+<!-- Footer -->
+<div class="flex items-center justify-between text-body-sm pt-0.5">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span class="text-body-sm text-on-surface-variant">8 relay nodes</span>
+</div>
+<span class="text-body-sm text-primary font-medium cursor-pointer hover:underline">View Log</span>
+</div>
+</article>
+
+<!-- Album Card 3: Tokyo Trip 4K Raw Media -->
+<article class="rounded-2xl p-5 bg-surface-container-low/70 backdrop-blur-xl border border-outline-variant/20 hover:border-outline-variant/40 relative flex flex-col gap-4 transition-colors shadow-sm">
+<div class="flex items-start justify-between gap-3">
+<div>
+<div class="flex items-center gap-2">
+<h2 class="text-headline-sm font-semibold text-on-surface">Tokyo Trip 4K Raw</h2>
+<span class="px-2 py-0.5 rounded-full bg-secondary-container/20 border border-secondary/30 text-secondary text-badge-label font-medium">
+Local Seed
+</span>
+</div>
+<p class="text-body-sm text-on-surface-variant mt-1">
+86.4 GB • 5 peers available
+</p>
+</div>
+<button aria-label="More swarm options" class="text-on-surface-variant hover:text-primary transition-colors p-1 -mr-1">
+<span class="material-symbols-outlined text-[20px]" data-icon="more_vert">more_vert</span>
+</button>
+</div>
+
+<!-- Media Preview -->
+<div class="grid grid-cols-2 gap-2.5">
+<div class="relative h-24 rounded-xl overflow-hidden border border-outline-variant/20 group">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="High quality nocturnal shot of rain slicked Shinjuku Tokyo streets illuminated by glowing cyan and magenta neon storefronts reflected in puddle surfaces" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAgtkC3OMnvtgp0TME-aTQ7BpjJN9M9tPMVUqMmhx3wfPVV6lZnf-mNmfaoFrZ7HwqrhkqeSSZ-izKjRiNbibFTUEVAgBfiQ2Ow5smrGRGBFqaZ3VZDYfcgTxxlNCCxMVMsuLcAwEvbCwE7Wvd1PoYPGzQDWJRJaNGxtPk265lKTotg5fMBM6vSD5KxR3G3znjhNehCAInukkpk4ck7YH1VWASj_Ccg7UxPcwUxmVKM">
+<div class="absolute inset-0 bg-gradient-to-t from-background/80 via-transparent to-transparent flex items-end p-2">
+<span class="text-[11px] font-label-code text-on-surface">CLIP_008.mov</span>
+</div>
+</div>
+<div class="relative h-24 rounded-xl overflow-hidden border border-outline-variant/20 group">
+<img class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" data-alt="Moody cinematic wide angle photograph of Tokyo Tower silhouetted against deep midnight blue urban skyline with vibrant cybernetic telemetry overlays" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBQV0xSKvMQ3wxkVvb4grwbxk2inIppvt2LUtjAQ6kiID8nUBa5KdbVz0ClTZ6X1DGKtVeStewKoxwWNrp9tksJ9vTJNY3M7aU8q1-9HQzFzxlc29O4MRsp2kd3ZgD2-TXsC1iwkLT1vjRH5CyUzpT-wCayLthpv2iI_lIkesB1G3R_pJMEFkta6Khlz1ZQDGn4HNPlNNIx_KCYvaK503qDMZefQzqUEWFVdfyZbAEV">
+<div class="absolute inset-0 bg-gradient-to-t from-background/80 via-transparent to-transparent flex items-end p-2">
+<span class="text-[11px] font-label-code text-on-surface">DRONE_PAN.raw</span>
+</div>
+</div>
+</div>
+
+<div class="flex items-center justify-between pt-0.5 text-body-sm text-on-surface-variant">
+<span class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+MacStudio.local
+</span>
+<button class="text-primary hover:underline flex items-center gap-0.5 font-medium">
+Connect BLE
+<span class="material-symbols-outlined text-[16px]" data-icon="chevron_right">chevron_right</span>
+</button>
+</div>
+</article>
+</div>
+</main>
+<!-- Contextual Floating Action Button: Share to Album -->
+<aside class="fixed bottom-20 right-4 z-40">
+<button class="flex items-center gap-2 px-5 py-3 rounded-full bg-primary-container text-on-primary-container font-headline-sm font-bold shadow-lg shadow-primary-container/25 active:scale-95 transition-transform duration-100 border border-primary" onclick="document.getElementById('upload-modal-preview').classList.toggle('hidden')">
+<span class="material-symbols-outlined text-[20px]" data-icon="upload_file">upload_file</span>
+<span>+ Share to Album</span>
+</button>
+</aside>
+<!-- Upload Modal / Swarm Dispatcher Preview (Interactive drawer/popup) -->
+<div class="hidden fixed inset-0 z-50 bg-background/80 backdrop-blur-md flex items-end sm:items-center justify-center p-4" id="upload-modal-preview">
+<div class="w-full max-w-sm rounded-2xl bg-surface-container-low border border-primary/30 p-space-md flex flex-col gap-space-sm shadow-2xl relative">
+<div class="flex items-center justify-between pb-2 border-b border-outline-variant/30">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-[20px]" data-icon="cloud_upload">cloud_upload</span>
+<h3 class="text-headline-sm font-headline-sm text-on-surface">P2P Swarm Dispatcher</h3>
+</div>
+<button class="text-on-surface-variant hover:text-on-surface p-1" onclick="document.getElementById('upload-modal-preview').classList.add('hidden')">
+<span class="material-symbols-outlined text-[20px]" data-icon="close">close</span>
+</button>
+</div>
+<div class="flex flex-col gap-2">
+<label class="font-label-telemetry text-label-code text-on-surface-variant">Select Destination Swarm Album</label>
+<select class="w-full bg-surface-container-lowest border border-outline-variant/40 rounded-lg px-3 py-2 text-body-md text-on-surface focus:border-primary focus:ring-1 focus:ring-primary font-body-md">
+<option>Creative Studio 2025 (4 Online LAN Peers)</option>
+<option>Dev Sprint Raw Logs &amp; Builds (8 Peers)</option>
+<option>Tokyo Trip 4K Raw Media (Offline Mesh)</option>
+</select>
+</div>
+<!-- Drag & Drop Zone -->
+<div class="border-2 border-dashed border-primary/40 rounded-xl p-space-md flex flex-col items-center justify-center text-center bg-surface-container-lowest/50 hover:bg-surface-container-lowest/80 transition-colors cursor-pointer py-6">
+<span class="material-symbols-outlined text-primary text-[32px] mb-1" data-icon="file_upload">file_upload</span>
+<span class="font-headline-sm text-body-md font-semibold text-on-surface">Drop files or Tap to browse</span>
+<span class="font-label-code text-[11px] text-on-surface-variant mt-1">Chunk hashing &amp; zero-knowledge seed distribution immediate</span>
+</div>
+<div class="flex items-center justify-between pt-2">
+<span class="font-label-code text-label-code text-on-surface-variant">ENCRYPTION: ChaCha20-Poly1305</span>
+<button class="px-4 py-1.5 rounded-full bg-primary-container text-on-primary-container font-semibold text-body-sm active:scale-95" onclick="document.getElementById('upload-modal-preview').classList.add('hidden')">
+          Broadcast
+        </button>
+</div>
+</div>
+</div>
+<!-- Bottom Navigation Bar (Shared Components JSON Anchor) -->
+<!-- Swarms tab is set as active with exact styling requested -->
+<nav class="bg-surface-container-lowest/90 dark:bg-surface-container-lowest/90 backdrop-blur-xl border-t border-outline-variant/30 dark:border-outline-variant/30 fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-margin py-space-xs">
+<!-- Item 1: Activity -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95 transition-transform duration-100" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="swap_horiz">swap_horiz</span>
+<span class="text-badge-label font-badge-label">Activity</span>
+</a>
+<!-- Item 2: Feeds -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95 transition-transform duration-100" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="dynamic_feed">dynamic_feed</span>
+<span class="text-badge-label font-badge-label">Feeds</span>
+</a>
+<!-- Item 3: Swarms (ACTIVE STATE) -->
+<a class="flex flex-col items-center justify-center text-primary dark:text-primary gap-1 py-1 active:scale-95 transition-transform duration-100" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="grain">grain</span>
+<span class="text-badge-label font-badge-label font-bold">Swarms</span>
+</a>
+<!-- Item 4: Devices -->
+<a class="flex flex-col items-center justify-center text-on-surface-variant dark:text-on-surface-variant gap-1 py-1 hover:text-primary-fixed-dim dark:hover:text-primary-fixed-dim transition-colors duration-150 active:scale-95 transition-transform duration-100" href="#">
+<span class="material-symbols-outlined text-[20px]" data-icon="devices">devices</span>
+<span class="text-badge-label font-badge-label">Devices</span>
+</a>
+</nav>
+
+
+</body></html>

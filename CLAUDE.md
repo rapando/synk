@@ -1,0 +1,21 @@
+# Synk
+
+Rust engine (iroh/QUIC) + Rust server + Flutter app (macOS arm64, Android). Peer-to-peer file sharing in a chat-style UI.
+
+- Spec: `docs/SPEC.md` · Plan and task status: `docs/PLAN.md` · Where things live: `filemap.md`
+- Area rules: `.claude/skills/<name>/SKILL.md` (transfer-engine, synk-server, synk-ui, flutter-rust-bridge, device-identity, network-testing, platform-release)
+
+## Commands
+
+Defined by the scaffold task in `justfile`; list them here once they exist (build, test, lint, codegen, run).
+
+## Conventions
+
+- Wire types live only in `crates/synk-proto`. Never redefine them in the server, FFI, or Dart.
+- iroh is imported only inside `synk-core::net`. Check the pinned version's docs before using its API; same for flutter_rust_bridge.
+- A received file must be byte-identical. Transfers resume from the last verified chunk after network loss, kill, or reboot. Never weaken this for speed.
+- The server never sees plaintext or private keys. Keys, tokens, and signatures never appear in logs.
+- The UI holds no transfer logic and uses only theme tokens and the wording in the synk-ui skill (Direct, Relayed, Held, Paused, Delivered, Saved, Expired).
+- `designs/` is Stitch reference only; SPEC §7 and the synk-ui skill override it.
+- Speed or resume claims need numbers from the network-testing profiles.
+- Update `filemap.md` when adding or moving files. Never push, deploy, or upload builds unless asked.
