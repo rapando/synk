@@ -22,3 +22,4 @@
 - `app/rust_builder/` — cargokit glue (flutter_rust_bridge 2.13.0 template) that compiles `crates/synk-ffi` into the Android and macOS builds; `macos/synk_ffi.podspec`, `android/build.gradle`
 - `tests/net/` — (planned) network profiles and benchmark harness
 - `deploy/` — (planned) Vultr deployment config and runbook
+- `docs/design/review-mockups.html` — approved screen mockups (HTML/CSS source of the review artifact); the visual reference for app work
