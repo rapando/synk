@@ -30,7 +30,7 @@ One device = one key pair = one username. There are no passwords and no multi-de
 ## Rules
 
 - Private keys, session tokens, nonces, and signatures never appear in logs, crash reports, analytics, or error strings.
-- Biometric enrolment changes invalidate the key by default on both platforms; handle the "key permanently invalidated" error with a clear re-registration path, not a crash.
+- Owner decision (2026-11-13): adding or changing a fingerprint or face must NOT reset identity. Create the device key so biometric enrolment changes do not invalidate it (Android: `setInvalidatedByBiometricEnrollment(false)`; Apple: user-presence access control, not current-biometry-set). Still handle the "key permanently invalidated" error (e.g. device credential removed) with a clear re-registration path, not a crash.
 - Fall back to device passcode when biometrics are unavailable; never fall back to an app-defined PIN.
 - Received files are untrusted input: sanitise filenames (no path separators, no `..`, length limits, reserved names), never auto-open, never execute.
 - Enforce quotas and rate limits on anything a stranger can trigger (registration, lookup, adds, invite acceptance).

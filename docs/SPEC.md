@@ -70,7 +70,7 @@ UI vocabulary for routes: Direct, Relayed, Held, Offline.
 
 ## 5. Identity and trust
 
-- **Device key:** generated on first launch in secure hardware (Android Keystore/StrongBox; macOS Secure Enclave). Non-exportable. Gated by biometrics with device-credential fallback. On macOS, if Secure Enclave keys are unavailable without a paid developer team, fall back to a Keychain key gated by Touch ID/password and record that in §11.
+- **Device key:** generated on first launch in secure hardware (Android Keystore/StrongBox; macOS Secure Enclave). Non-exportable. Gated by biometrics with device-credential fallback. Adding or changing a fingerprint or face does not reset the identity. On macOS, if Secure Enclave keys are unavailable without a paid developer team, fall back to a Keychain key gated by Touch ID/password and record that in §11.
 - **Transport and hold keys:** the hardware key type (P-256) cannot be the engine's network identity, so the device key signs a certificate for two software keys stored encrypted at rest: an Ed25519 transport key (network identity, login) and an X25519 hold key (decrypting held files). Contacts pin the device key and accept the other two only through that certificate.
 - **Registration:** username (unique, case-insensitive, 3–24 chars of `a-z 0-9 . _`) + public key, proven by signing a server nonce.
 - **Login:** challenge–response per session, signed by the certified transport key so background work (reconnects, held downloads) needs no unlock prompt. The hardware device key signs registration and key rotation. No passwords.
