@@ -30,6 +30,31 @@ test:
     cargo test --workspace --locked
     cd {{app}} && flutter test
 
+# Server integration tests against a throwaway PostgreSQL container (needs Docker;
+# fails rather than skips when Docker is not running).
+test-server:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! docker info >/dev/null 2>&1; then
+        echo "Docker is not running (start Docker Desktop: open -a Docker)." >&2
+        exit 1
+    fi
+    cid="$(docker run -d --rm --label synk-server-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
+    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
+    for _ in $(seq 1 180); do
+        docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    SYNK_TEST_REQUIRE_DB=1 \
+    SYNK_TEST_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
+        cargo test -p synk-server --locked
+
+# Engine large-file test (multi-GB sparse file, release mode). Needs that much free
+# disk for the received copy; `SYNK_LARGE_TEST_GIB=1 just test-large` for 1 GiB.
+test-large:
+    cargo test --release --locked -p synk-core -- --ignored --nocapture
+
 # Regenerate the Dart <-> Rust bindings (crates/synk-ffi <-> app/lib/src/rust).
 codegen:
     cd {{app}} && flutter_rust_bridge_codegen generate

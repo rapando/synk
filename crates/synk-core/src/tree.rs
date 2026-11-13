@@ -1,7 +1,7 @@
 //! BLAKE3 leaf tree (`docs/PROTOCOL.md` §5).
 //!
-//! FIRST CUT from the task 2 spike; task 3 owns it from here. The maths is final (it
-//! defines the wire format); the API around it is not.
+//! The maths defines the wire format (manifests, leaf checks); do not change it without
+//! a protocol version bump.
 //!
 //! A file is cut into aligned leaves of `2^leaf_log2` bytes. Each leaf is a complete
 //! subtree of the file's standard BLAKE3 tree, so its chaining value (CV) can be

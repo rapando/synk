@@ -1,0 +1,142 @@
+//! What the engine reports to its user (UI through FFI, or `synk-cli`).
+//!
+//! One ordered stream of [`TransferEvent`]s. State names follow SPEC §7 (Sending,
+//! Receiving, Paused, Delivered, Saved, Failed); `Cancelled` is the engine's terminal
+//! state for a cancelled send, whose UI wording is open (PROTOCOL P10). Progress events
+//! are throttled to at most ten per second per transfer.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use synk_proto::identity::DeviceKey;
+use synk_proto::ids::TransferId;
+use synk_proto::peer::{DeferReason, ErrorCode};
+
+/// Minimum spacing of progress events for one transfer (≤ 10 per second).
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Which way the files move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// This device sends.
+    Outgoing,
+    /// This device receives.
+    Incoming,
+}
+
+/// How the bytes travel right now. `Held` and `Offline` arrive with the held route
+/// (tasks 9–10) and reconnects (task 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// A direct UDP path (same network or hole punched).
+    Direct,
+    /// Through the Synk relay.
+    Relayed,
+}
+
+/// Why a transfer is paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    /// No connection to the peer (unreachable, or the connection was lost).
+    Offline,
+    /// The receiver accepted but deferred the start.
+    Deferred(DeferReason),
+    /// A retryable error (`Disposition::Pause`).
+    Error(ErrorCode),
+}
+
+/// Transfer state (SPEC §7 file states, per transfer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferState {
+    /// Outgoing: hashing, offered, or bytes moving.
+    Sending,
+    /// Incoming: bytes moving.
+    Receiving,
+    /// Not moving; resumes later (reconnect and resume arrive with task 4).
+    Paused(PauseReason),
+    /// Outgoing: every file verified and saved by the receiver. Terminal.
+    Delivered,
+    /// Incoming: every file verified and saved. Terminal.
+    Saved,
+    /// Stopped by an error (`Disposition::Fail`, or `Block` for certificate and contact
+    /// errors: see [`ErrorCode::disposition`]). Terminal; partial data removed.
+    Failed(ErrorCode),
+    /// Cancelled by a person on either side. Terminal; partial data removed.
+    Cancelled {
+        /// The peer cancelled (rather than this device).
+        by_peer: bool,
+    },
+}
+
+impl TransferState {
+    /// No further events follow for this transfer.
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            TransferState::Delivered
+                | TransferState::Saved
+                | TransferState::Failed(_)
+                | TransferState::Cancelled { .. }
+        )
+    }
+}
+
+/// One file of a transfer, as shown in the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSummary {
+    /// Display name (sanitised on the receiver).
+    pub name: String,
+    /// Bytes.
+    pub size: u64,
+}
+
+/// Engine events.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TransferEvent {
+    /// A transfer exists (first event for its id).
+    Added {
+        /// The send.
+        id: TransferId,
+        /// Outgoing or incoming.
+        direction: Direction,
+        /// The other device.
+        peer: DeviceKey,
+        /// Files in offer order.
+        files: Vec<FileSummary>,
+        /// Optional note.
+        note: Option<String>,
+    },
+    /// State change.
+    State {
+        /// The send.
+        id: TransferId,
+        /// New state.
+        state: TransferState,
+    },
+    /// Verified bytes so far (receiver-confirmed on the sender). Throttled.
+    Progress {
+        /// The send.
+        id: TransferId,
+        /// Bytes verified.
+        done: u64,
+        /// Total bytes.
+        total: u64,
+    },
+    /// One file finished: saved here (incoming) or confirmed saved by the receiver
+    /// (outgoing).
+    FileDone {
+        /// The send.
+        id: TransferId,
+        /// Position in the offer.
+        file_index: u32,
+        /// Where it was saved (incoming only).
+        path: Option<PathBuf>,
+    },
+    /// The route used by this transfer changed.
+    Route {
+        /// The send.
+        id: TransferId,
+        /// New route.
+        route: Route,
+    },
+}

@@ -1,0 +1,234 @@
+//! `devices`: the username registry and each device's current certificate.
+
+use sqlx::PgPool;
+use synk_proto::identity::{DeviceCert, DeviceKey, TransportKey};
+use synk_proto::username::Username;
+
+use super::unique_violation;
+use crate::error::ApiErr;
+
+/// An active device as login and rotation need it.
+#[derive(Debug, Clone)]
+pub struct Device {
+    /// Row id (foreign key for sessions and, later, contacts and holds).
+    pub id: i64,
+    /// Normalised username.
+    pub username: Username,
+    /// Current certificate.
+    pub cert: DeviceCert,
+}
+
+/// Which uniqueness rule a write broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// The username belongs to an active device.
+    Username,
+    /// The device key already owns a username.
+    DeviceKey,
+    /// The transport key is another active device's.
+    TransportKey,
+}
+
+impl Taken {
+    /// The `conflict` response for this rule.
+    pub fn into_api(self) -> ApiErr {
+        ApiErr::conflict(match self {
+            Self::Username => "username is taken",
+            Self::DeviceKey => "this device already has a username",
+            Self::TransportKey => "transport key is in use",
+        })
+    }
+
+    fn from_index(index: &str) -> Option<Self> {
+        match index {
+            "devices_username_active" => Some(Self::Username),
+            "devices_device_key_active" => Some(Self::DeviceKey),
+            "devices_transport_key_active" => Some(Self::TransportKey),
+            _ => None,
+        }
+    }
+}
+
+/// CBOR encoding of a certificate for the `cert` column.
+pub fn encode_cert(cert: &DeviceCert) -> Result<Vec<u8>, ApiErr> {
+    let mut out = Vec::new();
+    ciborium::into_writer(cert, &mut out).map_err(|_| {
+        tracing::error!("certificate encoding failed");
+        ApiErr::internal()
+    })?;
+    Ok(out)
+}
+
+pub(crate) fn decode_cert(bytes: &[u8]) -> Result<DeviceCert, ApiErr> {
+    ciborium::from_reader(bytes).map_err(|_| {
+        tracing::error!("stored certificate does not decode");
+        ApiErr::internal()
+    })
+}
+
+pub(crate) fn decode_username(name: String) -> Result<Username, ApiErr> {
+    Username::parse(&name).map_err(|_| {
+        tracing::error!("stored username is not valid");
+        ApiErr::internal()
+    })
+}
+
+/// Early check for a friendlier error before the client signs anything. The insert
+/// still enforces uniqueness.
+pub async fn check_available(
+    db: &PgPool,
+    username: &Username,
+    device_key: &DeviceKey,
+) -> Result<Option<Taken>, ApiErr> {
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT lower(username) = lower($1) FROM devices
+         WHERE released_at IS NULL AND (lower(username) = lower($1) OR device_key = $2)
+         LIMIT 1",
+    )
+    .bind(username.as_str())
+    .bind(device_key.as_bytes().as_slice())
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(same_name,)| {
+        if same_name {
+            Taken::Username
+        } else {
+            Taken::DeviceKey
+        }
+    }))
+}
+
+/// Registers a device. Concurrent registrations of one username: exactly one succeeds,
+/// the others get [`Taken`].
+pub async fn insert(
+    db: &PgPool,
+    username: &Username,
+    cert: &DeviceCert,
+    now: i64,
+) -> Result<Result<i64, Taken>, ApiErr> {
+    let r: Result<(i64,), sqlx::Error> = sqlx::query_as(
+        "INSERT INTO devices (username, device_key, transport_key, hold_key, cert,
+                              cert_generation, created_at, last_login_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+         RETURNING id",
+    )
+    .bind(username.as_str())
+    .bind(cert.device_key.as_bytes().as_slice())
+    .bind(cert.transport_key.as_bytes().as_slice())
+    .bind(cert.hold_key.as_bytes().as_slice())
+    .bind(encode_cert(cert)?)
+    .bind(i64::from(cert.generation))
+    .bind(now)
+    .fetch_one(db)
+    .await;
+    match r {
+        Ok((id,)) => Ok(Ok(id)),
+        Err(e) => match unique_violation(&e).as_deref().and_then(Taken::from_index) {
+            Some(t) => Ok(Err(t)),
+            None => Err(e.into()),
+        },
+    }
+}
+
+/// Records a login by `transport_key` if it is the current key of an active device.
+pub async fn touch_login(
+    db: &PgPool,
+    transport_key: &TransportKey,
+    now: i64,
+) -> Result<Option<Device>, ApiErr> {
+    let row: Option<(i64, String, Vec<u8>)> = sqlx::query_as(
+        "UPDATE devices SET last_login_at = GREATEST(last_login_at, $2)
+         WHERE transport_key = $1 AND released_at IS NULL
+         RETURNING id, username, cert",
+    )
+    .bind(transport_key.as_bytes().as_slice())
+    .bind(now)
+    .fetch_optional(db)
+    .await?;
+    row.map(|(id, name, cert)| {
+        Ok(Device {
+            id,
+            username: decode_username(name)?,
+            cert: decode_cert(&cert)?,
+        })
+    })
+    .transpose()
+}
+
+/// Outcome of [`rotate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotateOutcome {
+    /// Stored.
+    Done,
+    /// The stored generation is not `new.generation - 1` (or the device is released).
+    StaleGeneration,
+    /// The new transport key belongs to another active device.
+    Taken(Taken),
+}
+
+/// Replaces the certificate of device `id` if its stored generation is exactly
+/// `new.generation - 1` (compare-and-set, so concurrent rotations cannot both win).
+pub async fn rotate(db: &PgPool, id: i64, new: &DeviceCert) -> Result<RotateOutcome, ApiErr> {
+    let r = sqlx::query(
+        "UPDATE devices
+         SET transport_key = $2, hold_key = $3, cert = $4, cert_generation = $5
+         WHERE id = $1 AND cert_generation = $5 - 1 AND released_at IS NULL",
+    )
+    .bind(id)
+    .bind(new.transport_key.as_bytes().as_slice())
+    .bind(new.hold_key.as_bytes().as_slice())
+    .bind(encode_cert(new)?)
+    .bind(i64::from(new.generation))
+    .execute(db)
+    .await;
+    match r {
+        Ok(done) if done.rows_affected() == 1 => Ok(RotateOutcome::Done),
+        Ok(_) => Ok(RotateOutcome::StaleGeneration),
+        Err(e) => match unique_violation(&e).as_deref().and_then(Taken::from_index) {
+            Some(t) => Ok(RotateOutcome::Taken(t)),
+            None => Err(e.into()),
+        },
+    }
+}
+
+/// Releases every active device whose last login is before `cutoff`, and in the same
+/// transaction deletes their sessions, deletes every contact edge from or to them (so
+/// they are no longer anyone's contact, connected or waiting), and cancels their open
+/// invites. One statement per step, each idempotent, so it is safe to run on several
+/// instances at once. Returns how many devices this call released.
+pub async fn release_inactive(db: &PgPool, cutoff: i64, now: i64) -> Result<u64, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let released: Vec<(i64,)> = sqlx::query_as(
+        "UPDATE devices SET released_at = $2
+         WHERE released_at IS NULL AND last_login_at < $1
+         RETURNING id",
+    )
+    .bind(cutoff)
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    let ids: Vec<i64> = released.into_iter().map(|(id,)| id).collect();
+    if !ids.is_empty() {
+        sqlx::query("DELETE FROM sessions WHERE device_id = ANY($1)")
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM contact_edges WHERE from_device = ANY($1) OR to_device = ANY($1)")
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE invites SET cancelled_at = $2
+             WHERE owner_device = ANY($1) AND used_at IS NULL AND cancelled_at IS NULL",
+        )
+        .bind(&ids)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        // Task 8 hook: send ServerEvent::ContactRemoved to the released devices' former
+        // connected contacts (collect them with contacts::connected_contacts_of before
+        // the DELETE above).
+    }
+    tx.commit().await?;
+    Ok(ids.len() as u64)
+}

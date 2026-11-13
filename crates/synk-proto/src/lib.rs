@@ -11,7 +11,10 @@
 //! - [`chunking`]: leaf and hold-segment arithmetic.
 //! - [`hold`]: held-file envelope and encryption byte layouts.
 //!
-//! This crate does no crypto, networking, or I/O.
+//! - [`verify`] (feature `verify`): signature checks for the [`identity`] layouts.
+//!
+//! This crate does no networking or I/O, and no crypto except signature verification
+//! behind the `verify` feature.
 
 pub mod api;
 pub mod bytes;
@@ -22,6 +25,8 @@ pub mod identity;
 pub mod ids;
 pub mod peer;
 pub mod username;
+#[cfg(feature = "verify")]
+pub mod verify;
 
 pub use bytes::{ByteBuf, FromBase64, Hash};
 pub use peer::ALPN;

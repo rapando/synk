@@ -7,12 +7,33 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "synk_server"
+path = "src/lib.rs"
+
 [[bin]]
 name = "synk-server"
 path = "src/main.rs"
 
 [dependencies]
-synk-proto.workspace = true
+synk-proto = { workspace = true, features = ["verify"] }
+anyhow.workspace = true
+axum.workspace = true
+ciborium.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal"] }
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+data-encoding.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 
 [lints]
 workspace = true

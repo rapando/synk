@@ -11,11 +11,17 @@
 - `Cargo.toml` — Rust workspace, shared dependency pins, workspace lints; `rust-toolchain.toml`, `rustfmt.toml` beside it
 - `justfile` — all build, test, lint, codegen, and run commands
 - `.github/workflows/ci.yml` — Rust checks, codegen-is-clean, flutter analyze/test
-- `crates/synk-proto/` — wire types shared by engine and server: `peer` (CBOR peer messages), `api` (server JSON + `paths`), `identity`, `chunking`, `hold`, `codec`
-- `crates/synk-core/` — transfer engine; `src/net/` is the only iroh importer (`net/spike.rs` is the task 2 spike); `src/tree.rs` BLAKE3 leaf tree
+- `crates/synk-proto/` — wire types shared by engine and server: `peer` (CBOR peer messages), `api` (server JSON + `paths`), `identity`, `chunking`, `hold`, `codec`; `verify` (feature `verify`, ring): DeviceCert / registration / rotation / login signature checks
+- `crates/synk-core/` — transfer engine (`lib.rs` re-exports the public API); `src/net/` is the only iroh importer (endpoint, contact hooks, streams, route; `net/tests.rs` in-process test relay)
+- `crates/synk-core/src/engine/` — `mod.rs` `Engine` handle, `EngineConfig`, `Tuning`, `AcceptPolicy`, test hooks; `session.rs` per-contact connection, `Hello`, control dispatch, lanes, route/close watch; `send.rs` outgoing transfers and lane serving; `receive.rs` offer checks, name reservation, manifest + leaf pull, whole-file check, save; `error.rs` `EngineError` / `TransferError` → state; `tests.rs` two-engine integration tests
+- `crates/synk-core/src/` — `events.rs` `TransferEvent` / `TransferState` / `Route`; `identity.rs` `DeviceSigner`, software P-256 signer, transport/hold secrets, `LocalIdentity`, peer cert checks; `contacts.rs` `ContactPolicy` / `AddressBook` + `MemoryDirectory`; `store.rs` `TransferStore` + `MemoryStore`; `names.rs` received-name sanitising and uniqueness; `files.rs` blocking file I/O (hash, leaf read/write, whole-file check, no-replace rename, free space); `wire.rs` frame I/O; `tree.rs` BLAKE3 leaf tree
 - `crates/synk-ffi/` — package `synk_ffi` (underscore: cargokit names the library after the package); flutter_rust_bridge surface; `src/api/` is scanned by codegen, `src/frb_generated.rs` is generated
-- `crates/synk-cli/` — terminal driver for tests and benchmarks (`spike-recv` / `spike-send` until task 3)
-- `server/` — `synk-server` binary: registry, login, contacts, relay, hold store; `migrations/` (planned) for SQL
+- `crates/synk-cli/` — terminal driver for tests and benchmarks; `src/transfer_cmds.rs` `id` / `recv` / `send` (software identity file, contact cards)
+- `crates/synk-cli/src/server_client.rs` — typed HTTP client for the server API; `server_cmds.rs` — `register` / `login` / `rotate` / `contacts add|list|remove` / `invite create|list|cancel|preview|accept` with software keys in a key directory (CLI/test only)
+- `server/` — `synk-server` (lib + binary): registry, login, contacts, relay, hold store; `.env.example` documents every `SYNK_*` variable
+- `server/src/` — `config`, `clock` (injectable time), `state`, `error` (`ApiErr`, `ApiJson`), `auth` (sessions, `Authed` extractor), `rate_limit`, `client_ip`, `crypto`, `jobs` (90-day release, cleanup), `routes/` (one module per API area: `register`, `login`, `certs`, `contacts`, `invites`), `db/` (one module per table group: `devices`, `challenges`, `sessions`, `contacts` — also the internal `are_connected` / `connected_contacts_of` API — and `invites`)
+- `server/migrations/` — forward-only SQL migrations (sqlx, embedded at build time): `0001_registry.sql` (devices, challenges, sessions), `0002_contacts.sql` (contact_edges, invites)
+- `server/tests/api/` — integration tests against real PostgreSQL (Docker or `SYNK_TEST_DATABASE_URL`; `just test-server`); `contacts.rs`, `invites.rs` cover task 7; `server/tests/logs.rs` — no-secrets-in-logs test
 - `app/` — Flutter app (macOS, Android); `lib/engine` is the only user of the bindings
 - `app/lib/theme/` — design tokens (`tokens.dart`), type styles, `SynkTone` state colours, icon glyph paths, dark `ThemeData`
 - `app/lib/components/` — shared stateless widgets (rows, avatars, file bubble + `FileItem`/`FileState` model, buttons, sheet, composer, `SynkScaffold`); `components.dart` exports all

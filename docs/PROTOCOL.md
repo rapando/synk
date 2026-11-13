@@ -86,24 +86,25 @@ So (as SPEC §5 anticipated) the device key certifies software keys.
 "synk/device-cert/v1\0" || version u16 || device_key[65] || transport_key[32] || hold_key[32] || generation u32 || issued_at i64   (big-endian)
 ```
 
-All signed messages use fixed layouts with their own NUL-terminated domain tag (`synk/register/v1`, `synk/rotate/v1`, `synk/login/v1`, `synk/hold/v1/signature`), never a serde encoding. Verification of P-256 signatures uses `ring` (`ECDSA_P256_SHA256_ASN1`, uncompressed SEC1 keys — the reason for the 65-byte encoding); Ed25519 uses `ed25519-dalek` (already in the tree via iroh).
+All signed messages use fixed layouts with their own NUL-terminated domain tag (`synk/register/v1`, `synk/rotate/v1`, `synk/login/v1`, `synk/hold/v1/signature`), never a serde encoding. Verification (`synk_proto::verify`, feature `verify`) uses `ring` for both: P-256 with `ECDSA_P256_SHA256_ASN1` (uncompressed SEC1 keys — the reason for the 65-byte encoding) and Ed25519 with `ED25519`. The server verifies with it; iroh's own handshakes use `ed25519-dalek` internally.
 
 ### 3.3 Server, pinning, login, rotation
 
 - **Registration** (device key, one unlock): `POST /v1/register/challenge {username, device_key}` → `{challenge_id, nonce}`; `POST /v1/register {challenge_id, username, cert, proof}` where `proof` signs `"synk/register/v1\0" || nonce || len || username || cert.signing_bytes()`. The device signs twice (proof and cert); task 14 should use one unlock for both (Android: timeout-based auth for a few seconds, or two `CryptoObject` prompts; macOS: `LAContext` reuse).
-- **Server stores** per device: username, device key, current transport key (unique), hold key, cert bytes, cert generation (proposed columns, P3).
-- **Login** (transport key, no prompt): `POST /v1/login/challenge {transport_key}` → nonce; `POST /v1/login {challenge_id, transport_key, signature}` over `"synk/login/v1\0" || nonce || transport_key`. Server checks the key is the current certified key of a registered device; returns a session token (suggest 12 h). App lock (native unlock on open) is unchanged and separate.
+- **Server stores** per device (`server/migrations/0001_registry.sql`): username, device key, current transport key, hold key, cert (CBOR), cert generation, `created_at`, `last_login_at`, `released_at`. Uniqueness of username (case-insensitive), device key, and transport key applies to **active** (non-released) devices only, so a released username can be registered again. Times are stored as BIGINT Unix seconds. `register/challenge` already answers 409 `conflict` when the username or device key is taken by an active device, before the client signs anything (the insert still enforces it).
+- **Challenge errors**: a challenge used after its expiry is consumed and answers 410 `expired`; an unknown, replayed, or already-used challenge answers 401 `unauthorized`; a challenge presented for the wrong purpose or subject also answers 401 and is **not** consumed.
+- **Login** (transport key, no prompt): `POST /v1/login/challenge {transport_key}` → nonce; `POST /v1/login {challenge_id, transport_key, signature}` over `"synk/login/v1\0" || nonce || transport_key`. Server checks the key is the current certified key of a registered, non-released device; returns a session token (12 h default), stored as SHA-256 in `sessions(token_hash, device_id → devices.id, created_at, expires_at)`. App lock (native unlock on open) is unchanged and separate.
 - **Contacts pin the device key** (from the contact list or invite preview, at connection time). A transport or hold key is accepted only through a `DeviceCert` that verifies under the pinned device key, with `generation` ≥ the highest seen. A different device key for the same username → blocked with the key-change warning (SPEC §5).
-- **Rotation** (new transport/hold key, same device key): `POST /v1/certs/challenge` → nonce; `POST /v1/certs {challenge_id, cert (generation+1), proof}` signed with the device key. Server broadcasts `ContactCertRotated`. Peers also learn the new cert from `Hello`.
+- **Rotation** (new transport/hold key, same device key): `POST /v1/certs/challenge` → nonce; `POST /v1/certs {challenge_id, cert (generation+1), proof}` signed with the device key; the new transport key must not belong to another active device (409). Existing sessions stay valid across a rotation. Server broadcasts `ContactCertRotated` (task 8). Peers also learn the new cert from `Hello`.
 - **Reinstall / device-key reset**: the app's hardware key is gone, so the transport and hold keys (wrapped by app-scoped keys and stored in app data) are deleted with it and are useless anyway: no contact will accept a cert under a new device key without the key-change flow. The user registers again (SPEC: no recovery). Rule for task 14: generate transport and hold keys *after* the device key, and delete them whenever the device key is regenerated or reported permanently invalidated.
 
 ## 4. Peer protocol
 
 ### 4.1 Connection and streams
 
-- One QUIC connection per pair of devices, ALPN `synk/1` (the major version; a breaking change adds `synk/2` and endpoints accept both for a while). Either side may dial; both directions of transfer share the connection.
+- One QUIC connection per pair of devices, ALPN `synk/1` (the major version; a breaking change adds `synk/2` and endpoints accept both for a while). Either side may dial; both directions of transfer share the connection. If both dial at once and two verified connections exist, both devices keep the one dialled by the device with the lower transport key (bytewise) and close the other with code 0.
 - **Control stream**: the first bidirectional stream, opened by the dialer, which writes `Hello` first. Frames: `u32 BE length || CBOR ControlMessage`, max 4 MiB (§9).
-- **Lanes**: further bidirectional streams opened by the **receiver** of a transfer. The receiver writes `LaneRequest` frames (same framing); the sender answers each request, in order, with binary frames: a 24-byte `FrameHeader` followed by `wire_len` bytes. Requests may be pipelined on a lane (spike used depth 2). Lanes end with `finish()`.
+- **Lanes**: further bidirectional streams opened by the **receiver** of a transfer. The receiver writes `LaneRequest` frames (same framing); the sender answers each request, in order, with binary frames: a 24-byte `FrameHeader` followed by `wire_len` bytes. Requests may be pipelined on a lane (default depth 2). Lanes end with `finish()`. A request for a transfer that is unknown, cancelled, or not offered to this peer, or one that breaks the limits (`MAX_ITEMS_PER_LEAF_REQUEST` items, `MAX_LEAVES_PER_LEAF_REQUEST` = 64 leaves, `MAX_CVS_PER_MANIFEST_REQUEST` CVs, ranges inside the file), is answered with one `Error` frame (`unknown_transfer` / `bad_message`) and the sender finishes the lane. A leaf the sender cannot serve is answered the same way (`source_changed` or `source_unavailable`).
 - Close codes: 0 normal, 1 not a contact, 2 no common protocol version, 3 bad `Hello`.
 
 ### 4.2 Session opening (`Hello`)
@@ -142,6 +143,10 @@ Types and field docs: `crates/synk-proto/src/peer.rs`. Summary (direction S = se
 ### 4.4 Flows
 
 **Send, both online.** S hashes each file (root + manifest), persists the offer (§6), dials R, `Hello`s, sends `Offer`. R validates (sizes, names, free space, leaf_log2 supported), persists the accepted offer, replies `Accept`, opens lanes. Per file R first requests the manifest (files with ≥ 2 leaves), verifies it against the root, persists it, then requests missing leaves, verifies each on arrival, writes it into `<name>.synkpart`, and checkpoints (§6). When all leaves of a file are verified R re-hashes the file leaf by leaf from disk, checks the root, renames to the final name (Saved), and sends `Delivered`. S marks Delivered and replies `DeliveredAck`.
+
+**Offer checks (receiver).** `Decline{bad_message}` for 0 or more than 10,000 files, or a `transfer_id` already used by another peer or by one of the receiver's own sends; `Decline{unsupported}` for `leaf_log2 ≠ 18`; `Decline{too_large}` for a size beyond `MAX_FILE_SIZE`. Then the accept policy decides (`Accept`, `Defer`, `Decline`); an accepted offer whose total size exceeds the free space of the save directory is answered `Defer{low_storage}` instead. Names are untrusted: the receiver replaces path separators, `:*?"<>|` and control characters with `_`, drops bidi-override characters, leading dots (no hidden files), trailing dots and spaces, prefixes reserved device names (`CON`, `NUL`, `COM1`, …) with `_`, appends `_` to names ending in `.synkpart`, shortens to 200 bytes keeping a short extension, uses `file` when nothing is left, and makes the name unique against files and partials on disk and the other files of the send (case-insensitively) as `name (n).ext`. The `.synkpart` is created exclusively when the offer is accepted, and the final rename never replaces an existing file (hard link + unlink, or check-then-rename on file systems without links).
+
+**Failures.** Whoever *detects* a failure ends the transfer: the receiver on repeated verification failure or a protocol violation sends `Cancel{failed, code}`; the sender, when a leaf no longer matches its manifest, answers the lane with an `Error` frame and sends `Cancel{failed, source_changed}`. A side that learns of a failure from the peer (an `Error` frame, `Cancel`, or `Decline`) does not send `Cancel` back; it answers `Cancel` with `CancelAck`. A receiver that pauses on a local error with `Disposition::Pause` (for example `storage_full`) sends `Error{transfer_id, code}` so the sender shows Paused too. A `Cancel` for a transfer that is already gone is still answered with `CancelAck`.
 
 **Interruption.** Connection loss → both Paused. Reconnect with backoff while presence says the peer is online; after `Hello`, R sends `Resume` and pulls only `missing(verified)`. S answers `ResumeAck{error: UnknownTransfer|Cancelled}` if it cannot continue, or lists `unavailable` files (changed or unreadable; those become Failed on both sides).
 
@@ -254,7 +259,7 @@ Expiry is enforced by the server's sweeper and on every read (`expired` error, n
 
 ### 8.1 Transport
 
-HTTPS (TLS 1.3, axum) with JSON bodies, `application/octet-stream` for held objects, header `synk-protocol: 1`, `Authorization: Bearer <session>` on everything except the challenge/register/login calls. Server events over a WebSocket at `/v1/events` (JSON text frames, `ServerEvent`, tagged by `type`; unknown types decode as `unknown`). Byte values are unpadded base64url strings; times are Unix seconds. Secrets (invite tokens, push tokens) only in bodies, never in paths or query strings.
+HTTPS (TLS 1.3, terminated by the reverse proxy; axum behind it) with JSON bodies, `application/octet-stream` for held objects, header `synk-protocol: 1` (missing → 400 `bad_request`; unsupported → 400 `unsupported_version`), `Authorization: Bearer <session>` on everything except the challenge/register/login calls. Server events over a WebSocket at `/v1/events` (JSON text frames, `ServerEvent`, tagged by `type`; unknown types decode as `unknown`). Byte values are unpadded base64url strings; times are Unix seconds. Secrets (invite tokens, push tokens) only in bodies, never in paths or query strings.
 
 Considered and rejected for v1: running the API over iroh/QUIC (free mutual authentication by transport key, no tokens), because UDP is sometimes blocked exactly when the hold store is the only route, and HTTP tooling (curl, reverse proxy, rate-limit middleware) is simpler to operate. It can be added later as a second transport for the same types.
 
@@ -275,8 +280,8 @@ Paths are constants in `synk_proto::api::paths`; types in `synk_proto::api`.
 | | `POST /v1/contacts/remove` | `RemoveContactRequest` → 204 (connected: both edges; waiting: withdraw) | session | 7 |
 | Invites | `POST /v1/invites` | – → `CreateInviteResponse` | session | 7 |
 | | `GET /v1/invites` | – → `InviteList` | session | 7 |
-| | `DELETE /v1/invites/{invite_id}` | – → 204 | session | 7 |
-| | `POST /v1/invites/preview` | `InviteTokenRequest` → `InvitePreview` | session | 7 |
+| | `DELETE /v1/invites/{invite_id}` | – → 204 (idempotent; another device's or unknown id → 404; used → 409) | session | 7 |
+| | `POST /v1/invites/preview` | `InviteTokenRequest` → `InvitePreview` (owner username, device key, cert; consumes nothing) | session | 7 |
 | | `POST /v1/invites/accept` | `InviteTokenRequest` → `AcceptInviteResponse` | session | 7 |
 | Presence | `PUT /v1/presence` | `PublishPresenceRequest` → 204 | session | 8 |
 | | `GET /v1/presence/{device_key}` | – → `PresenceResponse` (404 for non-contacts) | session | 8 |
@@ -288,11 +293,23 @@ Paths are constants in `synk_proto::api::paths`; types in `synk_proto::api`.
 
 Behaviour notes for the server tasks:
 
-- **Challenges**: single use, ~60 s expiry, bound to purpose and subject (username + device key, transport key, or session). A replayed or reused nonce fails with `unauthorized`.
-- **Contacts**: `POST /v1/contacts` returns `waiting` whether or not the username exists unless it completes a mutual pair (enumeration resistance, plus rate limits per device and IP). `ContactList` returns connected `Contact`s (with device key and cert) and `WaitingAdd`s (username only — no key, so a waiting entry reveals nothing). Invite accept connects both sides in one transaction; tokens are 256-bit, stored hashed, single use, 7-day expiry, cancellable.
+- **Challenges**: single use, 60 s expiry (config), bound to purpose and subject (username + device key, transport key, or session). A replayed or reused nonce fails with `unauthorized`; see §3.3 for expired and mismatched challenges.
+- **Contacts** (task 7, `server/migrations/0002_contacts.sql`):
+  - Storage: `contact_edges(from_device → devices.id, to_username, to_device → devices.id NULL, created_at)`, one row per (adder, typed username). `to_device` is the active owner of the username when the edge was made, or NULL if there was none. Two devices are **connected** only when each has an edge bound to the other and both are active (mutual add, or an accepted invite, which writes both edges).
+  - `POST /v1/contacts` returns `waiting` whether or not the username exists unless it completes a mutual pair; the same queries run either way and the waiting entry looks the same. A one-sided add is invisible to the target (no list entry, no event, no count). Adding yourself → 400. Re-adding is idempotent (`waiting` stays `waiting`; a connected contact answers `connected` with the contact).
+  - An add of a username nobody owns is kept by name; if someone later registers that username and adds the adder back (or an invite between them is accepted), the edge binds to that device and they connect. The pinned device key protects later sessions, not this first binding (R12).
+  - Every add, remove, and invite accept takes a transaction-scoped advisory lock on the pair of usernames, so concurrent mutual adds cannot both miss each other.
+  - `ContactList` returns connected `Contact`s (username, device key, current cert, `since` = when the pair became connected) and the caller's own `WaitingAdd`s (username only — no key, so a waiting entry reveals nothing).
+  - `POST /v1/contacts/remove` → 204 always: connected → both edges deleted (both sides lose the contact; a new add starts over as waiting); waiting → the caller's edge withdrawn; nothing to remove → no-op. It never touches another person's one-sided add of the caller.
+- **Invites** (task 7): `invites(id, token_hash UNIQUE, owner_device, created_at, expires_at, used_by, used_at, cancelled_at)`. Tokens are 256 random bits, returned once by `POST /v1/invites` (with `app_link` `synk://i/<token>` and, when `SYNK_PUBLIC_DOMAIN` is set, `link` `https://<domain>/i/<token>`), stored only as SHA-256 (`"synk/invite-token\0" || token`), single use, 7-day expiry (`SYNK_INVITE_TTL_SECS`), cancellable and listable (without tokens) by the owner only. Tokens travel only in bodies and are never logged.
+  - Preview and accept answer: unknown token, cancelled invite, or released owner → 404 `not_found`; used → 409 `conflict`; expired → 410 `expired`; owner accepting their own → 400 `bad_request`.
+  - Accept locks the invite row (`FOR UPDATE`), writes both edges, and marks the invite used in one transaction: of concurrent accepts exactly one wins, the rest get 409. If the two are **already connected**, accept answers 200 with the contact and leaves the invite unused (it can still connect someone else). A retry by the device that used it answers 200 while they are still connected.
+  - Expired invites are deleted by the maintenance job 30 days after `expires_at`.
+- **Release** (90 days without login): in the same transaction that releases the device, its sessions are deleted, every contact edge from or to it is deleted (it disappears from every list, connected or waiting), and its open invites are cancelled. Contact and invite queries also require both devices to be active. A later owner of the username is a stranger and starts from nothing.
+- **Internal API** for presence and holds: `db::contacts::are_connected(a, b)` and `db::contacts::connected_contacts_of(device)` (by `devices.id`). Task 8 hooks are marked `TASK 8 HOOK` (`ContactConnected`, `ContactRemoved`).
 - **Presence**: a device is *online* while its endpoint is connected to the relay (`AccessControl::on_connect`/`on_disconnect`, same process). `PUT /v1/presence` stores the last `PeerAddr`; `ContactOnline{addr}` goes to connected contacts only.
 - **Relay access**: `on_connect` admits `request.endpoint_id()` if it is the current transport key of a registered, non-released device; otherwise `Access::Deny{reason}` (clients see it via `RelayStatus::auth_denied_reason`). Per-client rate limits via `Limits.client_rx`.
-- **Suggested rate limits** (config): register challenge 5/min/IP; login 10/min/transport key; contact add 20/h and 100/day per device; invite preview/accept 10/min/device and 30/h/IP; presence GET 60/min/device; hold create 30/h/device.
+- **Rate limits** (config, `server/.env.example`; in-memory fixed windows per process): register challenge 5/min/IP; register 10/min/IP; login (challenge and login) 10/min/transport key and 60/min/IP; certs (challenge and rotate) 10/h/device; contact add 20/h and 100/day per device and 100/h/IP; invite preview/accept (shared) 10/min/device and 30/h/IP; invite create 20/h/device; other contact/invite calls 120/min/device; presence GET 60/min/device (task 8); hold create 30/h/device (task 9).
 - **Logs**: never keys, tokens, signatures, nonces, chunk bytes; usernames at debug only.
 
 ## 9. Wire encoding
@@ -304,35 +321,23 @@ Behaviour notes for the server tasks:
 - **Compatibility rules** (transfer-engine skill: adding a field must stay backward compatible): new optional fields get `#[serde(default)]`; decoders ignore unknown fields; unknown enum values decode as `Unknown`/`Other` where declared; an unknown message type decodes as `DecodeError::UnknownType`, answered with `Error{Unsupported}` and otherwise ignored. A new message type or changed meaning bumps `PROTOCOL_VERSION`; peers use the highest common version (`negotiate_version`). Breaking changes get a new ALPN.
 - **Why not postcard** (the iroh ecosystem default): it is not self-describing, so adding a struct field breaks every older decoder.
 
-## 10. Spike
+## 10. Spike (task 2) and the engine that replaced it (task 3)
 
-Code: `crates/synk-core/src/net/spike.rs` (all iroh use), `crates/synk-core/src/tree.rs` (BLAKE3 leaf tree, kept for task 3), CLI commands in `crates/synk-cli/src/main.rs`. Marked SPIKE; task 3 replaces the transfer code.
+The task 2 spike (`net/spike.rs`, `spike-recv` / `spike-send`) proved the design and was removed in task 3. Its results (macOS 27.0, arm64, one machine; evidence, not speed claims): byte-identical 0 B / 1 B / 1 leaf / 2 leaves and 200 MiB direct; 50 MiB through a self-hosted, access-controlled relay; an unregistered sender refused by the relay; a relayed connection upgraded to a direct path by hole punching; Android cross-builds of the iroh code for aarch64, armv7, x86_64 (not run on a device).
 
-What it does: two processes on one machine. `spike-recv` binds an iroh endpoint (`presets::Minimal`, relay disabled, no address lookup), prints a ticket `<endpoint id>@<ip:port,…>`, accepts one connection, reads `Offer` on the control stream (synk-proto CBOR frames), replies `Accept`, fetches and verifies the manifest on a lane, then pulls 256 KiB leaves on 4 parallel lanes (depth-2 pipelining), verifies each leaf against its CV, writes into `<name>.synkpart`, re-hashes the whole file against the root, renames, sends `Delivered`, waits for `DeliveredAck`. `spike-send` hashes the file, dials the ticket, offers, and serves lanes, re-verifying every leaf it reads.
-
-Reproduce:
+The engine (`crates/synk-core/src/engine/`, iroh only in `net/`) implements §2, §4, §5 and §9 for the direct route; the relayed route is covered by an in-process relay test. Reproduce with the CLI:
 
 ```sh
 cargo build --release -p synk-cli
-target/release/synk-cli spike-recv --out /tmp/synk-out --ticket-file /tmp/synk-ticket   # terminal 1
-target/release/synk-cli spike-send --ticket-file /tmp/synk-ticket <file>                # terminal 2
-
-# Self-hosted relay with access control (in-process relay from iroh's test utilities):
-cargo build --release -p synk-cli --features spike-relay
-target/release/synk-cli spike-recv --out OUT --ticket-file T --relay ALLOW [--relay-only]
-target/release/synk-cli spike-send --ticket-file T [--register ALLOW] <file>
+B=target/release/synk-cli
+$B id --identity s.key --card s.card            # sender identity (software P-256 device key)
+$B id --identity r.key --card r.card            # receiver identity
+$B recv --identity r.key --from s.card --out OUT --card-out r.addr      # terminal 1
+$B send --identity s.key --to r.addr [--note TEXT] FILE...              # terminal 2
+# optional on both: --relay https://relay.example
 ```
 
-Results on the owner's Mac (macOS 27.0, arm64), single runs, one machine — evidence that the design works, **not** speed claims:
-
-| Case | Result |
-|---|---|
-| 0 B, 1 B, 262,144 B (1 leaf), 262,145 B (2 leaves) | Byte-identical (SHA-256 of input and output equal), root verified, no `.synkpart` left |
-| 200 MiB random (800 leaves), direct | Byte-identical in both runs (2.41 s and 1.52 s with 4 lanes); selected path `direct` (LAN IP) |
-| Relay A: receiver `--relay-only`, sender registered, 50 MiB | Byte-identical; only path `relay` (self-hosted, access-controlled) |
-| Relay B: sender not registered | Refused: `relay refused this endpoint: https://127.0.0.1:…/: denied (not a registered device)` |
-| Relay C: receiver with relay + IP, sender dials by id + relay URL only | Byte-identical; the connection had both a `relay` path and a `direct` path, `direct` selected at the end. The sender knew no IP address, so the direct path came from hole punching on the live connection |
-| Android cross-builds with NDK 28.2 clang (API 24): `synk_ffi` for aarch64, armv7, x86_64; `synk-cli` for aarch64 (links the spike's iroh code into a PIE executable) | All build; ring, noq, netwatch, portmapper, iroh compile and link for Android. Not run on a device. |
+Not yet implemented (later tasks): durable resume state and reconnects (§6, task 4: the engine has a `TransferStore` with an in-memory implementation), compression and adaptive lanes (task 5), the server-backed address lookup and contact policy (tasks 7–8), the held route (§7, tasks 9–10).
 
 ## 11. Risks
 
@@ -359,7 +364,7 @@ Not applied; for the owner and orchestrator.
 |---|---|---|---|
 | P1 | §5 Login; device-identity skill "Login" | Login challenge is signed by the **certified transport key**; the hardware device key signs registration and certificate rotation. | Background relay connects, FCM-woken held downloads, and reconnects cannot show an unlock prompt. App lock stays as is. |
 | P2 | §5 Transport key; §5 Encryption "Held files" | The device key certifies **two** software keys (Ed25519 transport, X25519 hold) in one `DeviceCert`; held files are encrypted for the receiver's certified **hold key**. | Secure Enclave and Keystore keys are P-256 and unlock-gated; Keystore ECDH needs API 31 (minSdk is 24); decryption must work in the background. |
-| P3 | §6 Data model | `devices` + `transport_key` (unique), `hold_key`, `cert`, `cert_generation`; new `sessions(token_hash, device_key, expires_at)` and `challenges(id, nonce, purpose, subject, expires_at, used_at)`; `invites` + `id`, `created_at`; `held_files` + `leaf_log2`, `header_len`, `header_uploaded`, `created_at`, `last_activity_at`, `cancelled_at`, and `uploaded_chunks` as a set (not a count). | Needed by §3.3, §7.3, §8. |
+| P3 | §6 Data model | `devices` + `id`, `transport_key`, `hold_key`, `cert`, `cert_generation`, `released_at` (uniqueness of username/keys among active rows only; times BIGINT Unix seconds); new `sessions(token_hash, device_id, created_at, expires_at)` and `challenges(id, nonce, purpose, subject, created_at, expires_at, used_at)`; `contact_edges(from_device, to_username, to_device, created_at)` keyed by `devices.id`; `invites` + `id`, `created_at`, owner/used_by as `devices.id`; `held_files` + `leaf_log2`, `header_len`, `header_uploaded`, `created_at`, `last_activity_at`, `cancelled_at`, and `uploaded_chunks` as a set (not a count). | Needed by §3.3, §7.3, §8. |
 | P4 | §6 Hold store; synk-server skill "using the same chunk hashes as the engine" | "Using the same chunk *indices* (leaves grouped into 4 MiB segments) as the engine"; the server never receives plaintext chunk hashes. | Plaintext hashes would let the server confirm known content. Integrity comes from exact lengths at upload and AEAD + leaf CVs at the receiver. |
 | P5 | §4 invariant 6 (compression) | Compression applies to direct and relayed transfers; held data is stored uncompressed in v1. | Exact sizes for quota checks before the first chunk; no compressibility side channel to the server. Revisit with numbers (R11). |
 | P6 | §4 invariant 7 | "Stream count and *request* size adapt…; the 256 KiB verification leaf is fixed per file." | Clarifies how adaptation coexists with a fixed hash tree. |

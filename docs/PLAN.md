@@ -8,10 +8,10 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 |---|---|---|---|---|
 | 1 | Scaffold workspace | medium | – | done |
 | 2 | Protocol and iroh spike | heavy | 1 | done |
-| 3 | Engine direct transfer | careful | 2 | todo |
+| 3 | Engine direct transfer | careful | 2 | done |
 | 4 | Engine durable resume | fable | 3 | todo |
 | 5 | Engine compression and adaptive streams | careful | 4 | todo |
-| 6 | Server registry and login | medium | 2 | todo |
+| 6 | Server registry and login | medium | 2 | done |
 | 7 | Server contacts and invites | medium | 6 | todo |
 | 8 | Server presence and relay | heavy | 6 | todo |
 | 9 | Server hold store | careful | 6 | todo |

@@ -1,0 +1,13 @@
+//! Integration tests: the real server against a real PostgreSQL. See `support` for the
+//! fixture and how tests skip without Docker. The log-capture test is its own binary
+//! (`tests/logs.rs`) because it installs a global subscriber. Run with `just test-server`.
+
+mod support;
+
+mod certs;
+mod contacts;
+mod http;
+mod invites;
+mod jobs;
+mod login;
+mod register;

@@ -13,12 +13,17 @@ path = "src/main.rs"
 
 [dependencies]
 synk-core.workspace = true
+synk-proto.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
-
-[features]
-# SPIKE (task 2): `spike-recv --relay` runs an access-controlled local iroh relay.
-spike-relay = ["synk-core/spike-relay"]
+serde.workspace = true
+serde_json.workspace = true
+data-encoding.workspace = true
+# Server commands (task 6): software test keys and the HTTP client.
+ring.workspace = true
+curve25519-dalek.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
 
 [lints]
 workspace = true

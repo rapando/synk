@@ -7,16 +7,23 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# No crypto and no networking here: only types, byte layouts, and encoding.
+# No networking here: only types, byte layouts, and encoding. The one exception is
+# signature verification of those layouts, behind the `verify` feature (ring).
 # Hashing, signing, and encryption happen in synk-core and the server.
 [dependencies]
 serde.workspace = true
 ciborium.workspace = true
 data-encoding.workspace = true
 thiserror.workspace = true
+ring = { workspace = true, optional = true }
+
+[features]
+# `verify` module: DeviceCert, registration, rotation, and login signature checks.
+verify = ["dep:ring"]
 
 [dev-dependencies]
 serde_json.workspace = true
+ring.workspace = true
 
 [lints]
 workspace = true

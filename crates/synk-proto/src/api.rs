@@ -258,8 +258,10 @@ pub struct InviteTokenRequest {
 pub struct InvitePreview {
     /// Inviter's username.
     pub username: Username,
-    /// Inviter's device key.
+    /// Inviter's device key; the client pins it if the invite is accepted.
     pub device_key: DeviceKey,
+    /// Inviter's current certificate (verifies under `device_key`).
+    pub cert: DeviceCert,
 }
 
 /// Invite accepted: both sides are connected.

@@ -35,6 +35,10 @@ pub const FILE_NAME_MAX_BYTES: usize = 255;
 pub const MAX_FILES_PER_OFFER: usize = 10_000;
 /// Maximum leaf ranges in one [`LeafRequest`].
 pub const MAX_ITEMS_PER_LEAF_REQUEST: usize = 1024;
+/// Maximum leaves in one [`LeafRequest`] across all its items (64 × 256 KiB = 16 MiB,
+/// the top of the adaptive request range). Senders answer larger requests with an
+/// `Error` frame (`bad_message`).
+pub const MAX_LEAVES_PER_LEAF_REQUEST: u64 = 64;
 /// Maximum manifest entries in one [`ManifestRequest`] (2 MiB of CVs).
 pub const MAX_CVS_PER_MANIFEST_REQUEST: u64 = 65_536;
 

@@ -8,20 +8,24 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-synk-proto.workspace = true
+# `verify`: DeviceCert signature checks for `Hello` (PROTOCOL §4.2).
+synk-proto = { workspace = true, features = ["verify"] }
 # iroh may be used only in src/net/ (see that module's docs and CLAUDE.md).
 iroh.workspace = true
+n0-future.workspace = true
 blake3.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-iroh-relay = { workspace = true, optional = true }
+# Software device signer (P-256), random ids, Ed25519 public keys from seeds.
+ring.workspace = true
+# X25519 hold public key from its secret.
+curve25519-dalek.workspace = true
+rustix.workspace = true
 
-[features]
-# SPIKE (task 2): runs an in-process iroh relay with access control so the CLI spike
-# can prove relay authentication. Pulls iroh's test utilities and the relay server;
-# never enabled by the app. Task 8 replaces this with the real relay in the server.
-spike-relay = ["iroh/test-utils", "dep:iroh-relay"]
+[dev-dependencies]
+# In-process relay for the relayed-route test (src/net/tests.rs only).
+iroh = { workspace = true, features = ["test-utils"] }
 
 [lints]
 workspace = true

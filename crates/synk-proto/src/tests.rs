@@ -282,6 +282,7 @@ fn api_types_round_trip_as_json() {
     json_round_trip(&InvitePreview {
         username: user.clone(),
         device_key: cert.device_key,
+        cert: cert.clone(),
     });
     json_round_trip(&AcceptInviteResponse {
         contact: contact.clone(),
