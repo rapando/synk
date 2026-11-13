@@ -1,4 +1,5 @@
-//! `id`, `recv`, and `send`: direct transfers between two `synk-cli` processes.
+//! `id`, `recv`, `send`, and `transfers`: direct transfers between two `synk-cli`
+//! processes.
 //!
 //! Identity file (JSON, mode 0600, CLI/test only): a software P-256 device key (PKCS#8),
 //! the Ed25519 transport seed, and the X25519 hold secret, all base64url. The device key
@@ -6,25 +7,45 @@
 //! device key pinned from the card.
 //!
 //! Card (JSON): `{"device_key": …, "addr": PeerAddr}` — what the server's contact list
-//! and presence will provide later (tasks 7–8).
+//! and presence will provide later (tasks 7–8). A process writes its card with
+//! `--card-out` at every start (its address changes with each start) and reads the
+//! other side's card again before every dial, so either side finds the other after a
+//! restart.
+//!
+//! With `--state-dir DIR` transfers are durable (`docs/PROTOCOL.md` §6): `recv` and
+//! `send` started again with the same directory continue what was interrupted, from
+//! the last verified leaf. Without it nothing survives the process.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
+use synk_core::store::{FaultHook, OutgoingStatus, WriteStep};
 use synk_core::{
-    DeviceSigner, Direction, Engine, EngineConfig, HoldSecret, LocalIdentity, MemoryDirectory,
-    MemoryStore, SoftwareDeviceSigner, TransferEvent, TransferState, TransportSecret,
+    AddressBook, ContactPolicy, DeviceSigner, Direction, Engine, EngineConfig, FileStore,
+    HoldSecret, LocalIdentity, MemoryStore, SoftwareDeviceSigner, StoredTransfer, TransferEvent,
+    TransferObserver, TransferState, TransferStore, TransportSecret,
 };
 use synk_proto::api::PeerAddr;
-use synk_proto::identity::DeviceKey;
+use synk_proto::chunking::LeafLayout;
+use synk_proto::identity::{DeviceKey, TransportKey};
 use synk_proto::ids::TransferId;
 
-/// Runs `id`, `recv`, or `send` and returns the process exit code.
+/// Test hook: `SYNK_TEST_CRASH_STATE_WRITE=<step>:<n>` aborts the process at that step
+/// of the n-th write of a `state.cbor` (steps: `temp-written`, `temp-synced`,
+/// `renamed`, `dir-synced`). Used by the kill-during-state-write tests.
+const CRASH_ENV: &str = "SYNK_TEST_CRASH_STATE_WRITE";
+
+/// How long `recv` and `send` wait at the end for the last acknowledgement.
+const FINAL_ACK_WAIT: Duration = Duration::from_secs(5);
+
+/// Runs a transfer command and returns the process exit code.
 pub fn main(args: &[String]) -> i32 {
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -40,45 +61,82 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// Options shared by `recv` and `send`.
+struct Common {
+    identity: PathBuf,
+    relay: Option<String>,
+    state_dir: Option<PathBuf>,
+    card_out: Option<String>,
+    checkpoint: Option<Duration>,
+}
+
+fn take_common(rest: &mut Vec<String>) -> Result<Common> {
+    Ok(Common {
+        identity: PathBuf::from(take(rest, "--identity")?.context("--identity FILE is required")?),
+        relay: take(rest, "--relay")?,
+        state_dir: take(rest, "--state-dir")?.map(PathBuf::from),
+        card_out: take(rest, "--card-out")?,
+        checkpoint: take(rest, "--checkpoint-ms")?
+            .map(|v| {
+                v.parse::<u64>()
+                    .context("--checkpoint-ms takes milliseconds")
+            })
+            .transpose()?
+            .map(Duration::from_millis),
+    })
+}
+
 async fn run(args: &[String]) -> Result<()> {
     let Some((cmd, rest)) = args.split_first() else {
         bail!("no command");
     };
     let mut rest = rest.to_vec();
-    let identity =
-        PathBuf::from(take(&mut rest, "--identity")?.context("--identity FILE is required")?);
     match cmd.as_str() {
         "id" => {
+            let identity = PathBuf::from(
+                take(&mut rest, "--identity")?.context("--identity FILE is required")?,
+            );
             let card = take(&mut rest, "--card")?;
             no_more(&rest)?;
             id(&identity, card.as_deref()).await
         }
         "recv" => {
+            let common = take_common(&mut rest)?;
             let from = take(&mut rest, "--from")?.context("--from CARD is required")?;
             let out = take(&mut rest, "--out")?.unwrap_or_else(|| "synk-received".into());
-            let card_out = take(&mut rest, "--card-out")?;
-            let relay = take(&mut rest, "--relay")?;
             let keep = take_switch(&mut rest, "--keep");
             no_more(&rest)?;
-            recv(
-                &identity,
-                Path::new(&from),
-                PathBuf::from(out),
-                card_out,
-                relay,
-                keep,
-            )
-            .await
+            recv(common, PathBuf::from(from), PathBuf::from(out), keep).await
         }
         "send" => {
+            let common = take_common(&mut rest)?;
             let to = take(&mut rest, "--to")?.context("--to CARD is required")?;
             let note = take(&mut rest, "--note")?;
-            let relay = take(&mut rest, "--relay")?;
-            if rest.is_empty() || rest.iter().any(|a| a.starts_with("--")) {
+            let serve_log = take(&mut rest, "--serve-log")?.map(PathBuf::from);
+            let serve_delay = take(&mut rest, "--serve-delay-us")?
+                .map(|v| {
+                    v.parse::<u64>()
+                        .context("--serve-delay-us takes microseconds")
+                })
+                .transpose()?
+                .map(Duration::from_micros);
+            if rest.iter().any(|a| a.starts_with("--")) {
+                bail!("unknown option in {rest:?}\n{}", crate::USAGE);
+            }
+            if rest.is_empty() && common.state_dir.is_none() {
                 bail!("give the files to send\n{}", crate::USAGE);
             }
             let files = rest.iter().map(PathBuf::from).collect();
-            send(&identity, Path::new(&to), files, note, relay).await
+            let serve = ServeOptions {
+                log: serve_log,
+                delay: serve_delay,
+            };
+            send(common, PathBuf::from(to), files, note, serve).await
+        }
+        "transfers" => {
+            let dir = take(&mut rest, "--state-dir")?.context("--state-dir DIR is required")?;
+            no_more(&rest)?;
+            transfers(Path::new(&dir))
         }
         _ => bail!("{}", crate::USAGE),
     }
@@ -172,7 +230,6 @@ impl Identity {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -190,7 +247,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Writes atomically, so a process polling for the file never reads half of it.
 fn write_card(path: &str, card: &Card) -> Result<()> {
-    let tmp = format!("{path}.tmp");
+    let tmp = format!("{path}.tmp.{}", std::process::id());
     std::fs::write(&tmp, serde_json::to_string_pretty(card)?)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
@@ -200,6 +257,53 @@ fn read_card(path: &Path) -> Result<Card> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("reading card {}", path.display()))?;
     serde_json::from_str(&text).with_context(|| format!("card {}", path.display()))
+}
+
+/// The one contact of a CLI process, read from its card file. The keys are pinned when
+/// the process starts; the address is read again at every look-up, which is how a
+/// restarted peer (new port) is found: the card file plays the part of presence.
+#[derive(Debug)]
+struct CardDirectory {
+    path: PathBuf,
+    device: DeviceKey,
+    transport: TransportKey,
+    last: Mutex<PeerAddr>,
+}
+
+impl CardDirectory {
+    fn new(path: &Path) -> Result<Self> {
+        let card = read_card(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            device: card.device_key,
+            transport: card.addr.transport_key,
+            last: Mutex::new(card.addr),
+        })
+    }
+}
+
+impl ContactPolicy for CardDirectory {
+    fn pinned_device(&self, transport: &TransportKey) -> Option<DeviceKey> {
+        (self.transport == *transport).then_some(self.device)
+    }
+}
+
+impl AddressBook for CardDirectory {
+    fn lookup(&self, device: &DeviceKey) -> Option<PeerAddr> {
+        if *device != self.device {
+            return None;
+        }
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        // Only an address for the pinned keys is taken over.
+        if let Ok(card) = read_card(&self.path)
+            && card.device_key == self.device
+            && card.addr.transport_key == self.transport
+        {
+            *last = card.addr;
+        }
+        // A card without addresses (keys only) cannot be dialled.
+        (last.relay_url.is_some() || !last.direct_addrs.is_empty()).then(|| last.clone())
+    }
 }
 
 async fn id(identity: &Path, card: Option<&str>) -> Result<()> {
@@ -220,41 +324,161 @@ async fn id(identity: &Path, card: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-async fn start(
-    identity: &Path,
-    contact: &Card,
-    save_dir: PathBuf,
-    relay: Option<String>,
-) -> Result<(Engine, synk_core::EventReceiver, Arc<MemoryStore>)> {
-    let id = Identity::load_or_create(identity)?;
-    let dir = Arc::new(MemoryDirectory::new());
-    dir.insert(contact.device_key, contact.addr.clone());
-    let store = Arc::new(MemoryStore::new());
-    let mut cfg = EngineConfig::new(id.local()?, dir, save_dir);
-    cfg.store = store.clone();
-    cfg.relay_url = relay;
-    let (engine, events) = Engine::start(cfg).await?;
-    Ok((engine, events, store))
+/// The store of a CLI process: durable with `--state-dir`, in memory without.
+enum Store {
+    Memory(Arc<MemoryStore>),
+    File(Arc<FileStore>),
 }
 
-async fn recv(
-    identity: &Path,
-    from: &Path,
-    out: PathBuf,
-    card_out: Option<String>,
-    relay: Option<String>,
-    keep: bool,
-) -> Result<()> {
-    let sender = read_card(from)?;
-    let (engine, mut events, store) = start(identity, &sender, out.clone(), relay).await?;
-    let card = Card {
-        device_key: engine.device_key(),
-        addr: engine.addr(),
+impl Store {
+    fn open(state_dir: Option<&Path>) -> Result<Self> {
+        match state_dir {
+            None => Ok(Store::Memory(Arc::new(MemoryStore::new()))),
+            Some(dir) => {
+                let mut store = FileStore::open(dir)?;
+                if let Some(hook) = crash_hook()? {
+                    store = store.with_fault_hook(hook);
+                }
+                Ok(Store::File(Arc::new(store)))
+            }
+        }
+    }
+
+    fn engine_store(&self) -> Arc<dyn TransferStore> {
+        match self {
+            Store::Memory(s) => s.clone(),
+            Store::File(s) => s.clone(),
+        }
+    }
+
+    /// Transfers with anything recorded.
+    fn ids(&self) -> Vec<TransferId> {
+        match self {
+            Store::Memory(s) => s.transfer_ids(),
+            Store::File(s) => s.transfer_ids(),
+        }
+    }
+
+    /// Waits a little for the store to empty (the last acknowledgement to arrive).
+    async fn drain(&self) {
+        let deadline = Instant::now() + FINAL_ACK_WAIT;
+        while !self.ids().is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// The fault hook requested with [`CRASH_ENV`], if any.
+fn crash_hook() -> Result<Option<FaultHook>> {
+    let Ok(spec) = std::env::var(CRASH_ENV) else {
+        return Ok(None);
     };
-    println!("listening: {}", serde_json::to_string(&card.addr)?);
-    if let Some(path) = &card_out {
+    let (step, nth) = spec
+        .split_once(':')
+        .with_context(|| format!("{CRASH_ENV} is <step>:<n>"))?;
+    let step = match step {
+        "temp-written" => WriteStep::TempWritten,
+        "temp-synced" => WriteStep::TempSynced,
+        "renamed" => WriteStep::Renamed,
+        "dir-synced" => WriteStep::DirSynced,
+        other => bail!("{CRASH_ENV}: unknown step {other:?}"),
+    };
+    let nth: usize = nth
+        .parse()
+        .with_context(|| format!("{CRASH_ENV}: bad count"))?;
+    let writes = AtomicUsize::new(0);
+    Ok(Some(Arc::new(move |path: &Path, at: WriteStep| {
+        if path.file_name().is_some_and(|n| n == "state.cbor") {
+            if at == WriteStep::TempWritten {
+                writes.fetch_add(1, Ordering::SeqCst);
+            }
+            if at == step && writes.load(Ordering::SeqCst) == nth {
+                eprintln!("{CRASH_ENV}: aborting at {at:?} of state write {nth}");
+                std::process::abort();
+            }
+        }
+        Ok(())
+    })))
+}
+
+/// Measurement options of `send`.
+struct ServeOptions {
+    /// Append one line per leaf handed to the network: `<transfer> <file> <leaf> <bytes>`.
+    log: Option<PathBuf>,
+    /// Sleep this long per leaf (a crude bandwidth limit for tests).
+    delay: Option<Duration>,
+}
+
+/// Writes the serve log. Each line is one `write` on a file opened for appending, so
+/// what was logged before a `SIGKILL` is in the file.
+#[derive(Debug)]
+struct ServeLog {
+    file: Option<Mutex<std::fs::File>>,
+    delay: Option<Duration>,
+}
+
+impl TransferObserver for ServeLog {
+    fn leaf_served(&self, id: TransferId, file_index: u32, leaf: u64, bytes: u64) {
+        if let Some(file) = &self.file {
+            let line = format!("{} {file_index} {leaf} {bytes}\n", hex(id.as_bytes()));
+            let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+            // A measurement: failing to log must not disturb the transfer.
+            let _ = file.write_all(line.as_bytes());
+        }
+        if let Some(delay) = self.delay {
+            std::thread::sleep(delay);
+        }
+    }
+}
+
+async fn start(
+    common: &Common,
+    contact_card: &Path,
+    save_dir: PathBuf,
+    serve: Option<ServeOptions>,
+) -> Result<(Engine, synk_core::EventReceiver, Store, DeviceKey)> {
+    let id = Identity::load_or_create(&common.identity)?;
+    let directory = Arc::new(CardDirectory::new(contact_card)?);
+    let peer = directory.device;
+    let store = Store::open(common.state_dir.as_deref())?;
+    let mut cfg = EngineConfig::new(id.local()?, directory, save_dir);
+    cfg.store = store.engine_store();
+    cfg.relay_url = common.relay.clone();
+    if let Some(interval) = common.checkpoint {
+        cfg.checkpoint.interval = interval;
+    }
+    if let Some(serve) = serve
+        && (serve.log.is_some() || serve.delay.is_some())
+    {
+        let file = match &serve.log {
+            Some(path) => Some(Mutex::new(
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .with_context(|| format!("opening {}", path.display()))?,
+            )),
+            None => None,
+        };
+        cfg.observer = Some(Arc::new(ServeLog {
+            file,
+            delay: serve.delay,
+        }));
+    }
+    let (engine, events) = Engine::start(cfg).await?;
+    if let Some(path) = &common.card_out {
+        let card = Card {
+            device_key: engine.device_key(),
+            addr: engine.addr(),
+        };
         write_card(path, &card)?;
     }
+    Ok((engine, events, store, peer))
+}
+
+async fn recv(common: Common, from: PathBuf, out: PathBuf, keep: bool) -> Result<()> {
+    let (engine, mut events, store, _) = start(&common, &from, out.clone(), None).await?;
+    println!("listening: {}", serde_json::to_string(&engine.addr())?);
     println!("saving to {}", out.display());
     let mut printer = Printer::default();
     while let Some(ev) = events.recv().await {
@@ -263,38 +487,192 @@ async fn recv(
             break;
         }
     }
-    // Let the sender's `DeliveredAck` arrive (it clears the receiver's record).
-    for _ in 0..50 {
-        if store.transfer_ids().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    // Let the sender's `DeliveredAck` arrive (it clears the receiver's record). With a
+    // state directory an acknowledgement that is still missing is asked for again at
+    // the next start.
+    store.drain().await;
     engine.shutdown().await;
     printer.result()
 }
 
 async fn send(
-    identity: &Path,
-    to: &Path,
+    common: Common,
+    to: PathBuf,
     files: Vec<PathBuf>,
     note: Option<String>,
-    relay: Option<String>,
+    serve: ServeOptions,
 ) -> Result<()> {
-    let receiver = read_card(to)?;
+    // What an earlier run with this state directory left unfinished.
+    let pending: Vec<(TransferId, Vec<PathBuf>)> = match &common.state_dir {
+        Some(dir) => FileStore::open(dir)?
+            .snapshot()?
+            .into_iter()
+            .filter_map(|t| match t {
+                StoredTransfer::Outgoing { id, record, state }
+                    if state.as_ref().is_none_or(|s| s.cancel.is_none()) =>
+                {
+                    let sources = record
+                        .sources
+                        .iter()
+                        .filter_map(|s| s.reference.path.clone())
+                        .collect();
+                    Some((id, sources))
+                }
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let tmp = std::env::temp_dir().join("synk-cli-unused-save-dir");
-    let (engine, mut events, _store) = start(identity, &receiver, tmp, relay).await?;
-    let id = engine.send(receiver.device_key, files, note).await?;
+    let (engine, mut events, store, peer) = start(&common, &to, tmp, Some(serve)).await?;
+    let mut waiting: HashSet<TransferId> = pending.iter().map(|(id, _)| *id).collect();
+    // The same files as an unfinished send: that send is continued, not started again.
+    let wanted: Vec<PathBuf> = files.iter().map(|f| absolute(f)).collect();
+    let resumed = pending
+        .iter()
+        .find(|(_, sources)| !wanted.is_empty() && *sources == wanted);
+    match resumed {
+        Some((id, _)) => println!("[{}] continuing the unfinished send", short(id)),
+        None if !files.is_empty() => {
+            let id = engine.send(peer, wanted, note).await?;
+            waiting.insert(id);
+        }
+        None if waiting.is_empty() => {
+            engine.shutdown().await;
+            bail!("nothing to send and nothing unfinished in the state directory");
+        }
+        None => {}
+    }
     let mut printer = Printer::default();
-    while let Some(ev) = events.recv().await {
-        if printer.print(&ev) && event_id(&ev) == id {
+    while !waiting.is_empty() {
+        let Some(ev) = events.recv().await else {
             break;
+        };
+        if printer.print(&ev) {
+            waiting.remove(&ev.id());
         }
     }
-    // Give the final `DeliveredAck` a moment to leave before closing the connection.
+    // Give the final `DeliveredAck` a moment to leave before closing the connection,
+    // and a cancellation the chance to be confirmed.
     tokio::time::sleep(Duration::from_millis(300)).await;
+    store.drain().await;
     engine.shutdown().await;
     printer.result()
+}
+
+/// The path as the engine records it: absolute, so a restart from another directory
+/// finds the same file.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Lists what a state directory holds, without changing it.
+fn transfers(dir: &Path) -> Result<()> {
+    if !dir.is_dir() {
+        bail!("{} is not a directory", dir.display());
+    }
+    let stored = FileStore::open(dir)?.snapshot()?;
+    if stored.is_empty() {
+        println!("no transfers");
+        return Ok(());
+    }
+    for transfer in stored {
+        match transfer {
+            StoredTransfer::Outgoing { id, record, state } => {
+                let total: u64 = record.offer.files.iter().map(|f| f.size).sum();
+                let (done, status) = match &state {
+                    None => (0, "offered".to_string()),
+                    Some(s) => {
+                        let done = record
+                            .offer
+                            .files
+                            .iter()
+                            .zip(&s.files)
+                            .map(|(f, fs)| {
+                                if fs.delivered {
+                                    f.size
+                                } else {
+                                    verified_bytes(f.size, f.leaf_log2, &fs.verified)
+                                }
+                            })
+                            .sum();
+                        let status = if s.cancel.is_some() {
+                            "cancelled, peer not told yet"
+                        } else if s.paused {
+                            "paused"
+                        } else {
+                            match s.status {
+                                OutgoingStatus::Offered => "offered",
+                                OutgoingStatus::Accepted => "sending",
+                                OutgoingStatus::Deferred => "deferred by the receiver",
+                                OutgoingStatus::Delivered => "delivered",
+                            }
+                        };
+                        (done, status.to_string())
+                    }
+                };
+                println!(
+                    "{} send    {:>3} file(s) {:>10.1}/{:.1} MiB  {status}  to {:?}",
+                    hex(id.as_bytes()),
+                    record.offer.files.len(),
+                    mib(done),
+                    mib(total),
+                    record.peer
+                );
+            }
+            StoredTransfer::Incoming { id, record, state } => {
+                let total: u64 = record.offer.files.iter().map(|f| f.size).sum();
+                let done: u64 = match &state {
+                    None => 0,
+                    Some(s) => record
+                        .offer
+                        .files
+                        .iter()
+                        .zip(&s.files)
+                        .map(|(f, fs)| {
+                            if fs.saved.is_some() {
+                                f.size
+                            } else {
+                                verified_bytes(f.size, f.leaf_log2, &fs.verified)
+                            }
+                        })
+                        .sum(),
+                };
+                let status = match &state {
+                    Some(s) if s.cancel.is_some() => "cancelled, peer not told yet",
+                    Some(s) if s.paused => "paused",
+                    Some(s) if s.files.iter().all(|f| f.saved.is_some()) => {
+                        "saved, sender not told yet"
+                    }
+                    _ if !record.accepted() => "deferred",
+                    _ => "receiving",
+                };
+                println!(
+                    "{} receive {:>3} file(s) {:>10.1}/{:.1} MiB  {status}  from {:?}  into {}",
+                    hex(id.as_bytes()),
+                    record.offer.files.len(),
+                    mib(done),
+                    mib(total),
+                    record.peer,
+                    record.save_dir.display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bytes of a file covered by its verified leaves.
+fn verified_bytes(size: u64, leaf_log2: u8, verified: &synk_proto::chunking::IndexSet) -> u64 {
+    let Ok(layout) = LeafLayout::new(size, leaf_log2) else {
+        return 0;
+    };
+    verified
+        .ranges()
+        .iter()
+        .flat_map(|r| r.clone())
+        .filter_map(|leaf| layout.leaf_len(leaf))
+        .sum()
 }
 
 fn take(args: &mut Vec<String>, flag: &str) -> Result<Option<String>> {
@@ -329,21 +707,12 @@ fn no_more(args: &[String]) -> Result<()> {
     }
 }
 
-fn event_id(ev: &TransferEvent) -> TransferId {
-    match ev {
-        TransferEvent::Added { id, .. }
-        | TransferEvent::State { id, .. }
-        | TransferEvent::Progress { id, .. }
-        | TransferEvent::FileDone { id, .. }
-        | TransferEvent::Route { id, .. } => *id,
-    }
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn short(id: &TransferId) -> String {
-    id.as_bytes()[..4]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex(&id.as_bytes()[..4])
 }
 
 fn mib(bytes: u64) -> f64 {
@@ -351,17 +720,20 @@ fn mib(bytes: u64) -> f64 {
 }
 
 /// Prints events; remembers when each transfer started and how it ended.
+///
+/// Every progress event is printed with its exact byte count (`<done>/<total> bytes`):
+/// the engine reports progress only after it is durable, so the last line printed
+/// before a kill is a lower bound of what the next start finds.
 #[derive(Default)]
 struct Printer {
     started: HashMap<TransferId, (Instant, u64)>,
-    last_progress: HashMap<TransferId, Instant>,
     failed: Option<String>,
 }
 
 impl Printer {
     /// Prints `ev`; returns true when it is a terminal state.
     fn print(&mut self, ev: &TransferEvent) -> bool {
-        let id = event_id(ev);
+        let id = ev.id();
         let tag = short(&id);
         match ev {
             TransferEvent::Added {
@@ -391,7 +763,7 @@ impl Printer {
                     if let Some((t0, total)) = self.started.get(&id) {
                         let secs = t0.elapsed().as_secs_f64();
                         println!(
-                            "[{tag}] {:.1} MiB in {secs:.2} s = {:.1} MiB/s (including hashing and connecting)",
+                            "[{tag}] {:.1} MiB in {secs:.2} s = {:.1} MiB/s (this run, including hashing and connecting)",
                             mib(*total),
                             mib(*total) / secs.max(1e-9)
                         );
@@ -403,24 +775,12 @@ impl Printer {
                 }
             }
             TransferEvent::Progress { done, total, .. } => {
-                let now = Instant::now();
-                let due = self
-                    .last_progress
-                    .get(&id)
-                    .is_none_or(|t| now.duration_since(*t) >= Duration::from_secs(1));
-                if due || done == total {
-                    self.last_progress.insert(id, now);
-                    let pct = if *total == 0 {
-                        100.0
-                    } else {
-                        *done as f64 * 100.0 / *total as f64
-                    };
-                    println!(
-                        "[{tag}] {pct:5.1}% ({:.1}/{:.1} MiB)",
-                        mib(*done),
-                        mib(*total)
-                    );
-                }
+                let pct = if *total == 0 {
+                    100.0
+                } else {
+                    *done as f64 * 100.0 / *total as f64
+                };
+                println!("[{tag}] progress {done}/{total} bytes ({pct:.1}%)");
             }
             TransferEvent::FileDone {
                 file_index, path, ..
@@ -428,6 +788,9 @@ impl Printer {
                 Some(p) => println!("[{tag}] file {file_index} saved: {}", p.display()),
                 None => println!("[{tag}] file {file_index} delivered"),
             },
+            TransferEvent::FileFailed {
+                file_index, code, ..
+            } => println!("[{tag}] file {file_index} failed: {code:?}"),
             TransferEvent::Route { route, .. } => println!("[{tag}] route {route:?}"),
         }
         false

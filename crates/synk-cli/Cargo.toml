@@ -24,6 +24,9 @@ ring.workspace = true
 curve25519-dalek.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
+# Server events (task 8): the `/v1/events` WebSocket (wss with the system's roots).
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+futures-util.workspace = true
 
 [lints]
 workspace = true

@@ -15,6 +15,14 @@
 //! - Route: the selected path of the connection (`is_ip` → Direct, `is_relay` →
 //!   Relayed), re-read on every path event.
 //!
+//! Test fault injection ([`NetFaults`], test builds only): cut the connection when the
+//! bytes read by an endpoint cross chosen offsets.
+//!
+//! Timeouts are iroh 1.4.1's defaults: keep-alive every 5 s, a path is dropped after
+//! 15 s of silence and the connection after 30 s. A peer that vanished without closing
+//! (process kill, power loss) is therefore noticed within 15–30 s unless it reconnects
+//! first, which replaces the old connection at once (engine `session`).
+//!
 //! Extension points: the server-backed address lookup (task 8) becomes an iroh
 //! `AddressLookup` built here from the engine's `AddressBook`, so reconnects can dial by
 //! id alone; `Endpoint::network_change` is exposed when the platform layer (task 17)
@@ -199,12 +207,63 @@ pub(crate) struct NetConfig {
 
 /// Test-only endpoint switches.
 #[cfg(test)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct NetTestOptions {
     /// No IP transports: every path goes through the relay.
     pub relay_only: bool,
     /// Accept the test relay's self-signed certificate.
     pub insecure_relay_tls: bool,
+    /// Connection cuts at chosen byte offsets of what this endpoint reads.
+    pub faults: Option<Arc<NetFaults>>,
+}
+
+/// Fault injection for tests: drops the connection when the bytes this endpoint has
+/// read from its streams (all connections, control and lanes) cross the next offset in
+/// `cuts`. The read that crosses the offset fails as a lost connection and its bytes
+/// are discarded, like a link that dies in the middle of a leaf.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct NetFaults {
+    read: std::sync::atomic::AtomicU64,
+    cuts: std::sync::Mutex<std::collections::VecDeque<u64>>,
+    done: std::sync::atomic::AtomicU64,
+}
+
+#[cfg(test)]
+impl NetFaults {
+    /// Cuts the connection at each of these read offsets (ascending).
+    pub(crate) fn cut_at(&self, offsets: impl IntoIterator<Item = u64>) {
+        let mut cuts = self
+            .cuts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cuts.extend(offsets);
+        cuts.make_contiguous().sort_unstable();
+    }
+
+    /// Cuts made so far.
+    pub(crate) fn cuts_done(&self) -> u64 {
+        self.done.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Counts `n` bytes read; true if the connection must be cut now.
+    fn on_read(&self, n: usize) -> bool {
+        use std::sync::atomic::Ordering;
+        let total = self.read.fetch_add(n as u64, Ordering::SeqCst) + n as u64;
+        let mut cuts = self
+            .cuts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cuts.front().is_some_and(|c| *c <= total) {
+            // One cut per crossing, however many offsets the read passed.
+            while cuts.front().is_some_and(|c| *c <= total) {
+                cuts.pop_front();
+            }
+            self.done.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -224,6 +283,8 @@ impl NetTestOptions {
 #[derive(Debug, Clone)]
 pub struct Node {
     ep: Endpoint,
+    #[cfg(test)]
+    faults: Option<Arc<NetFaults>>,
 }
 
 impl Node {
@@ -247,6 +308,8 @@ impl Node {
             .hooks(ContactHooks {
                 contacts: cfg.contacts.clone(),
             });
+        #[cfg(test)]
+        let faults = cfg.test.faults.clone();
         #[cfg(test)]
         let builder = cfg.test.apply(builder);
         let ep = builder
@@ -273,7 +336,11 @@ impl Node {
                 )));
             }
         }
-        Ok(Self { ep })
+        Ok(Self {
+            ep,
+            #[cfg(test)]
+            faults,
+        })
     }
 
     /// The transport key (endpoint id).
@@ -328,12 +395,20 @@ impl Node {
             .connect(target, ALPN)
             .await
             .map_err(|e| from_connect_error(&e))?;
-        Ok(Conn { inner: conn })
+        Ok(Conn {
+            inner: conn,
+            #[cfg(test)]
+            faults: self.faults.clone(),
+        })
     }
 
     /// Waits for the next incoming connection attempt; `None` once the endpoint closed.
     pub(crate) async fn accept(&self) -> Option<IncomingConn> {
-        self.ep.accept().await.map(IncomingConn)
+        self.ep.accept().await.map(|incoming| IncomingConn {
+            incoming,
+            #[cfg(test)]
+            faults: self.faults.clone(),
+        })
     }
 
     /// Closes every connection and the endpoint.
@@ -344,16 +419,27 @@ impl Node {
 
 /// A connection attempt that has not finished its handshake.
 #[derive(Debug)]
-pub(crate) struct IncomingConn(Incoming);
+pub(crate) struct IncomingConn {
+    incoming: Incoming,
+    #[cfg(test)]
+    faults: Option<Arc<NetFaults>>,
+}
 
 impl IncomingConn {
     /// Completes the handshake (the contact hook runs here).
     pub(crate) async fn finish(self) -> Result<Conn, NetError> {
-        let accepting = self.0.accept().map_err(|e| from_connection_error(&e))?;
+        let accepting = self
+            .incoming
+            .accept()
+            .map_err(|e| from_connection_error(&e))?;
         let conn = accepting
             .await
             .map_err(|e| NetError::Connect(e.to_string()))?;
-        Ok(Conn { inner: conn })
+        Ok(Conn {
+            inner: conn,
+            #[cfg(test)]
+            faults: self.faults,
+        })
     }
 }
 
@@ -361,6 +447,8 @@ impl IncomingConn {
 #[derive(Debug, Clone)]
 pub(crate) struct Conn {
     inner: Connection,
+    #[cfg(test)]
+    faults: Option<Arc<NetFaults>>,
 }
 
 impl Conn {
@@ -376,7 +464,7 @@ impl Conn {
             .open_bi()
             .await
             .map_err(|e| from_connection_error(&e))?;
-        Ok((SendHalf(s), RecvHalf(r)))
+        Ok((SendHalf(s), self.recv_half(r)))
     }
 
     /// Accepts the next bidirectional stream the peer opened.
@@ -386,7 +474,15 @@ impl Conn {
             .accept_bi()
             .await
             .map_err(|e| from_connection_error(&e))?;
-        Ok((SendHalf(s), RecvHalf(r)))
+        Ok((SendHalf(s), self.recv_half(r)))
+    }
+
+    fn recv_half(&self, stream: RecvStream) -> RecvHalf {
+        RecvHalf {
+            stream,
+            #[cfg(test)]
+            faults: self.faults.clone().map(|f| (self.inner.clone(), f)),
+        }
     }
 
     /// Closes the connection with an application code.
@@ -457,13 +553,37 @@ impl SendHalf {
 
 /// Receiving half of a stream.
 #[derive(Debug)]
-pub(crate) struct RecvHalf(RecvStream);
+pub(crate) struct RecvHalf {
+    stream: RecvStream,
+    #[cfg(test)]
+    faults: Option<(Connection, Arc<NetFaults>)>,
+}
 
 impl RecvHalf {
+    /// Test fault injection: counts the bytes just read and cuts the connection when a
+    /// configured offset was crossed.
+    #[cfg(test)]
+    fn injected_cut(&self, n: usize) -> Result<(), NetError> {
+        if let Some((conn, faults)) = &self.faults
+            && faults.on_read(n)
+        {
+            conn.close(
+                VarInt::from_u32(CloseCode::Normal as u32),
+                b"fault injection",
+            );
+            return Err(NetError::Lost("fault injection".into()));
+        }
+        Ok(())
+    }
+
     /// Fills `buf` completely.
     pub(crate) async fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), NetError> {
-        match self.0.read_exact(buf).await {
-            Ok(()) => Ok(()),
+        match self.stream.read_exact(buf).await {
+            Ok(()) => {
+                #[cfg(test)]
+                self.injected_cut(buf.len())?;
+                Ok(())
+            }
             Err(ReadExactError::FinishedEarly(_)) => Err(NetError::Truncated),
             Err(ReadExactError::ReadError(e)) => Err(from_read_error(&e)),
         }
@@ -472,8 +592,12 @@ impl RecvHalf {
     /// Fills `buf` completely, or returns `false` if the stream ended cleanly before its
     /// first byte (end of a frame sequence).
     pub(crate) async fn read_exact_or_end(&mut self, buf: &mut [u8]) -> Result<bool, NetError> {
-        match self.0.read_exact(buf).await {
-            Ok(()) => Ok(true),
+        match self.stream.read_exact(buf).await {
+            Ok(()) => {
+                #[cfg(test)]
+                self.injected_cut(buf.len())?;
+                Ok(true)
+            }
             Err(ReadExactError::FinishedEarly(0)) => Ok(false),
             Err(ReadExactError::FinishedEarly(_)) => Err(NetError::Truncated),
             Err(ReadExactError::ReadError(e)) => Err(from_read_error(&e)),

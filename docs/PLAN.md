@@ -9,15 +9,15 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 1 | Scaffold workspace | medium | – | done |
 | 2 | Protocol and iroh spike | heavy | 1 | done |
 | 3 | Engine direct transfer | careful | 2 | done |
-| 4 | Engine durable resume | fable | 3 | todo |
+| 4 | Engine durable resume | fable | 3 | done |
 | 5 | Engine compression and adaptive streams | careful | 4 | todo |
 | 6 | Server registry and login | medium | 2 | done |
 | 7 | Server contacts and invites | medium | 6 | done |
 | 8 | Server presence and relay | heavy | 6 | done |
 | 9 | Server hold store | careful | 6 | done |
-| 10 | Engine held route and encryption | fable | 4, 9 | todo |
+| 10 | Engine held route and encryption | fable | 4, 9, 22 | todo |
 | 11 | Network test harness | heavy | 4, 8 | todo |
-| 12 | FFI surface | careful | 4, 7 | todo |
+| 12 | FFI surface | careful | 4, 7, 22 | todo |
 | 13 | App theme and components | medium | 1 | done |
 | 14 | Device key and unlock | careful | 12 | todo |
 | 15 | App onboarding, chats, contacts | medium | 13, 14 | todo |
@@ -27,6 +27,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 19 | Tuning on bad networks | heavy | 5, 10, 11 | todo |
 | 20 | Vultr deployment | medium | 8, 9 | done |
 | 21 | Security review | heavy | 18, 20 | todo |
+| 22 | Engine server link | careful | 4, 8 | todo |
 
 ## Briefs
 
@@ -71,3 +72,5 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 **20. Vultr deployment.** `deploy/` with container definitions, TLS reverse proxy, database, backups, firewall rules, and a runbook. Does not deploy; the owner runs it or asks for it explicitly. *Verify:* stack comes up locally with one command; runbook reviewed.
 
 **21. Security review.** Review the whole system against the device-identity skill's checklist and the `security-reviewer` agent's list; produce findings with severity. Fixes are planned as follow-up tasks. *Verify:* written report; no unexamined area.
+
+**22. Engine server link.** (Added during the build: the engine needs a client for the Synk server before the held route and the app bridge can exist.) In `synk-core`: HTTP client for the server API and the `/v1/events` WebSocket; registration, login and certificate rotation through `DeviceSigner`; one key store for device/transport/hold keys (replacing the two CLI key formats); contacts and invites calls; a server-backed `AddressBook` and `ContactPolicy` kept current from the presence snapshot and events; presence publishing after every relay connect and address change; relay configuration from the server URL. *Verify:* two `synk-cli` processes that know only a server URL and each other's username connect by invite, find each other through the server, and transfer directly and through the relay; integration tests against a real server.

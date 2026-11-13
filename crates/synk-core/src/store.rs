@@ -1,32 +1,147 @@
 //! Where transfer state is recorded (`docs/PROTOCOL.md` §6).
 //!
-//! The engine writes a record at the points PROTOCOL §6 names (offer before `Offer` /
-//! `Accept`, manifests once known, delivery and cancellation) and removes it when the
-//! transfer is finished and acknowledged. In task 3 the only implementation is
-//! [`MemoryStore`], so nothing survives a restart.
+//! Two implementations of [`TransferStore`]:
 //!
-//! Extension point for task 4: a file-backed store (temp file + fsync + rename + dir
-//! fsync per write), receiver checkpoints of verified/reserved leaf sets (`state.cbor`,
-//! written only after the `.synkpart` data they claim is fsynced), and a `load` used at
-//! start-up to resume. This trait grows those methods; the engine already calls it at
-//! the right places.
+//! - [`FileStore`]: one directory per transfer, every file written with temp file +
+//!   fsync + rename + directory fsync. This is what survives a kill or a reboot.
+//! - [`MemoryStore`]: for tests and one-shot runs; nothing survives a restart.
+//!
+//! What is stored, per transfer:
+//!
+//! | Side | Immutable | Mutable |
+//! |---|---|---|
+//! | Sender | [`OutgoingRecord`] (`offer.cbor` + `source.cbor`), manifests (`m<i>.cvs`) | [`OutgoingState`] (`state.cbor`) |
+//! | Receiver | [`IncomingRecord`] (`offer.cbor`, rewritten once when names are reserved), manifests | [`IncomingState`] (`state.cbor`) |
+//!
+//! The engine keeps the order that makes the state trustworthy: a receiver's
+//! `state.cbor` never claims a leaf whose bytes were not `fdatasync`ed first, and a leaf
+//! is requested only after the window containing it was persisted in `reserved`.
+//!
+//! Records are CBOR maps. Adding a field needs `#[serde(default)]`; unknown fields are
+//! ignored on load, so later tasks (hold fields, task 10) extend the state without a
+//! migration.
+
+mod file;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use serde::{Deserialize, Serialize};
+use synk_proto::chunking::{CV_LEN, IndexSet};
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::TransferId;
-use synk_proto::peer::Offer;
+use synk_proto::peer::{CancelReason, DeferReason, ErrorCode, Offer};
+
+pub use file::{FaultHook, FileStore, WriteStep, tmp_path};
 
 /// Store failure.
 #[derive(Debug, thiserror::Error)]
-#[error("transfer store: {0}")]
-pub struct StoreError(pub String);
+#[error("transfer store: {message}")]
+pub struct StoreError {
+    /// What failed (paths, never contents).
+    pub message: String,
+    /// The device is out of space (the transfer pauses with `storage_full`).
+    pub storage_full: bool,
+}
+
+impl StoreError {
+    /// A failure that is not "out of space".
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            storage_full: false,
+        }
+    }
+
+    pub(crate) fn io(what: &str, e: &io::Error) -> Self {
+        Self {
+            message: format!("{what}: {e}"),
+            storage_full: e.kind() == io::ErrorKind::StorageFull,
+        }
+    }
+}
+
+/// Paths are stored as raw bytes, so names that are not UTF-8 survive.
+mod path_bytes {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::path::{Path, PathBuf};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use synk_proto::ByteBuf;
+
+    pub fn serialize<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
+        ByteBuf(path.as_os_str().as_bytes().to_vec()).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PathBuf, D::Error> {
+        Ok(PathBuf::from(OsString::from_vec(
+            ByteBuf::deserialize(d)?.0,
+        )))
+    }
+
+    pub mod opt {
+        use super::*;
+
+        #[derive(Serialize, Deserialize)]
+        struct Wrapped(#[serde(with = "super")] PathBuf);
+
+        pub fn serialize<S: Serializer>(path: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+            path.clone().map(Wrapped).serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, D::Error> {
+            Ok(Option::<Wrapped>::deserialize(d)?.map(|w| w.0))
+        }
+    }
+}
+
+/// How the sender finds a source file again after a restart. Today only `path` is
+/// written. The platform layers add what they need to re-open a file after a reboot
+/// (PROTOCOL R4): a macOS security-scoped bookmark, an Android persisted content URI.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceRef {
+    /// File-system path.
+    #[serde(default, with = "path_bytes::opt")]
+    pub path: Option<PathBuf>,
+    /// macOS security-scoped bookmark data (task 17).
+    #[serde(default)]
+    pub bookmark: Option<synk_proto::ByteBuf>,
+    /// Android persisted content URI (task 17).
+    #[serde(default)]
+    pub content_uri: Option<String>,
+}
+
+/// One source file as it was when it was hashed for the offer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFile {
+    /// Where the file is.
+    pub reference: SourceRef,
+    /// Size at offer time.
+    pub size: u64,
+    /// Modification time at offer time: seconds and nanoseconds since the Unix epoch.
+    #[serde(default)]
+    pub mtime: Option<(i64, u32)>,
+}
+
+/// Sender record: the offer and where each file is read from. Written once, before the
+/// `Offer` is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutgoingRecord {
+    /// The offer as sent.
+    pub offer: Offer,
+    /// Receiver device key.
+    pub peer: DeviceKey,
+    /// One entry per file of the offer (`source.cbor`).
+    pub sources: Vec<SourceFile>,
+}
 
 /// Sender-side lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OutgoingStatus {
     /// Offered, no answer yet.
     Offered,
@@ -34,71 +149,231 @@ pub enum OutgoingStatus {
     Accepted,
     /// Accepted but deferred by the receiver.
     Deferred,
-    /// Every file delivered.
+    /// Every file delivered (or failed); kept only until the directory is removed.
     Delivered,
-    /// Cancelled; kept as a tombstone until `CancelAck`.
-    Cancelled,
 }
 
-/// Sender record: the offer and where each file is read from.
-#[derive(Debug, Clone)]
-pub struct OutgoingRecord {
-    /// The offer as sent.
-    pub offer: Offer,
-    /// Receiver device key.
-    pub peer: DeviceKey,
-    /// Source path per file (platform references arrive with task 17).
-    pub sources: Vec<PathBuf>,
+/// A cancellation this side started and the peer has not acknowledged yet: the
+/// tombstone of PROTOCOL §4.4. The `Cancel` is sent again after every reconnect until
+/// `CancelAck` arrives; then the transfer's directory is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CancelRecord {
+    /// Why.
+    pub reason: CancelReason,
+    /// Detail when the reason is `Failed`.
+    #[serde(default)]
+    pub code: Option<ErrorCode>,
+}
+
+/// Sender state of one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutgoingFileState {
+    /// The receiver reported it verified and saved.
+    #[serde(default)]
+    pub delivered: bool,
+    /// The file can no longer be sent (changed or gone).
+    #[serde(default)]
+    pub failed: Option<ErrorCode>,
+    /// Leaves the receiver last reported as durably verified.
+    #[serde(default)]
+    pub verified: IndexSet,
+}
+
+/// Sender `state.cbor`.
+///
+/// Room for the held route (task 10): add per-file `hold_id`, HPKE `enc`, content key,
+/// uploaded segment set, header-uploaded flag and expiry to [`OutgoingFileState`] with
+/// `#[serde(default)]`; older state files then load unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutgoingState {
     /// Lifecycle.
     pub status: OutgoingStatus,
+    /// Why the receiver deferred, while `status` is `Deferred`.
+    #[serde(default)]
+    pub deferred: Option<DeferReason>,
+    /// Per file, in offer order.
+    pub files: Vec<OutgoingFileState>,
+    /// Paused by the person using this device.
+    #[serde(default)]
+    pub paused: bool,
+    /// Tombstone: cancelled here, `CancelAck` outstanding.
+    #[serde(default)]
+    pub cancel: Option<CancelRecord>,
 }
 
-/// Receiver-side lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IncomingStatus {
-    /// Accepted; pulling.
-    Accepted,
-    /// Accepted but deferred.
-    Deferred,
-    /// Every file saved; waiting for `DeliveredAck`.
-    Saved,
-    /// Cancelled; kept as a tombstone until `CancelAck`.
-    Cancelled,
+impl OutgoingState {
+    /// The state of a transfer just offered.
+    pub fn new(files: usize) -> Self {
+        Self {
+            status: OutgoingStatus::Offered,
+            deferred: None,
+            files: vec![OutgoingFileState::default(); files],
+            paused: false,
+            cancel: None,
+        }
+    }
 }
 
-/// Receiver record: the accepted offer and where each file goes.
-#[derive(Debug, Clone)]
+/// Receiver record: the offer and where each file goes. Written when the offer is
+/// accepted or deferred, and once more (with `names`) before `Accept` is sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IncomingRecord {
     /// The offer as received.
     pub offer: Offer,
     /// Sender device key.
     pub peer: DeviceKey,
     /// Save directory.
+    #[serde(with = "path_bytes")]
     pub save_dir: PathBuf,
-    /// Sanitised, collision-free name per file.
+    /// Sanitised, collision-free name per file; empty until the offer is accepted. Each
+    /// name owns `<name>.synkpart` in `save_dir` until the file is saved or removed.
+    #[serde(default)]
     pub names: Vec<String>,
-    /// Lifecycle.
-    pub status: IncomingStatus,
+    /// Why the start was deferred, while it is.
+    #[serde(default)]
+    pub deferred: Option<DeferReason>,
 }
 
-/// Transfer state storage.
+impl IncomingRecord {
+    /// Accepted (names reserved), as opposed to deferred.
+    pub fn accepted(&self) -> bool {
+        !self.names.is_empty()
+    }
+}
+
+/// Receiver state of one file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncomingFileState {
+    /// Leaves verified and `fdatasync`ed in the partial file.
+    #[serde(default)]
+    pub verified: IndexSet,
+    /// Leaves that may have been requested. Only these are ever read back from the
+    /// partial file after a restart (and only trusted once they verify).
+    #[serde(default)]
+    pub reserved: IndexSet,
+    /// The final name the verified partial file is being moved to. Written before the
+    /// move so a kill between the move and the next state write is recognised.
+    #[serde(default)]
+    pub saving_as: Option<String>,
+    /// The final name the file was saved under.
+    #[serde(default)]
+    pub saved: Option<String>,
+    /// The sender can no longer provide this file.
+    #[serde(default)]
+    pub failed: Option<ErrorCode>,
+}
+
+/// Receiver `state.cbor`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncomingState {
+    /// Per file, in offer order.
+    #[serde(default)]
+    pub files: Vec<IncomingFileState>,
+    /// Paused by the person using this device.
+    #[serde(default)]
+    pub paused: bool,
+    /// Tombstone: cancelled here, `CancelAck` outstanding.
+    #[serde(default)]
+    pub cancel: Option<CancelRecord>,
+}
+
+impl IncomingState {
+    /// Empty state for `files` files.
+    pub fn new(files: usize) -> Self {
+        Self {
+            files: vec![IncomingFileState::default(); files],
+            paused: false,
+            cancel: None,
+        }
+    }
+}
+
+/// A transfer found in the store at start-up. `state` is `None` when `state.cbor` was
+/// never written, is missing, or cannot be decoded: nothing is trusted then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredTransfer {
+    /// One of this device's sends.
+    Outgoing {
+        /// The send.
+        id: TransferId,
+        /// Offer and sources.
+        record: OutgoingRecord,
+        /// Last state written.
+        state: Option<OutgoingState>,
+    },
+    /// A send from a contact.
+    Incoming {
+        /// The send.
+        id: TransferId,
+        /// Offer and destination.
+        record: IncomingRecord,
+        /// Last state written.
+        state: Option<IncomingState>,
+    },
+}
+
+impl StoredTransfer {
+    /// The send.
+    pub fn id(&self) -> TransferId {
+        match self {
+            StoredTransfer::Outgoing { id, .. } | StoredTransfer::Incoming { id, .. } => *id,
+        }
+    }
+}
+
+/// Random access to a stored manifest (the leaf CVs of one file), so a 5 GB file's
+/// manifest is looked up 32 bytes at a time instead of being held in memory.
+pub trait ManifestRead: Send + Sync + fmt::Debug {
+    /// Reads the CVs of leaves `start..end` into `buf` (resized to `32 × count`).
+    fn read(&self, start: u64, end: u64, buf: &mut Vec<u8>) -> io::Result<()>;
+
+    /// The CV of one leaf.
+    fn cv(&self, index: u64) -> io::Result<[u8; CV_LEN as usize]> {
+        let mut buf = Vec::with_capacity(CV_LEN as usize);
+        self.read(index, index + 1, &mut buf)?;
+        buf.as_slice()
+            .try_into()
+            .map_err(|_| io::Error::new(io::ErrorKind::UnexpectedEof, "short manifest"))
+    }
+}
+
+/// Transfer state storage. Calls block (file-backed stores fsync); the engine runs them
+/// on the blocking pool. Each transfer is written by one task at a time.
 pub trait TransferStore: Send + Sync + fmt::Debug {
-    /// Writes (or replaces) a sender record.
+    /// Writes a sender record.
     fn save_outgoing(&self, id: TransferId, record: &OutgoingRecord) -> Result<(), StoreError>;
-    /// Writes (or replaces) a receiver record.
+    /// Writes (replaces) a sender state.
+    fn save_outgoing_state(&self, id: TransferId, state: &OutgoingState) -> Result<(), StoreError>;
+    /// Writes (replaces) a receiver record.
     fn save_incoming(&self, id: TransferId, record: &IncomingRecord) -> Result<(), StoreError>;
-    /// Writes a manifest (leaf CVs) of file `file_index`, already verified against its
-    /// root on the receiver.
+    /// Writes (replaces) a receiver state.
+    fn save_incoming_state(&self, id: TransferId, state: &IncomingState) -> Result<(), StoreError>;
+    /// Writes the manifest (leaf CVs) of file `file_index`. Receivers call this only
+    /// with a manifest already verified against the file's root.
     fn save_manifest(&self, id: TransferId, file_index: u32, cvs: &[u8]) -> Result<(), StoreError>;
+    /// Opens a stored manifest; `None` if there is none.
+    fn manifest(
+        &self,
+        id: TransferId,
+        file_index: u32,
+    ) -> Result<Option<Arc<dyn ManifestRead>>, StoreError>;
     /// Removes everything recorded for the transfer.
     fn remove(&self, id: TransferId) -> Result<(), StoreError>;
+    /// Every transfer in the store. Leftovers of interrupted writes are cleaned up.
+    fn load(&self) -> Result<Vec<StoredTransfer>, StoreError>;
+    /// Highest certificate generation seen for a pinned device key (rollback check,
+    /// PROTOCOL §4.2 step 3).
+    fn peer_generation(&self, device: &DeviceKey) -> Result<Option<u32>, StoreError>;
+    /// Records a newer certificate generation for a pinned device key.
+    fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError>;
 }
 
 #[derive(Debug, Default)]
 struct MemoryState {
-    outgoing: HashMap<TransferId, OutgoingRecord>,
-    incoming: HashMap<TransferId, IncomingRecord>,
-    manifests: HashMap<(TransferId, u32), Vec<u8>>,
+    outgoing: HashMap<TransferId, (OutgoingRecord, Option<OutgoingState>)>,
+    incoming: HashMap<TransferId, (IncomingRecord, Option<IncomingState>)>,
+    manifests: HashMap<(TransferId, u32), Arc<Vec<u8>>>,
+    generations: HashMap<DeviceKey, u32>,
 }
 
 /// In-memory [`TransferStore`] (lost on exit).
@@ -133,20 +408,74 @@ impl MemoryStore {
     }
 }
 
+#[derive(Debug)]
+struct MemoryManifest(Arc<Vec<u8>>);
+
+impl ManifestRead for MemoryManifest {
+    fn read(&self, start: u64, end: u64, buf: &mut Vec<u8>) -> io::Result<()> {
+        let range = (start * CV_LEN) as usize..(end * CV_LEN) as usize;
+        let cvs = self
+            .0
+            .get(range)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "short manifest"))?;
+        buf.clear();
+        buf.extend_from_slice(cvs);
+        Ok(())
+    }
+}
+
 impl TransferStore for MemoryStore {
     fn save_outgoing(&self, id: TransferId, record: &OutgoingRecord) -> Result<(), StoreError> {
-        self.with(|s| s.outgoing.insert(id, record.clone()));
+        self.with(|s| {
+            let state = s.outgoing.remove(&id).and_then(|(_, state)| state);
+            s.outgoing.insert(id, (record.clone(), state));
+        });
         Ok(())
+    }
+
+    fn save_outgoing_state(&self, id: TransferId, state: &OutgoingState) -> Result<(), StoreError> {
+        self.with(|s| match s.outgoing.get_mut(&id) {
+            Some(entry) => {
+                entry.1 = Some(state.clone());
+                Ok(())
+            }
+            None => Err(StoreError::new("state for an unknown outgoing transfer")),
+        })
     }
 
     fn save_incoming(&self, id: TransferId, record: &IncomingRecord) -> Result<(), StoreError> {
-        self.with(|s| s.incoming.insert(id, record.clone()));
+        self.with(|s| {
+            let state = s.incoming.remove(&id).and_then(|(_, state)| state);
+            s.incoming.insert(id, (record.clone(), state));
+        });
         Ok(())
     }
 
+    fn save_incoming_state(&self, id: TransferId, state: &IncomingState) -> Result<(), StoreError> {
+        self.with(|s| match s.incoming.get_mut(&id) {
+            Some(entry) => {
+                entry.1 = Some(state.clone());
+                Ok(())
+            }
+            None => Err(StoreError::new("state for an unknown incoming transfer")),
+        })
+    }
+
     fn save_manifest(&self, id: TransferId, file_index: u32, cvs: &[u8]) -> Result<(), StoreError> {
-        self.with(|s| s.manifests.insert((id, file_index), cvs.to_vec()));
+        self.with(|s| s.manifests.insert((id, file_index), Arc::new(cvs.to_vec())));
         Ok(())
+    }
+
+    fn manifest(
+        &self,
+        id: TransferId,
+        file_index: u32,
+    ) -> Result<Option<Arc<dyn ManifestRead>>, StoreError> {
+        Ok(self.with(|s| {
+            s.manifests
+                .get(&(id, file_index))
+                .map(|m| Arc::new(MemoryManifest(m.clone())) as Arc<dyn ManifestRead>)
+        }))
     }
 
     fn remove(&self, id: TransferId) -> Result<(), StoreError> {
@@ -155,6 +484,38 @@ impl TransferStore for MemoryStore {
             s.incoming.remove(&id);
             s.manifests.retain(|(t, _), _| *t != id);
         });
+        Ok(())
+    }
+
+    fn load(&self) -> Result<Vec<StoredTransfer>, StoreError> {
+        Ok(self.with(|s| {
+            let mut out: Vec<StoredTransfer> =
+                s.outgoing
+                    .iter()
+                    .map(|(id, (record, state))| StoredTransfer::Outgoing {
+                        id: *id,
+                        record: record.clone(),
+                        state: state.clone(),
+                    })
+                    .chain(s.incoming.iter().map(|(id, (record, state))| {
+                        StoredTransfer::Incoming {
+                            id: *id,
+                            record: record.clone(),
+                            state: state.clone(),
+                        }
+                    }))
+                    .collect();
+            out.sort_by_key(StoredTransfer::id);
+            out
+        }))
+    }
+
+    fn peer_generation(&self, device: &DeviceKey) -> Result<Option<u32>, StoreError> {
+        Ok(self.with(|s| s.generations.get(device).copied()))
+    }
+
+    fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError> {
+        self.with(|s| s.generations.insert(*device, generation));
         Ok(())
     }
 }

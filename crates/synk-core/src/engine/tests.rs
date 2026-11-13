@@ -117,10 +117,10 @@ impl Node {
     async fn until_terminal(&mut self, id: TransferId) -> (TransferState, Vec<TransferEvent>) {
         let mut seen = Vec::new();
         loop {
-            let ev = tokio::time::timeout(WAIT, self.events.recv())
-                .await
-                .expect("transfer finishes in time")
-                .expect("event stream open");
+            let ev = match tokio::time::timeout(WAIT, self.events.recv()).await {
+                Ok(ev) => ev.expect("event stream open"),
+                Err(_) => panic!("transfer did not finish in time; events so far: {seen:#?}"),
+            };
             if event_id(&ev) != id {
                 continue;
             }
@@ -175,13 +175,7 @@ impl Node {
 }
 
 fn event_id(ev: &TransferEvent) -> TransferId {
-    match ev {
-        TransferEvent::Added { id, .. }
-        | TransferEvent::State { id, .. }
-        | TransferEvent::Progress { id, .. }
-        | TransferEvent::FileDone { id, .. }
-        | TransferEvent::Route { id, .. } => *id,
-    }
+    ev.id()
 }
 
 async fn pair() -> (Node, Node) {

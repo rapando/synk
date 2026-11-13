@@ -2,8 +2,12 @@
 //!
 //! One ordered stream of [`TransferEvent`]s. State names follow SPEC §7 (Sending,
 //! Receiving, Paused, Delivered, Saved, Failed); `Cancelled` is the engine's terminal
-//! state for a cancelled send, whose UI wording is open (PROTOCOL P10). Progress events
-//! are throttled to at most ten per second per transfer.
+//! state for a cancelled send, whose UI wording is open (PROTOCOL P10).
+//!
+//! Progress is reported only after it is durable (SPEC invariant 3): a `Progress` event
+//! follows a checkpoint (about one per second, never more than ten), so whatever the UI
+//! showed is still there after a kill or a reboot. After a restart every unfinished
+//! transfer is announced again with `Added`, its state, and its durable progress.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -24,8 +28,8 @@ pub enum Direction {
     Incoming,
 }
 
-/// How the bytes travel right now. `Held` and `Offline` arrive with the held route
-/// (tasks 9–10) and reconnects (task 4).
+/// How the bytes travel right now. `Held` arrives with the held route (tasks 9–10);
+/// no connection is reported as [`TransferState::Paused`] with [`PauseReason::Offline`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// A direct UDP path (same network or hole punched).
@@ -37,8 +41,13 @@ pub enum Route {
 /// Why a transfer is paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseReason {
-    /// No connection to the peer (unreachable, or the connection was lost).
+    /// No connection to the peer (unreachable, or the connection was lost). The engine
+    /// reconnects with backoff and resumes without user action.
     Offline,
+    /// Paused on this device with [`crate::Engine::pause`]; stays paused across restarts
+    /// until [`crate::Engine::resume`]. (A pause on the other device arrives as
+    /// `Error(ErrorCode::Paused)`.)
+    User,
     /// The receiver accepted but deferred the start.
     Deferred(DeferReason),
     /// A retryable error (`Disposition::Pause`).
@@ -52,7 +61,7 @@ pub enum TransferState {
     Sending,
     /// Incoming: bytes moving.
     Receiving,
-    /// Not moving; resumes later (reconnect and resume arrive with task 4).
+    /// Not moving; resumes later from the last verified leaf.
     Paused(PauseReason),
     /// Outgoing: every file verified and saved by the receiver. Terminal.
     Delivered,
@@ -88,6 +97,20 @@ pub struct FileSummary {
     pub name: String,
     /// Bytes.
     pub size: u64,
+}
+
+impl TransferEvent {
+    /// The transfer the event is about.
+    pub fn id(&self) -> TransferId {
+        match self {
+            TransferEvent::Added { id, .. }
+            | TransferEvent::State { id, .. }
+            | TransferEvent::Progress { id, .. }
+            | TransferEvent::FileDone { id, .. }
+            | TransferEvent::FileFailed { id, .. }
+            | TransferEvent::Route { id, .. } => *id,
+        }
+    }
 }
 
 /// Engine events.
@@ -131,6 +154,16 @@ pub enum TransferEvent {
         file_index: u32,
         /// Where it was saved (incoming only).
         path: Option<PathBuf>,
+    },
+    /// One file of the send can no longer be transferred (the sender's copy changed or
+    /// is gone). The other files continue; the transfer ends `Failed` once they are done.
+    FileFailed {
+        /// The send.
+        id: TransferId,
+        /// Position in the offer.
+        file_index: u32,
+        /// Why.
+        code: ErrorCode,
     },
     /// The route used by this transfer changed.
     Route {

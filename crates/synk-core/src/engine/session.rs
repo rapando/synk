@@ -3,8 +3,16 @@
 //! After the contact hook (in `net`), each side sends `Hello` on the control stream
 //! (dialer first) and checks the peer's: common protocol version, certificate valid under
 //! the pinned device key, certifying exactly the connection's endpoint id, generation not
-//! rolled back. Only then does the session exist; it carries control messages for every
-//! transfer between the two devices and accepts lanes the peer opens to pull our files.
+//! rolled back (the highest generation seen is kept in the store). Only then does the
+//! session exist; it carries control messages for every transfer between the two devices
+//! and accepts lanes the peer opens to pull our files.
+//!
+//! Reconnecting: a transfer that needs its peer calls [`want_session`]. One loop per
+//! peer dials with exponential backoff until a session exists (either side may have
+//! dialled) or nothing needs the peer any more. Every new session is announced to all
+//! transfers with that peer (`SessionUp`), after the unacknowledged `Cancel`s were
+//! re-sent on it; what each transfer then sends (`Offer`, `Resume`, `Delivered`) is in
+//! [`super::send`] and [`super::receive`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,7 +20,9 @@ use std::time::Duration;
 
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::TransferId;
-use synk_proto::peer::{CancelAck, ControlMessage, ErrorCode, Hello, PeerError, ResumeAck};
+use synk_proto::peer::{
+    CancelAck, ControlMessage, DeliveredAck, ErrorCode, Hello, PeerError, ResumeAck,
+};
 use synk_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, negotiate_version};
 use tokio::sync::mpsc;
 
@@ -27,11 +37,16 @@ use crate::wire::{Incoming, WireError, read_control, write_frame};
 /// Time allowed for the `Hello` exchange.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Time allowed for one dial (QUIC handshake included) before the next attempt.
+const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// A live, verified connection to one contact's device.
 #[derive(Debug)]
 pub(crate) struct Session {
     /// The contact's pinned device key (verified through `Hello`).
     pub peer: DeviceKey,
+    /// The peer's process instance from its `Hello` (0 = not stated).
+    peer_instance: u64,
     conn: Conn,
     tx: mpsc::UnboundedSender<ControlMessage>,
     route: std::sync::Mutex<Option<Route>>,
@@ -103,8 +118,96 @@ pub(crate) async fn session_for(
         inner.cfg.addresses.lookup(&peer).ok_or_else(|| {
             TransferError::Net(NetError::Connect("no address for contact".into()))
         })?;
-    let conn = inner.node.dial(&addr).await.map_err(TransferError::Net)?;
+    let conn = match tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr)).await {
+        Ok(conn) => conn.map_err(TransferError::Net)?,
+        Err(_) => return Err(TransferError::Net(NetError::Connect("timed out".into()))),
+    };
+    if let Some(s) = live(inner, &peer) {
+        // The peer connected to us while we were dialling. Its session is in use;
+        // finishing this one too would only make the two devices pick one of them
+        // and interrupt whatever runs on the other.
+        conn.close(CloseCode::Normal, "duplicate connection");
+        return Ok(s);
+    }
     establish(inner, conn, Some(peer)).await
+}
+
+/// True while something needs a connection to `peer`: a transfer waiting to continue,
+/// or a cancellation the peer has not acknowledged.
+fn wanted(inner: &Inner, peer: &DeviceKey) -> bool {
+    inner.outgoing_with(peer).iter().any(|t| t.wants_session())
+        || inner.incoming_with(peer).iter().any(|t| t.wants_session())
+        || lock(&inner.tombstones).values().any(|t| t.peer == *peer)
+}
+
+/// Makes sure a connection to `peer` is being established: starts the peer's reconnect
+/// loop unless a session is live or the loop already runs. The caller learns of the
+/// result through `SessionUp`, `Unreachable`, or `DialFailed`.
+pub(crate) fn want_session(inner: &Arc<Inner>, peer: DeviceKey) {
+    if inner.stopping() || live(inner, &peer).is_some() {
+        return;
+    }
+    if !lock(&inner.reconnecting).insert(peer) {
+        return;
+    }
+    let inner2 = inner.clone();
+    inner.spawn(async move { reconnect(inner2, peer).await });
+}
+
+/// `delay` with ±20% jitter, so two devices that lost each other do not dial in step.
+fn jittered(delay: Duration) -> Duration {
+    let r = crate::identity::random_bytes::<1>()
+        .map(|b| u32::from(b[0]))
+        .unwrap_or(128);
+    delay.mul_f64(0.8 + f64::from(r) / 255.0 * 0.4)
+}
+
+async fn reconnect(inner: Arc<Inner>, peer: DeviceKey) {
+    let retry = inner.cfg.retry;
+    let mut delay = retry.reconnect_min;
+    loop {
+        if live(&inner, &peer).is_some() || !wanted(&inner, &peer) {
+            break;
+        }
+        match session_for(&inner, peer).await {
+            // `register` already told the transfers.
+            Ok(_) => break,
+            Err(e) if e.state().is_terminal() => {
+                // Not a contact any more, bad certificate, no common version: retrying
+                // cannot help, and cancellations for this peer can never be confirmed.
+                let code = e.code().unwrap_or(ErrorCode::Internal);
+                for t in inner.outgoing_with(&peer) {
+                    t.send(OutMsg::DialFailed(code));
+                }
+                for t in inner.incoming_with(&peer) {
+                    t.send(InMsg::DialFailed(code));
+                }
+                inner.drop_tombstones_for(&peer);
+                break;
+            }
+            Err(_) => {
+                for t in inner.outgoing_with(&peer) {
+                    t.send(OutMsg::Unreachable);
+                }
+                for t in inner.incoming_with(&peer) {
+                    t.send(InMsg::Unreachable);
+                }
+            }
+        }
+        // Registered before sleeping, so a nudge during the dial is not lost.
+        let nudged = inner.nudge.notified();
+        tokio::select! {
+            () = tokio::time::sleep(jittered(delay)) => {
+                delay = (delay * 2).min(retry.reconnect_max);
+            }
+            () = nudged => delay = retry.reconnect_min,
+        }
+    }
+    lock(&inner.reconnecting).remove(&peer);
+    // Something may have asked between the last check and the removal.
+    if live(&inner, &peer).is_none() && wanted(&inner, &peer) {
+        want_session(&inner, peer);
+    }
 }
 
 fn live(inner: &Inner, peer: &DeviceKey) -> Option<Arc<Session>> {
@@ -123,6 +226,7 @@ fn hello(inner: &Inner) -> Hello {
         cert: inner.cfg.identity.cert().clone(),
         app_version,
         features: Vec::new(),
+        instance: inner.instance,
     }
 }
 
@@ -186,22 +290,35 @@ async fn establish(
             let (code, close) = (ErrorCode::ProtocolVersion, CloseCode::ProtocolVersion);
             return Err(refuse(&conn, &mut send, code, close, "no common version").await);
         }
-        let highest = lock(&inner.generations).get(&pinned).copied();
+        // The highest generation seen survives restarts: an old certificate (and the
+        // transport key it certifies) stays refused after a kill or reboot.
+        let cached = lock(&inner.generations).get(&pinned).copied();
+        let highest = match cached {
+            Some(g) => Some(g),
+            None => inner
+                .store_op(move |s| s.peer_generation(&pinned))
+                .await
+                .map_err(TransferError::Store)?,
+        };
         if let Err(e) = check_peer_cert(&peer_hello.cert, &pinned, &remote, highest) {
             let code = ErrorCode::BadCertificate;
             return Err(refuse(&conn, &mut send, code, CloseCode::BadHello, &e.to_string()).await);
         }
-        {
-            let mut g = lock(&inner.generations);
-            let entry = g.entry(pinned).or_insert(peer_hello.cert.generation);
-            *entry = (*entry).max(peer_hello.cert.generation);
+        let generation = peer_hello.cert.generation;
+        if highest != Some(generation) {
+            // Durable before the session is used.
+            inner
+                .store_op(move |s| s.save_peer_generation(&pinned, generation))
+                .await
+                .map_err(TransferError::Store)?;
         }
+        lock(&inner.generations).insert(pinned, generation);
         if !dialer {
             write_frame(&mut send, &ControlMessage::Hello(hello(inner))).await?;
         }
-        Ok((send, recv))
+        Ok((send, recv, peer_hello.instance))
     };
-    let (send, recv) = match tokio::time::timeout(HELLO_TIMEOUT, exchange).await {
+    let (send, recv, peer_instance) = match tokio::time::timeout(HELLO_TIMEOUT, exchange).await {
         Ok(r) => r?,
         Err(_) => {
             conn.close(CloseCode::BadHello, "hello timed out");
@@ -212,6 +329,7 @@ async fn establish(
     let (tx, rx) = mpsc::unbounded_channel();
     let session = Arc::new(Session {
         peer: pinned,
+        peer_instance,
         route: std::sync::Mutex::new(conn.route()),
         conn,
         tx,
@@ -221,9 +339,13 @@ async fn establish(
     Ok(session)
 }
 
-/// Adds the session to the table and starts its tasks. If a live session with the same
-/// peer exists (both sides dialled at once), both devices keep the connection dialled
-/// by the lower transport key and close the other. Returns the session kept.
+/// Adds the session to the table and starts its tasks. Returns the session kept.
+///
+/// If a live session with the same peer exists there are two cases (PROTOCOL §4.1):
+/// the new connection comes from a restarted peer (its `Hello` carries another process
+/// instance), so the old connection is dead and the new one replaces it; or both sides
+/// dialled at once, and both devices keep the connection dialled by the lower transport
+/// key and close the other.
 fn register(
     inner: &Arc<Inner>,
     session: Arc<Session>,
@@ -234,14 +356,37 @@ fn register(
     {
         let mut table = lock(&inner.sessions);
         if let Some(old) = table.get(&session.peer).filter(|s| s.is_open()).cloned() {
+            let restarted = session.peer_instance != 0
+                && old.peer_instance != 0
+                && session.peer_instance != old.peer_instance;
             let lower_dials = inner.node.transport_key() < session.conn.remote();
-            if session.conn.is_dialer() != lower_dials {
+            if !restarted && session.conn.is_dialer() != lower_dials {
                 session.close_normal("duplicate connection");
                 return old;
             }
-            old.close_normal("duplicate connection");
+            old.close_normal(if restarted {
+                "replaced after restart"
+            } else {
+                "duplicate connection"
+            });
         }
         table.insert(session.peer, session.clone());
+    }
+    // Before the read loop starts, so these are ahead of anything the peer sends:
+    // cancellations the peer has not acknowledged, then the news of the session.
+    let tombstones: Vec<_> = lock(&inner.tombstones)
+        .iter()
+        .filter(|(_, t)| t.peer == session.peer)
+        .map(|(id, t)| (*id, t.cancel))
+        .collect();
+    for (id, cancel) in tombstones {
+        session.send(Inner::cancel_message(id, &cancel));
+    }
+    for t in inner.outgoing_with(&session.peer) {
+        t.send(OutMsg::SessionUp(session.clone()));
+    }
+    for t in inner.incoming_with(&session.peer) {
+        t.send(InMsg::SessionUp(session.clone()));
     }
     inner.spawn(write_loop(send, rx));
     inner.spawn(read_loop(inner.clone(), session.clone(), recv));
@@ -320,25 +465,39 @@ fn dispatch(inner: &Arc<Inner>, s: &Arc<Session>, msg: ControlMessage) {
             to_out(p.transfer_id, OutMsg::Progress(p.files));
         }
         ControlMessage::Delivered(d) => {
-            if !to_out(d.transfer_id, OutMsg::Delivered(d.files)) {
-                let detail = "delivered for an unknown transfer";
-                s.send_error(Some(d.transfer_id), ErrorCode::UnknownTransfer, detail);
+            if !to_out(d.transfer_id, OutMsg::Delivered(d.files.clone())) {
+                // Delivery was recorded and the transfer forgotten, but our
+                // `DeliveredAck` got lost: acknowledge again so the receiver can drop
+                // its state (PROTOCOL §4.4 "Delivery").
+                s.send(ControlMessage::DeliveredAck(DeliveredAck {
+                    transfer_id: d.transfer_id,
+                    files: d.files,
+                }));
             }
         }
         ControlMessage::DeliveredAck(a) => {
             to_in(a.transfer_id, InMsg::DeliveredAck(a.files));
         }
         ControlMessage::Resume(r) => {
-            // Task 4 resumes from durable state; until then nothing survives a
-            // disconnect, so every resume is for a transfer this side cannot continue.
-            s.send(ControlMessage::ResumeAck(ResumeAck {
-                transfer_id: r.transfer_id,
-                error: Some(ErrorCode::UnknownTransfer),
-                unavailable: Vec::new(),
-            }));
+            let id = r.transfer_id;
+            if !to_out(id, OutMsg::Resume(r.files)) {
+                // Cancelled here (the `Cancel` was re-sent when this session started),
+                // or never known / long finished.
+                let error = if inner.tombstone(&id).is_some_and(|t| t.peer == s.peer) {
+                    ErrorCode::Cancelled
+                } else {
+                    ErrorCode::UnknownTransfer
+                };
+                s.send(ControlMessage::ResumeAck(ResumeAck {
+                    transfer_id: id,
+                    error: Some(error),
+                    unavailable: Vec::new(),
+                }));
+            }
         }
-        // This side never sends `Resume` before task 4.
-        ControlMessage::ResumeAck(_) => {}
+        ControlMessage::ResumeAck(a) => {
+            to_in(a.transfer_id, InMsg::ResumeAck(a));
+        }
         ControlMessage::Cancel(c) => {
             let id = c.transfer_id;
             if !to_out(id, OutMsg::PeerCancel(c.clone())) && !to_in(id, InMsg::PeerCancel(c)) {
@@ -403,7 +562,8 @@ fn transfers_on(inner: &Inner, s: &Arc<Session>) -> Vec<TransferId> {
     ids
 }
 
-/// On close: forget the session and tell its transfers (they pause; task 4 reconnects).
+/// On close: forget the session and tell the peer's transfers. They pause and ask for
+/// a new session; a transfer already on a newer session ignores the message.
 async fn close_watch(inner: Arc<Inner>, s: Arc<Session>) {
     let _ = s.conn.closed().await;
     s.closed.store(true, Ordering::SeqCst);
@@ -413,14 +573,21 @@ async fn close_watch(inner: Arc<Inner>, s: Arc<Session>) {
             table.remove(&s.peer);
         }
     }
-    let outgoing: Vec<_> = lock(&inner.outgoing).values().cloned().collect();
-    for t in outgoing.iter().filter(|t| t.is_on(&s)) {
-        t.send(OutMsg::ConnectionLost);
+    for t in inner.outgoing_with(&s.peer) {
+        t.send(OutMsg::ConnectionLost(s.clone()));
     }
-    let incoming: Vec<_> = lock(&inner.incoming).values().cloned().collect();
-    for t in incoming.iter().filter(|t| t.is_on(&s)) {
-        t.send(InMsg::ConnectionLost);
+    for t in inner.incoming_with(&s.peer) {
+        t.send(InMsg::ConnectionLost(s.clone()));
     }
+    // Unacknowledged cancellations still need the peer.
+    if wanted(&inner, &s.peer) {
+        want_session(&inner, s.peer);
+    }
+}
+
+/// The live session with `peer`, if any.
+pub(crate) fn live_session(inner: &Inner, peer: &DeviceKey) -> Option<Arc<Session>> {
+    live(inner, peer)
 }
 
 /// Binds a transfer to a session: stores it in `slot`, emits the current route, and

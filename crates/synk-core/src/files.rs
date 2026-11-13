@@ -4,14 +4,63 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use synk_proto::Hash;
-use synk_proto::chunking::LeafLayout;
+use synk_proto::chunking::{CV_LEN, IndexSet, LeafLayout};
 
 use crate::names::{PART_SUFFIX, unique_name};
-use crate::tree::{TreeBuilder, verify_leaf};
+use crate::store::ManifestRead;
+use crate::tree::{TreeBuilder, leaf_cv, verify_manifest};
+
+/// Modification time as seconds and nanoseconds since the Unix epoch.
+pub(crate) type Mtime = (i64, u32);
+
+/// A byte budget for partial-file writes: the file layer's stand-in for a full disk in
+/// tests. Writes fail with `StorageFull` once the budget is used up, exactly as the
+/// operating system reports a full volume.
+#[derive(Debug)]
+pub(crate) struct WriteQuota(AtomicI64);
+
+impl WriteQuota {
+    /// A quota of `bytes`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn new(bytes: u64) -> Self {
+        Self(AtomicI64::new(i64::try_from(bytes).unwrap_or(i64::MAX)))
+    }
+
+    /// Adds `bytes` of free space.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn add(&self, bytes: u64) {
+        self.0
+            .fetch_add(i64::try_from(bytes).unwrap_or(i64::MAX), Ordering::SeqCst);
+    }
+
+    fn take(&self, bytes: usize) -> io::Result<()> {
+        let n = i64::try_from(bytes).unwrap_or(i64::MAX);
+        if self.0.fetch_sub(n, Ordering::SeqCst) < n {
+            self.0.fetch_add(n, Ordering::SeqCst);
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
+        Ok(())
+    }
+}
+
+fn mtime_of(meta: &std::fs::Metadata) -> Option<Mtime> {
+    let nanos = u32::try_from(meta.mtime_nsec()).ok()?;
+    Some((meta.mtime(), nanos))
+}
+
+/// Size and modification time of a regular file.
+pub(crate) fn source_meta(path: &Path) -> io::Result<(u64, Option<Mtime>)> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "not a file"));
+    }
+    Ok((meta.len(), mtime_of(&meta)))
+}
 
 /// A hashed source file.
 #[derive(Debug)]
@@ -24,6 +73,8 @@ pub(crate) struct HashedFile {
     pub manifest: Vec<u8>,
     /// Modification time, Unix seconds.
     pub modified_at: Option<i64>,
+    /// Modification time with nanoseconds, for the change check after a restart.
+    pub mtime: Option<Mtime>,
 }
 
 fn tree_error(e: crate::tree::TreeError) -> io::Error {
@@ -57,6 +108,7 @@ pub(crate) fn hash_file(path: &Path, leaf_log2: u8) -> io::Result<HashedFile> {
         root,
         manifest,
         modified_at,
+        mtime: mtime_of(&meta),
     })
 }
 
@@ -75,8 +127,53 @@ pub(crate) fn read_leaf(
 }
 
 /// Writes leaf data at its offset.
-pub(crate) fn write_at(file: &File, offset: u64, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_at(
+    file: &File,
+    offset: u64,
+    data: &[u8],
+    quota: Option<&WriteQuota>,
+) -> io::Result<()> {
+    if let Some(q) = quota {
+        q.take(data.len())?;
+    }
     file.write_all_at(data, offset)
+}
+
+/// Checks one leaf against the file's manifest (or, for a single-leaf file, its root).
+/// `manifest` must already be verified against `root`.
+pub(crate) fn leaf_matches(
+    layout: &LeafLayout,
+    index: u64,
+    data: &[u8],
+    manifest: Option<&dyn ManifestRead>,
+    root: &Hash,
+) -> io::Result<bool> {
+    if layout.leaf_count() == 1 {
+        if index != 0 || data.len() as u64 != layout.size() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "leaf out of range",
+            ));
+        }
+        return Ok(blake3::hash(data).as_bytes() == root.as_bytes());
+    }
+    let manifest = manifest
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no manifest for the file"))?;
+    let expected = manifest.cv(index)?;
+    Ok(leaf_cv(layout, index, data).map_err(tree_error)?.as_bytes() == &expected)
+}
+
+/// Reads a stored manifest completely and checks it against the root. `false` when it
+/// is short, unreadable, or does not hash to `root`.
+pub(crate) fn stored_manifest_ok(
+    layout: &LeafLayout,
+    manifest: &dyn ManifestRead,
+    root: &Hash,
+) -> bool {
+    let mut cvs = Vec::new();
+    manifest.read(0, layout.leaf_count(), &mut cvs).is_ok()
+        && cvs.len() as u64 == layout.leaf_count() * CV_LEN
+        && verify_manifest(layout, &cvs, root).is_ok()
 }
 
 /// Re-hashes a complete partial file from disk, leaf by leaf (PROTOCOL §5 "whole file
@@ -85,7 +182,7 @@ pub(crate) fn write_at(file: &File, offset: u64, data: &[u8]) -> io::Result<()> 
 pub(crate) fn check_part(
     path: &Path,
     layout: &LeafLayout,
-    manifest: &[u8],
+    manifest: Option<&dyn ManifestRead>,
     root: &Hash,
 ) -> io::Result<Vec<u64>> {
     let file = File::open(path)?;
@@ -100,7 +197,7 @@ pub(crate) fn check_part(
     let mut bad = Vec::new();
     for i in 0..layout.leaf_count() {
         read_leaf(&file, layout, i, &mut buf)?;
-        if !verify_leaf(layout, i, &buf, manifest, root).map_err(tree_error)? {
+        if !leaf_matches(layout, i, &buf, manifest, root)? {
             bad.push(i);
         }
         builder.push_leaf(&buf).map_err(tree_error)?;
@@ -119,6 +216,52 @@ pub(crate) fn check_part(
     Ok(bad)
 }
 
+/// Reads the given leaves of a partial file and returns those that verify. Used after a
+/// restart for leaves that were requested but never recorded as verified: a leaf that
+/// cannot be read or does not match is simply not in the result.
+pub(crate) fn verified_on_disk(
+    path: &Path,
+    layout: &LeafLayout,
+    manifest: Option<&dyn ManifestRead>,
+    root: &Hash,
+    leaves: &IndexSet,
+) -> io::Result<IndexSet> {
+    let mut good = IndexSet::new();
+    if leaves.is_empty() {
+        return Ok(good);
+    }
+    let file = File::open(path)?;
+    let mut buf = Vec::with_capacity(layout.leaf_size() as usize);
+    for range in leaves.ranges() {
+        for i in range.start..range.end.min(layout.leaf_count()) {
+            if read_leaf(&file, layout, i, &mut buf).is_ok()
+                && leaf_matches(layout, i, &buf, manifest, root)?
+            {
+                good.insert(i);
+            }
+        }
+    }
+    Ok(good)
+}
+
+/// True when the file at `path` has exactly `layout.size()` bytes hashing to `root`.
+pub(crate) fn file_matches(path: &Path, layout: &LeafLayout, root: &Hash) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() != layout.size() {
+        return Ok(false);
+    }
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; layout.leaf_size() as usize];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().as_bytes() == root.as_bytes())
+}
+
 /// Path of the partial file for `name` in `dir`.
 pub(crate) fn part_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}{PART_SUFFIX}"))
@@ -133,51 +276,78 @@ pub(crate) fn create_part(dir: &Path, name: &str, size: u64) -> io::Result<()> {
     file.set_len(size)
 }
 
-/// Moves a verified partial file to its final name without ever replacing an existing
-/// file: the final name gets a counter if something appeared under it meanwhile.
-/// Returns the final path.
-pub(crate) fn finalize(dir: &Path, name: &str) -> io::Result<PathBuf> {
-    let part = part_path(dir, name);
-    File::open(&part)?.sync_all()?;
-    let mut candidate = name.to_string();
-    for _ in 0..1000 {
-        let target = dir.join(&candidate);
-        // A hard link fails if the target exists, so this never overwrites.
-        match std::fs::hard_link(&part, &target) {
-            Ok(()) => {
-                std::fs::remove_file(&part)?;
-                sync_dir(dir);
-                return Ok(target);
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                let mut taken = HashSet::new();
-                taken.insert(candidate.to_lowercase());
-                candidate = unique_name(dir, name, &taken);
-            }
-            Err(_) => {
-                // File systems without hard links (FAT/exFAT): check, then rename.
-                if target.exists() {
-                    let mut taken = HashSet::new();
-                    taken.insert(candidate.to_lowercase());
-                    candidate = unique_name(dir, name, &taken);
-                    continue;
-                }
-                std::fs::rename(&part, &target)?;
-                sync_dir(dir);
-                return Ok(target);
-            }
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "no free file name",
-    ))
+/// Makes the data of a partial file durable.
+pub(crate) fn sync_part(dir: &Path, name: &str) -> io::Result<()> {
+    File::open(part_path(dir, name))?.sync_all()
 }
 
-/// Best-effort directory fsync so a rename is durable.
-fn sync_dir(dir: &Path) {
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
+/// Makes the data of a partial file durable if the file still exists (it may have been
+/// saved under its final name, which syncs it first).
+pub(crate) fn sync_part_if_present(dir: &Path, name: &str) -> io::Result<()> {
+    match sync_part(dir, name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// The final name to try for the partial file of `name`: `name` itself unless a file
+/// took it meanwhile, then `name (n).ext`. Names in `taken` (lower case) are skipped.
+pub(crate) fn final_candidate(dir: &Path, name: &str, taken: &HashSet<String>) -> String {
+    if !taken.contains(&name.to_lowercase()) && !dir.join(name).exists() {
+        return name.to_string();
+    }
+    let mut taken = taken.clone();
+    taken.insert(name.to_lowercase());
+    unique_name(dir, name, &taken)
+}
+
+/// Moves the partial file of `name` to `target` without ever replacing an existing
+/// file. `Ok(false)` when `target` exists (the caller picks another name). The caller
+/// syncs the partial file before and the directory after.
+pub(crate) fn move_part(dir: &Path, name: &str, target: &str) -> io::Result<bool> {
+    let part = part_path(dir, name);
+    let target = dir.join(target);
+    // A hard link fails if the target exists, so this never overwrites.
+    match std::fs::hard_link(&part, &target) {
+        Ok(()) => {
+            std::fs::remove_file(&part)?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e),
+        Err(_) => {
+            // File systems without hard links (FAT/exFAT): check, then rename.
+            if target.exists() {
+                return Ok(false);
+            }
+            std::fs::rename(&part, &target)?;
+            Ok(true)
+        }
+    }
+}
+
+/// True when both paths exist and name the same file (same device and inode): the
+/// partial file was linked to its final name but not yet unlinked.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// Directory fsync so creations, links, and removals in it are durable. File systems
+/// that cannot sync a directory are tolerated.
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
+    match File::open(dir)?.sync_all() {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(())
+        }
+        other => other,
     }
 }
 
@@ -223,16 +393,36 @@ mod tests {
             .write(true)
             .open(&part)
             .expect("open");
-        write_at(&f, 0, &data).expect("write");
+        write_at(&f, 0, &data, None).expect("write");
+        let store = crate::store::MemoryStore::new();
+        let id = synk_proto::ids::TransferId([1; 16]);
+        crate::store::TransferStore::save_manifest(&store, id, 0, &h.manifest).expect("save");
+        let manifest = crate::store::TransferStore::manifest(&store, id, 0)
+            .expect("load")
+            .expect("present");
+        assert!(stored_manifest_ok(&h.layout, manifest.as_ref(), &h.root));
+        assert!(!stored_manifest_ok(
+            &h.layout,
+            manifest.as_ref(),
+            &Hash([0; 32])
+        ));
+        let m = Some(manifest.as_ref());
         assert_eq!(
-            check_part(&part, &h.layout, &h.manifest, &h.root).expect("check"),
+            check_part(&part, &h.layout, m, &h.root).expect("check"),
             Vec::<u64>::new()
         );
-        write_at(&f, 2048 + 5, &[0xff]).expect("corrupt");
+        assert!(file_matches(&part, &h.layout, &h.root).expect("hash"));
+        write_at(&f, 2048 + 5, &[0xff], None).expect("corrupt");
         assert_eq!(
-            check_part(&part, &h.layout, &h.manifest, &h.root).expect("check"),
+            check_part(&part, &h.layout, m, &h.root).expect("check"),
             vec![2]
         );
+        assert!(!file_matches(&part, &h.layout, &h.root).expect("hash"));
+        // Only the leaves asked about are read; the corrupt one is not in the result.
+        let mut ask = IndexSet::new();
+        ask.insert_range(1..4);
+        let good = verified_on_disk(&part, &h.layout, m, &h.root, &ask).expect("recheck");
+        assert_eq!(good.ranges(), &[1..2, 3..4]);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 
@@ -241,10 +431,27 @@ mod tests {
         let dir = temp_dir("final");
         std::fs::write(dir.join("a.txt"), b"existing").expect("write");
         create_part(&dir, "a.txt", 3).expect("part");
-        let done = finalize(&dir, "a.txt").expect("finalize");
-        assert_eq!(done, dir.join("a (1).txt"));
+        sync_part(&dir, "a.txt").expect("sync");
+        // The plain name is taken: moving there is refused, the next candidate works.
+        assert!(!move_part(&dir, "a.txt", "a.txt").expect("refused"));
+        let candidate = final_candidate(&dir, "a.txt", &HashSet::new());
+        assert_eq!(candidate, "a (1).txt");
+        assert!(move_part(&dir, "a.txt", &candidate).expect("moved"));
+        sync_dir(&dir).expect("sync dir");
         assert_eq!(std::fs::read(dir.join("a.txt")).expect("read"), b"existing");
+        assert!(dir.join("a (1).txt").exists());
         assert!(!part_path(&dir, "a.txt").exists());
+        sync_part_if_present(&dir, "a.txt").expect("missing part is fine");
+        // A free name is its own candidate, unless another file of the batch took it.
+        create_part(&dir, "c", 1).expect("part");
+        assert_eq!(final_candidate(&dir, "c", &HashSet::new()), "c");
+        let taken: HashSet<String> = ["c".to_string()].into_iter().collect();
+        assert_eq!(final_candidate(&dir, "c", &taken), "c (1)");
+        // Linked but not yet unlinked: both names are the same file.
+        std::fs::hard_link(part_path(&dir, "c"), dir.join("c")).expect("link");
+        assert!(same_file(&part_path(&dir, "c"), &dir.join("c")));
+        assert!(!same_file(&part_path(&dir, "c"), &dir.join("a.txt")));
+        remove_part(&dir, "c").expect("remove");
         assert!(create_part(&dir, "b", 1).is_ok());
         assert!(
             create_part(&dir, "b", 1).is_err(),
@@ -253,6 +460,23 @@ mod tests {
         remove_part(&dir, "b").expect("remove");
         remove_part(&dir, "b").expect("missing is fine");
         assert!(available_space(&dir).expect("statvfs") > 0);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn quota_refuses_writes_like_a_full_disk() {
+        let dir = temp_dir("quota");
+        create_part(&dir, "q", 10).expect("part");
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(part_path(&dir, "q"))
+            .expect("open");
+        let quota = WriteQuota::new(6);
+        write_at(&f, 0, b"1234", Some(&quota)).expect("fits");
+        let full = write_at(&f, 4, b"5678", Some(&quota)).expect_err("over quota");
+        assert_eq!(full.kind(), io::ErrorKind::StorageFull);
+        quota.add(2);
+        write_at(&f, 4, b"5678", Some(&quota)).expect("fits after freeing");
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 }

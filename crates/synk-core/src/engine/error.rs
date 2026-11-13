@@ -50,6 +50,9 @@ pub enum EngineError {
         /// Why.
         source: io::Error,
     },
+    /// The transfer store could not be read at start-up.
+    #[error(transparent)]
+    Store(#[from] StoreError),
     /// No transfer with this id.
     #[error("unknown transfer")]
     UnknownTransfer,
@@ -119,8 +122,18 @@ impl TransferError {
             TransferError::Io(e) if e.kind() == io::ErrorKind::StorageFull => {
                 Some(ErrorCode::StorageFull)
             }
+            TransferError::Store(e) if e.storage_full => Some(ErrorCode::StorageFull),
             TransferError::Io(_) | TransferError::Store(_) => Some(ErrorCode::Internal),
         }
+    }
+
+    /// True when this side found the problem (as opposed to the peer reporting it or
+    /// the connection failing); the peer is then told.
+    pub fn is_local(&self) -> bool {
+        !matches!(
+            self,
+            TransferError::Peer(_) | TransferError::Net(_) | TransferError::Refused(_)
+        )
     }
 
     /// What happens to the transfer.
@@ -179,6 +192,18 @@ mod tests {
             TransferError::SourceUnavailable(io::Error::other("x")).disposition(),
             Disposition::Pause
         );
+        // A full disk under the state directory pauses like one under the save directory.
+        let full = StoreError::io("state", &io::Error::from(io::ErrorKind::StorageFull));
+        assert_eq!(
+            TransferError::Store(full).state(),
+            TransferState::Paused(PauseReason::Error(ErrorCode::StorageFull))
+        );
+        assert_eq!(
+            TransferError::Store(StoreError::new("x")).code(),
+            Some(ErrorCode::Internal)
+        );
+        assert!(TransferError::Verification.is_local());
+        assert!(!TransferError::Peer(ErrorCode::Busy).is_local());
         assert_eq!(
             TransferError::Protocol("x".into()).state(),
             TransferState::Failed(ErrorCode::BadMessage)
