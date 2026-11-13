@@ -29,3 +29,6 @@ app/rust_builder/android/build/
 # Server hold store objects in local development (SYNK_HOLD_STORAGE=fs, SYNK_HOLD_FS_ROOT)
 /data/
 /server/data/
+# Deployment: database dumps (deploy/scripts/backup-db.sh, local smoke test)
+/deploy/backups/
+/deploy/local/backups/

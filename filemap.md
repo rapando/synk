@@ -35,5 +35,5 @@
 - `app/flutter_rust_bridge.yaml` — codegen config pointing at `crates/synk-ffi`
 - `app/rust_builder/` — cargokit glue (flutter_rust_bridge 2.13.0 template) that compiles `crates/synk-ffi` into the Android and macOS builds; `macos/synk_ffi.podspec`, `android/build.gradle`
 - `tests/net/` — (planned) network profiles and benchmark harness
-- `deploy/` — (planned) Vultr deployment config and runbook
+- `deploy/` — Vultr deployment (task 20; does not deploy by itself): `RUNBOOK.md` (owner's step-by-step guide), `Dockerfile` (+ `Dockerfile.dockerignore`; synk-server image, `smoke-cli` target for the local test), `docker-compose.yml` (synk-server, PostgreSQL 17, Caddy, cert-sync, profile `s3local`), `docker-compose.local.yml` + `local/` (local smoke-test overlay and env), `.env.example` (every variable), `caddy/Caddyfile` (TLS + proxy rules for api./relay./apex), `cert-sync/cert-sync.sh` (relay certificate hand-off for QUIC), `www/` (invite fallback page, `assetlinks.json` template), `s3local/` (SeaweedFS start + bucket init), `scripts/` (`smoke.sh`, `backup-db.sh`, `restore-test.sh`)
 - `docs/design/review-mockups.html` — approved screen mockups (HTML/CSS source of the review artifact); the visual reference for app work

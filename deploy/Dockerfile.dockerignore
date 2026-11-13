@@ -1,0 +1,15 @@
+# Build context for deploy/Dockerfile (context = repository root; BuildKit reads this
+# file because it sits next to the Dockerfile). Only the Cargo workspace is needed.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/
+!server/
+# Never send build outputs, local data, or secrets.
+**/target/
+server/data/
+**/.env
+**/.env.*
+!**/.env.example
+**/*.synkpart

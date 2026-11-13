@@ -1,0 +1,23 @@
+{{- /*
+  Android App Links template, rendered by Caddy's `templates` directive.
+  SYNK_ANDROID_PACKAGE: application id (default dev.synk.synk).
+  SYNK_ANDROID_CERT_SHA256: comma-separated SHA-256 signing-certificate fingerprints
+  (AA:BB:...; with Play App Signing, the fingerprint Play Console shows, plus the upload
+  key's if sideloaded builds should verify too). Unset: an empty list (no App Links).
+*/ -}}
+{{- $pkg := env "SYNK_ANDROID_PACKAGE" | default "dev.synk.synk" -}}
+{{- $fps := env "SYNK_ANDROID_CERT_SHA256" | trim -}}
+{{- if $fps -}}
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "{{ $pkg }}",
+      "sha256_cert_fingerprints": [{{ range $i, $fp := splitList "," $fps }}{{ if $i }}, {{ end }}"{{ trim $fp | upper }}"{{ end }}]
+    }
+  }
+]
+{{- else -}}
+[]
+{{- end }}

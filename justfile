@@ -84,3 +84,38 @@ build-android:
 # Run the terminal driver, e.g. `just cli` or `just cli --help`.
 cli *args:
     cargo run --quiet -p synk-cli -- {{args}}
+
+# Build the synk-server container image (deploy/Dockerfile; server only).
+deploy-build tag="synk-server:local":
+    docker build -f deploy/Dockerfile -t {{tag}} .
+
+# Host ports 18080/18443 TCP and 17842 UDP; Caddy's local CA, SeaweedFS as the S3
+# store. Stop with `just deploy-down-local`.
+# Bring the deploy/ stack up locally (synk.internal) and smoke-test it through the proxy.
+deploy-up-local:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! docker info >/dev/null 2>&1; then
+        echo "Docker is not running (start Docker Desktop: open -a Docker)." >&2
+        exit 1
+    fi
+    cd deploy
+    dc() { docker compose -f docker-compose.yml -f docker-compose.local.yml \
+        --env-file local/local.env --profile s3local "$@"; }
+    dc up -d --build --wait
+    dc --profile smoke build smoke
+    out="$(mktemp)"
+    trap 'rm -f "$out"' EXIT
+    dc --profile smoke run --rm -T smoke 2>&1 | tee "$out"
+    grep -q '^SMOKE OK$' "$out" || { echo "Smoke test failed." >&2; exit 1; }
+    echo "Local stack is up: https://api.synk.internal:18443 (Caddy local CA)."
+
+# Stop the local stack and delete its volumes (database, certificates, held files).
+deploy-down-local:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd deploy
+    docker compose -f docker-compose.yml -f docker-compose.local.yml \
+        --env-file local/local.env --profile s3local --profile smoke \
+        down --volumes --remove-orphans
+    rm -rf local/backups

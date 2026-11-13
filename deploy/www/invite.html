@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Synk invite</title>
+<link rel="stylesheet" href="/invite.css">
+<script src="/invite.js" defer></script>
+</head>
+<!--
+  Served by Caddy for https://<domain>/i/<token> and /i#<token>. The token never
+  leaves this browser: the server side has no access log for this host, the page
+  loads only same-origin files with Referrer-Policy no-referrer, and invite.js reads
+  the token from the address bar, removes it from the address bar and history entry,
+  and only hands it to the synk:// app link. On Android with App Links verified, the
+  app opens before this page is ever requested.
+  Copy below is placeholder wording for the owner to settle (not app UI).
+-->
+<body data-download-url="{{env "SYNK_APP_DOWNLOAD_URL"}}">
+<main>
+  <h1>Synk invite</h1>
+  <p id="status">Opening Synk…</p>
+  <p><a id="open" class="button" href="#" hidden>Open in Synk</a></p>
+  <p id="get-app">If Synk did not open, install Synk on this device, then open this link again.</p>
+  <p><a id="download" href="#" hidden rel="noreferrer noopener">Get Synk</a></p>
+  <noscript><p>Open this link on a device with Synk installed.</p></noscript>
+</main>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# LOCAL SMOKE TEST ONLY (mounted by docker-compose.local.yml; never in production).
+# Plain-HTTP relay listener on the compose network: synk-cli's iroh relay client
+# trusts only public CAs, so it cannot use Caddy's internal CA. Exercises the same
+# WebSocket pass-through and X-Forwarded-For handling as relay.<domain>.
+http://:8081 {
+	reverse_proxy synk-server:3340 {
+		flush_interval -1
+	}
+}

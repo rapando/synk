@@ -1,0 +1,37 @@
+# LOCAL SMOKE TEST overlay (just deploy-up-local / deploy-down-local). Never use in
+# production. Adds:
+#   - hostnames api/relay/<domain> for Caddy on the compose network (domain
+#     synk.internal, Caddy's internal CA instead of Let's Encrypt),
+#   - a plain-HTTP relay listener on caddy:8081 for synk-cli's iroh client,
+#   - the `smoke` service (synk-cli + curl) that runs deploy/scripts/smoke.sh.
+
+services:
+  caddy:
+    networks:
+      default:
+        aliases:
+          - api.synk.internal
+          - relay.synk.internal
+          - synk.internal
+    volumes:
+      - ./local/sites.d:/etc/caddy/sites.d:ro
+
+  smoke:
+    profiles: [smoke]
+    image: synk-smoke-cli:local
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: smoke-cli
+    depends_on:
+      synk-server:
+        condition: service_healthy
+    environment:
+      SYNK_DOMAIN: ${SYNK_DOMAIN}
+      SMOKE_TRUST_CADDY_CA: "1"
+      SMOKE_RELAY_URL: http://caddy:8081
+    volumes:
+      - ./scripts/smoke.sh:/smoke.sh:ro
+      - caddy-data:/caddy-data:ro
+    command: ["/smoke.sh"]
+    restart: "no"

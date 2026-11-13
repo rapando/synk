@@ -1,0 +1,123 @@
+# Caddy: TLS (automatic Let's Encrypt) and routing for Synk. Every host comes from
+# SYNK_DOMAIN (set in deploy/.env):
+#   api.<domain>    HTTPS + JSON API and the /v1/events WebSocket -> synk-server:8080
+#   relay.<domain>  iroh relay (WebSocket upgrade)                -> synk-server:3340
+#   <domain>        invite links /i/<token> and Android App Links (static, no access log)
+# PROTOCOL.md §8.1 and §8.2 "Relay deployment" are the source of these rules.
+
+{
+	email {$SYNK_ACME_EMAIL}
+	servers {
+		# HTTP/1.1 and HTTP/2 only: no HTTP/3, so UDP 443 stays closed. WebSocket
+		# clients (the app, synk-cli, iroh's relay client) use HTTP/1.1 upgrades.
+		protocols h1 h2
+		timeouts {
+			read_header 30s
+			# Keep-alive idle connections well above the 120 s the relay needs.
+			# Upgraded WebSockets are not subject to it; they live until either end
+			# closes (the relay pings every ~15 s, /v1/events every 30 s).
+			idle 10m
+		}
+		# log_credentials is left off: Authorization headers are redacted in logs.
+	}
+}
+
+# Shared reverse-proxy settings for long-lived streams.
+(stream_proxy) {
+	# No response buffering (relay frames, event frames, hold downloads).
+	flush_interval -1
+	# Keep WebSockets open for up to 5 min across a Caddy config reload.
+	stream_close_delay 5m
+	# Caddy sets X-Forwarded-For to the client address it saw (an untrusted incoming
+	# X-Forwarded-For is replaced), so the last entry is always the real client.
+	# synk-server runs with SYNK_TRUST_FORWARDED_FOR=true and uses that last entry.
+}
+
+(json_access_log) {
+	log {
+		output stdout
+		format json
+	}
+}
+
+api.{$SYNK_DOMAIN} {
+	import json_access_log
+	# Largest legitimate body: a hold header (8 MiB). The server checks exact sizes.
+	request_body {
+		max_size 9MB
+	}
+	reverse_proxy synk-server:8080 {
+		import stream_proxy
+	}
+}
+
+relay.{$SYNK_DOMAIN} {
+	import json_access_log
+	reverse_proxy synk-server:3340 {
+		import stream_proxy
+	}
+}
+
+# Plain HTTP for the relay host: iroh's captive-portal probe must get the relay's
+# answer, not a redirect. Everything else is redirected to HTTPS. (ACME HTTP-01
+# challenges are still answered: Caddy handles them before these routes.)
+http://relay.{$SYNK_DOMAIN} {
+	handle /generate_204 {
+		reverse_proxy synk-server:3340
+	}
+	handle {
+		redir https://{host}{uri} 308
+	}
+}
+
+# Apex: invite links and App Links. Deliberately NO `log` directive here, so the
+# invite token in /i/<token> never reaches an access log. The page reads the token in
+# the browser and never sends it anywhere (deploy/www/invite.js).
+{$SYNK_DOMAIN} {
+	root * /srv/www
+	header {
+		Referrer-Policy no-referrer
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Android App Links (https://<domain>/i/* opens the app directly once verified).
+	# Rendered from SYNK_ANDROID_PACKAGE and SYNK_ANDROID_CERT_SHA256; served as-is,
+	# no redirect, as Android requires.
+	handle /.well-known/assetlinks.json {
+		header Content-Type application/json
+		header Cache-Control "public, max-age=3600"
+		templates {
+			mime application/json
+		}
+		file_server
+	}
+
+	# https://<domain>/i/<token> (and the fragment form /i#<token>): one static page.
+	@invite path /i /i/*
+	handle @invite {
+		header Cache-Control "no-store"
+		rewrite * /invite.html
+		templates {
+			mime text/html
+		}
+		file_server
+	}
+
+	handle /invite.js {
+		file_server
+	}
+	handle /invite.css {
+		file_server
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# Extra sites (the local smoke-test overlay mounts one here). Empty in production.
+import /etc/caddy/sites.d/*.caddy

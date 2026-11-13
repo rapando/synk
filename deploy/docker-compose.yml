@@ -1,0 +1,226 @@
+# Synk on one VM: synk-server (API + /v1/events + iroh relay + QUIC address discovery),
+# PostgreSQL, Caddy (TLS for api.<domain>, relay.<domain>, and <domain>), and a small
+# cert-sync sidecar that hands Caddy's relay certificate to synk-server for QUIC.
+#
+#   cd deploy && cp .env.example .env && chmod 600 .env   # then fill it in
+#   docker compose up -d --build
+#
+# Optional profile `s3local`: a self-hosted S3-compatible store (SeaweedFS) for owners
+# without object storage (see RUNBOOK.md "Hold storage"). Local smoke test: `just deploy-up-local`
+# (adds docker-compose.local.yml and local/local.env).
+#
+# Ports published on the host: TCP 80 and 443 (Caddy) and UDP 7842 (QUIC address
+# discovery, straight to synk-server). Nothing else: PostgreSQL, the API (8080), and the
+# relay's HTTP listener (3340) are reachable only on the compose network.
+
+name: ${SYNK_COMPOSE_PROJECT:-synk}
+
+x-logging: &logging
+  # Rotated, compressed logs per container (docker compose logs still works).
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  synk-server:
+    image: ${SYNK_IMAGE:-synk-server:local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cert-sync:
+        condition: service_healthy
+      # Only with --profile s3local: the bucket must exist before the first hold.
+      s3local-init:
+        condition: service_completed_successfully
+        required: false
+    # Everything tunable (rate limits, quotas, S3 settings, log level) comes from the
+    # env file; the values under `environment` are fixed by this topology and win.
+    env_file:
+      - path: ${SYNK_ENV_FILE:-.env}
+        required: true
+    environment:
+      SYNK_DATABASE_URL: postgres://synk:${SYNK_DB_PASSWORD:?set SYNK_DB_PASSWORD}@postgres:5432/synk
+      SYNK_LISTEN_ADDR: 0.0.0.0:8080
+      # Caddy replaces X-Forwarded-For with the client address it saw; the server uses
+      # the last entry for per-IP rate limits.
+      SYNK_TRUST_FORWARDED_FOR: "true"
+      SYNK_PUBLIC_DOMAIN: ${SYNK_DOMAIN:?set SYNK_DOMAIN}
+      SYNK_RELAY_ENABLED: "true"
+      SYNK_RELAY_HTTP_ADDR: 0.0.0.0:3340
+      SYNK_RELAY_QUIC_ADDR: 0.0.0.0:7842
+      SYNK_RELAY_CERT: files
+      SYNK_RELAY_CERT_PATH: /run/synk/relay-cert/fullchain.pem
+      SYNK_RELAY_KEY_PATH: /run/synk/relay-cert/privkey.pem
+      SYNK_RELAY_PUBLIC_URL: https://relay.${SYNK_DOMAIN}
+      SYNK_HOLD_FS_ROOT: /var/lib/synk/holds
+    ports:
+      - "${SYNK_QAD_PORT:-7842}:7842/udp"
+    volumes:
+      - relay-cert:/run/synk/relay-cert:ro
+      # Used only with SYNK_HOLD_STORAGE=fs. Point it at a Vultr Block Storage mount
+      # with SYNK_HOLDS_DIR (RUNBOOK.md "Hold storage").
+      - ${SYNK_HOLDS_DIR:-holds}:/var/lib/synk/holds
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "${SYNK_SERVER_CPUS:-1.5}"
+          memory: ${SYNK_SERVER_MEMORY:-1536m}
+    stop_grace_period: 20s
+    logging: *logging
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: synk
+      POSTGRES_DB: synk
+      POSTGRES_PASSWORD: ${SYNK_DB_PASSWORD:?set SYNK_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Dumps written by deploy/scripts/backup-db.sh land here (host directory).
+      - ${SYNK_BACKUP_DIR:-./backups}:/backups
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synk -d synk -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    shm_size: 128m
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: ${SYNK_POSTGRES_MEMORY:-1g}
+    stop_grace_period: 30s
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports:
+      - "${SYNK_HTTP_PORT:-80}:80"
+      - "${SYNK_HTTPS_PORT:-443}:443"
+    environment:
+      SYNK_DOMAIN: ${SYNK_DOMAIN:?set SYNK_DOMAIN}
+      SYNK_ACME_EMAIL: ${SYNK_ACME_EMAIL:?set SYNK_ACME_EMAIL}
+      SYNK_ANDROID_PACKAGE: ${SYNK_ANDROID_PACKAGE:-dev.synk.synk}
+      SYNK_ANDROID_CERT_SHA256: ${SYNK_ANDROID_CERT_SHA256:-}
+      SYNK_APP_DOWNLOAD_URL: ${SYNK_APP_DOWNLOAD_URL:-}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/sites.d:/etc/caddy/sites.d:ro
+      - ./www:/srv/www:ro
+      # Certificates, keys, and ACME account (back up nothing: Caddy re-issues).
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512m
+    logging: *logging
+
+  # Copies Caddy's certificate for relay.<domain> into the relay-cert volume, owned by
+  # synk-server's user (10001), whenever it changes (first issue and every renewal).
+  # synk-server re-reads it every SYNK_RELAY_CERT_RELOAD_SECS; no restart needed.
+  cert-sync:
+    image: alpine:3.22
+    restart: unless-stopped
+    command: ["/bin/sh", "/cert-sync.sh"]
+    environment:
+      SYNK_DOMAIN: ${SYNK_DOMAIN:?set SYNK_DOMAIN}
+      SYNK_CERT_SYNC_SECS: ${SYNK_CERT_SYNC_SECS:-300}
+    volumes:
+      - ./cert-sync/cert-sync.sh:/cert-sync.sh:ro
+      - caddy-data:/caddy-data:ro
+      - relay-cert:/relay-cert
+    network_mode: none
+    read_only: true
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /relay-cert/fullchain.pem && test -s /relay-cert/privkey.pem"]
+      interval: 10s
+      timeout: 3s
+      # Up to ~10 minutes for the first certificate (DNS must already point here).
+      retries: 60
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32m
+    logging: *logging
+
+  # --- profile s3local: self-hosted S3-compatible store on the same VM ------------
+  # For owners without object storage in their region. MinIO no longer publishes
+  # container images, so this uses SeaweedFS (Apache-2.0). Then set
+  # SYNK_S3_ENDPOINT=http://s3local:8333 and SYNK_S3_ALLOW_HTTP=true (compose network
+  # only, never published). Plain `fs` storage is simpler; see RUNBOOK.md.
+  s3local:
+    profiles: [s3local]
+    image: chrislusf/seaweedfs:3.97
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/s3local-start.sh"]
+    environment:
+      SYNK_S3_BUCKET: ${SYNK_S3_BUCKET:-synk-holds}
+      SYNK_S3_ACCESS_KEY_ID: ${SYNK_S3_ACCESS_KEY_ID:-}
+      SYNK_S3_SECRET_ACCESS_KEY: ${SYNK_S3_SECRET_ACCESS_KEY:-}
+    volumes:
+      - ./s3local/start.sh:/s3local-start.sh:ro
+      - ${SYNK_S3LOCAL_DIR:-s3local-data}:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+    logging: *logging
+
+  # One-shot: creates the bucket and its 7-day TTL (idempotent).
+  s3local-init:
+    profiles: [s3local]
+    image: chrislusf/seaweedfs:3.97
+    depends_on:
+      s3local:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/s3local-init.sh"]
+    environment:
+      SYNK_S3_BUCKET: ${SYNK_S3_BUCKET:-synk-holds}
+    volumes:
+      - ./s3local/init.sh:/s3local-init.sh:ro
+    restart: "no"
+    logging: *logging
+
+volumes:
+  pgdata:
+  holds:
+  caddy-data:
+  caddy-config:
+  relay-cert:
+  s3local-data:
