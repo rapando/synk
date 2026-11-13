@@ -10,7 +10,7 @@ The Stitch designs in `designs/` set the visual style. They are too crowded, so 
 ## Declutter rules
 
 1. **One status line per file.** A file bubble shows name, size, and one line of state. Speed, route, chunks, and compression appear only in the transfer-details sheet.
-2. **Plain words.** Use exactly: Direct, Relayed, Offline (connection); Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed (file). Never show: mesh, daemon, swarm, chunk hashes, version badges, latency.
+2. **Plain words.** Use exactly: Direct, Relayed, Offline (connection); Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed, Cancelled (file). Never show: mesh, daemon, swarm, chunk hashes, version badges, latency.
 3. **Three tabs:** Chats, Transfers, You. No Feeds, Swarms, or Devices tabs in v1.
 4. **Few boxes.** Lists are plain rows separated by spacing. Only chat bubbles, sheets, and inputs get a filled surface. No card inside a card.
 5. **Colour is state.** Cyan = the thing in motion or the single primary action on a screen. Emerald = delivered/verified. Amber = waiting, held, paused. Rose = failed. Everything else is neutral.

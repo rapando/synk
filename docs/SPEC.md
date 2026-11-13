@@ -29,7 +29,7 @@ Primary use: the owner's Mac (arm64) ↔ the owner's Android phone, plus a few i
 | Native | Swift (macOS), Kotlin (Android) for keys, unlock, background, share targets |
 | Hosting | Vultr: one VM, region nearest East Africa (expected Johannesburg; confirm object-storage availability) |
 
-Exact versions are chosen as latest stable by the scaffold and spike tasks and recorded here in §11. iroh is used only inside `synk-core::net`.
+Exact versions are chosen as latest stable by the scaffold and spike tasks and recorded here in §11. iroh is used only inside `synk-core::net`; the one exception is the server's relay module, which imports `iroh-relay`. The wire protocol, key scheme, and server API are specified in `docs/PROTOCOL.md`.
 
 ## 4. Architecture
 
@@ -50,7 +50,7 @@ The UI holds no transfer logic. It calls `synk-ffi` and renders the engine's eve
 
 Tried in order; a transfer moves to a better route mid-flight.
 
-1. **Direct, same network**
+1. **Direct, same network** (both devices still need to reach the server to exchange addresses; no server-less LAN discovery in v1)
 2. **Direct, internet** (hole punched)
 3. **Relayed** via the Synk relay (ciphertext only)
 4. **Held**: receiver offline → sender uploads encrypted chunks to the server immediately; if the receiver appears mid-upload, the rest goes direct. Receiver downloads on reconnect. Deleted on confirmed delivery or 24 h after upload completes.
@@ -64,16 +64,16 @@ UI vocabulary for routes: Direct, Relayed, Held, Offline.
 3. Resume state is durable (atomic write) on both sides before progress is reported.
 4. Partial data lives in `<name>.synkpart`; renamed only after full verification.
 5. Memory use does not grow with file size.
-6. Compression is zstd, per chunk, lossless, skipped when a sample shrinks < ~5%. Hashes cover uncompressed bytes.
-7. Multiple QUIC streams per file; stream count and chunk size adapt to measured loss and RTT.
+6. Compression is zstd, per chunk, lossless, skipped when a sample shrinks < ~5%. Hashes cover uncompressed bytes. Applies to direct and relayed transfers; held data is stored uncompressed in v1.
+7. Multiple QUIC streams per file; stream count and request size adapt to measured loss and RTT; the 256 KiB verification leaf is fixed.
 8. When the OS stops the app, a transfer becomes Paused, never Failed.
 
 ## 5. Identity and trust
 
 - **Device key:** generated on first launch in secure hardware (Android Keystore/StrongBox; macOS Secure Enclave). Non-exportable. Gated by biometrics with device-credential fallback. On macOS, if Secure Enclave keys are unavailable without a paid developer team, fall back to a Keychain key gated by Touch ID/password and record that in §11.
-- **Transport key:** if the hardware key type cannot serve as the engine's network identity, the hardware key certifies a separate transport key stored encrypted at rest.
+- **Transport and hold keys:** the hardware key type (P-256) cannot be the engine's network identity, so the device key signs a certificate for two software keys stored encrypted at rest: an Ed25519 transport key (network identity, login) and an X25519 hold key (decrypting held files). Contacts pin the device key and accept the other two only through that certificate.
 - **Registration:** username (unique, case-insensitive, 3–24 chars of `a-z 0-9 . _`) + public key, proven by signing a server nonce.
-- **Login:** challenge–response per session. No passwords.
+- **Login:** challenge–response per session, signed by the certified transport key so background work (reconnects, held downloads) needs no unlock prompt. The hardware device key signs registration and key rotation. No passwords.
 - **App lock:** native unlock on open and after 5 minutes in background. Running transfers continue while locked.
 - **No recovery.** A username is released after 90 days without a login.
 
@@ -91,7 +91,7 @@ Each side pins the other's public key at connection time. A username presenting 
 ### Encryption
 
 - Peer traffic: QUIC/TLS bound to pinned device keys.
-- Held files: encrypted by the sender for the receiver's key before upload; server stores ciphertext and minimal metadata (sender key, receiver key, size, chunk count, timestamps). Filenames and notes are inside the ciphertext.
+- Held files: encrypted by the sender for the receiver's certified hold key before upload; server stores ciphertext and minimal metadata (sender key, receiver key, size, chunk count, timestamps). Filenames and notes are inside the ciphertext.
 - Only reviewed crates and platform APIs; no hand-written primitives.
 
 ## 6. Server
@@ -100,12 +100,12 @@ Each side pins the other's public key at connection time. A username presenting 
 |---|---|
 | Registry / login | As §5. Rate limited; lookups resist enumeration. |
 | Contacts / invites | Stores add-edges and invite tokens; reports "connected" only when mutual or invite-accepted. |
-| Presence / brokering | Tells a connected contact whether the peer is reachable and passes addressing info. Never to non-contacts. |
+| Presence / brokering | Tells a connected contact whether the peer is reachable (= connected to the Synk relay) and passes addressing info. Never to non-contacts. |
 | Relay | iroh relay for connections that cannot go direct. Authenticated to registered devices. |
 | Hold store | Resumable chunk upload/download. Limits: **5 GB per file, 20 GB held per sender** (config). 24 h clock starts at upload completion; incomplete uploads dropped after 24 h idle. Expiry enforced by a sweeper and on every read. Deleted immediately on confirmed delivery. |
 | Wake-up | Android: FCM data message with an opaque id (free Firebase project, created by the owner when task 18 starts). macOS: the app keeps a connection while running in the menu bar. |
 
-Data model (PostgreSQL): `devices(username, public_key, created_at, last_login_at)`, `contact_edges(from_key, to_key, created_at)`, `invites(token_hash, owner_key, expires_at, used_by, used_at, cancelled_at)`, `held_files(id, sender_key, receiver_key, size, chunk_count, uploaded_chunks, completed_at, expires_at, delivered_at)`, `push_tokens(device_key, platform, token)`. Object storage holds chunk ciphertext keyed by `held_files.id`.
+Data model (PostgreSQL): `devices(username, public_key, created_at, last_login_at)`, `contact_edges(from_key, to_key, created_at)`, `invites(token_hash, owner_key, expires_at, used_by, used_at, cancelled_at)`, `held_files(id, sender_key, receiver_key, size, chunk_count, uploaded_chunks, completed_at, expires_at, delivered_at)`, `push_tokens(device_key, platform, token)`. Object storage holds chunk ciphertext keyed by `held_files.id`. Additional columns and the `sessions` and `challenges` tables are listed in PROTOCOL.md §12 (P3); the server never receives plaintext chunk hashes.
 
 ## 7. App
 
@@ -113,7 +113,7 @@ Visual style from `designs/synk_protocol/DESIGN.md`; structure and wording from 
 
 Screens: Set up · Chats (My devices pinned, People) · Add a person (username, invite link, Waiting list) · Invite confirmation · Conversation · Transfer details (sheet; side panel on desktop) · Transfers (Active, Waiting, Done today) · You (username + code, saved devices, settings) · macOS two-column layout.
 
-Rules: three tabs (Chats, Transfers, You); one status line per file; telemetry only in Transfer details; file states are Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed; cyan = motion or primary action, emerald = done, amber = waiting, rose = failed; dark only.
+Rules: three tabs (Chats, Transfers, You); one status line per file; telemetry only in Transfer details; file states are Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed, Cancelled (muted; the sender's bubble offers Send again); cyan = motion or primary action, emerald = done, amber = waiting, rose = failed; dark only.
 
 Behaviour:
 - A send is one or more files plus an optional note (≤ 500 characters). No text-only messages.
@@ -171,3 +171,27 @@ _Filled in by the scaffold and spike tasks._
 - **macOS:** cargokit links the Rust static library into the `synk_ffi` pod framework with `-force_load`; the app bundle ships `Frameworks/synk_ffi.framework`. Flutter warns the plugin has no Swift Package Manager support; CocoaPods works today, SPM adoption is a later task before Flutter makes it an error.
 - **Android:** cargokit builds `libsynk_ffi.so` per ABI (arm64-v8a, armeabi-v7a, x86_64) with the NDK above; the first build installs that NDK.
 - **Toolchain:** cargokit runs `rustup run stable cargo …`, which bypasses `rust-toolchain.toml` for app builds. Keep the `stable` toolchain at the pinned version (1.99.1 today) on build machines.
+
+### Versions (protocol spike, task 2, 2026-11-13)
+
+Details and reasons in `docs/PROTOCOL.md` §0–§2.
+
+| Crate | Version | Pinned in | Use |
+|---|---|---|---|
+| iroh | =1.4.1 (default features minus `metrics`) | root `Cargo.toml` | Endpoint, QUIC/TLS, hole punching; only in `synk-core::net` |
+| iroh-relay | =1.4.1 (`server`) | root `Cargo.toml` | Self-hosted relay (server, task 8); spike feature only for now |
+| blake3 | 1.8.7 | root `Cargo.toml` | Leaf tree via `blake3::hazmat` |
+| ciborium | 0.2.2 | root `Cargo.toml` | Peer wire encoding (CBOR) |
+| serde / serde_json | 1.0.229 / 1.0.154 | root `Cargo.toml` | Wire types; server API JSON |
+| tokio | 1.54.1 | root `Cargo.toml` | Engine runtime |
+| hpke / chacha20poly1305 | 0.15.1 / 0.11.0 | not yet added (task 10) | Held-file encryption |
+| iroh-blobs | 0.105.0 | not used | Rejected (`docs/PROTOCOL.md` D5) |
+
+### Protocol findings
+
+- **Identity:** iroh 1.4.1's endpoint identity is an in-process Ed25519 `SecretKey`; no external signer. Hardware P-256 keys cannot be the network identity, so the device key certifies an Ed25519 transport key and an X25519 hold key (`DeviceCert`).
+- **Relay:** iroh-relay 1.4.1 hands the handshake-proven endpoint id to `AccessControl::on_connect`; the spike's self-hosted relay admitted a listed id and refused an unlisted one ("not a registered device").
+- **Routes:** a connection dialled by endpoint id + relay URL started relayed and switched to a direct path within the same connection (hole punching), with no application involvement.
+- **iroh-blobs:** 0.105.0 states it is not production quality; Synk uses its own BLAKE3 leaf tree (256 KiB leaves) whose root equals plain `BLAKE3(file)`.
+- **Android:** `synk_ffi` (aarch64, armv7, x86_64) and `synk-cli` (aarch64) cross-build with iroh using NDK 28.2 clang at API 24; not yet run on a device. On Android the platform layer must call `Endpoint::network_change()` from connectivity callbacks.
+- **macOS:** iroh's `fast-apple-datapath` feature uses private `sendmsg_x`/`recvmsg_x`; acceptable for direct distribution, disable for any App Store build.

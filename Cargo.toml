@@ -21,6 +21,26 @@ synk-core = { path = "crates/synk-core" }
 # Exact pin: the Dart package in app/pubspec.yaml and the codegen binary must match.
 flutter_rust_bridge = "=2.13.0"
 
+# Networking. Exact pin: iroh's API changes between releases and docs/PROTOCOL.md
+# was checked against this version. Import only inside crates/synk-core/src/net/.
+# Default features minus `metrics`; ring is the TLS crypto provider.
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "portmapper", "fast-apple-datapath"] }
+# Relay server, same release train as iroh. Only the server (task 8) and the
+# synk-core `spike-relay` feature use it.
+iroh-relay = { version = "=1.4.1", default-features = false, features = ["server"] }
+
+# Wire encoding (synk-proto): CBOR for the peer protocol, JSON for the server API.
+serde = { version = "1.0.229", features = ["derive"] }
+ciborium = "0.2.2"
+serde_json = "1.0.154"
+data-encoding = "2.11.0"
+thiserror = "2.0.21"
+
+# Engine.
+blake3 = "1.8.7"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time"] }
+anyhow = "1.0.104"
+
 [workspace.lints.rust]
 # Denied everywhere. Only synk-ffi's generated bridge module opts out, with a
 # scoped `#[allow(unsafe_code)]` on that module.

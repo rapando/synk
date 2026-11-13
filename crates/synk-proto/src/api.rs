@@ -1,0 +1,485 @@
+//! Client ↔ server API (`docs/PROTOCOL.md` §8): HTTPS, JSON bodies, binary bodies for
+//! held-file objects. Times are Unix seconds (UTC). Byte values are unpadded base64url.
+//!
+//! Every endpoint except the challenge requests and `register`/`login` needs
+//! `Authorization: Bearer <SessionToken>`. Every request carries the
+//! [`PROTOCOL_HEADER`] with [`crate::PROTOCOL_VERSION`]. Secrets (invite tokens) travel
+//! in bodies, never in paths or query strings, so they never reach access logs.
+
+use serde::{Deserialize, Serialize};
+
+use crate::chunking::IndexSet;
+use crate::identity::{DeviceCert, DeviceKey, EcdsaSignature, Ed25519Signature, TransportKey};
+use crate::ids::{ChallengeId, HoldId, InviteId, InviteToken, Nonce, SessionToken};
+use crate::username::Username;
+
+/// Request header carrying the client's protocol version.
+pub const PROTOCOL_HEADER: &str = "synk-protocol";
+/// `Content-Type` for held-file objects.
+pub const OCTET_STREAM: &str = "application/octet-stream";
+
+/// Endpoint paths. `{…}` segments are base64url ids or keys.
+pub mod paths {
+    /// `POST` [`super::RegisterChallengeRequest`] → [`super::ChallengeResponse`].
+    pub const REGISTER_CHALLENGE: &str = "/v1/register/challenge";
+    /// `POST` [`super::RegisterRequest`] → [`super::SessionResponse`].
+    pub const REGISTER: &str = "/v1/register";
+    /// `POST` [`super::LoginChallengeRequest`] → [`super::ChallengeResponse`].
+    pub const LOGIN_CHALLENGE: &str = "/v1/login/challenge";
+    /// `POST` [`super::LoginRequest`] → [`super::SessionResponse`].
+    pub const LOGIN: &str = "/v1/login";
+    /// `POST` (empty) → [`super::ChallengeResponse`]. Authenticated.
+    pub const CERT_CHALLENGE: &str = "/v1/certs/challenge";
+    /// `POST` [`super::RotateCertRequest`] → 204. Authenticated.
+    pub const CERT: &str = "/v1/certs";
+    /// `GET` → [`super::ContactList`]; `POST` [`super::AddContactRequest`] →
+    /// [`super::AddContactResponse`].
+    pub const CONTACTS: &str = "/v1/contacts";
+    /// `POST` [`super::RemoveContactRequest`] → 204: removes a connected contact (both
+    /// edges) or withdraws a waiting add. Username in the body, not the path.
+    pub const CONTACT_REMOVE: &str = "/v1/contacts/remove";
+    /// `GET` → [`super::InviteList`]; `POST` (empty) → [`super::CreateInviteResponse`].
+    pub const INVITES: &str = "/v1/invites";
+    /// `DELETE /v1/invites/{invite_id}` → 204.
+    pub const INVITE: &str = "/v1/invites/{invite_id}";
+    /// `POST` [`super::InviteTokenRequest`] → [`super::InvitePreview`].
+    pub const INVITE_PREVIEW: &str = "/v1/invites/preview";
+    /// `POST` [`super::InviteTokenRequest`] → [`super::AcceptInviteResponse`].
+    pub const INVITE_ACCEPT: &str = "/v1/invites/accept";
+    /// `PUT` [`super::PublishPresenceRequest`] → 204.
+    pub const PRESENCE: &str = "/v1/presence";
+    /// `GET /v1/presence/{device_key}` → [`super::PresenceResponse`] (contacts only).
+    pub const CONTACT_PRESENCE: &str = "/v1/presence/{device_key}";
+    /// `GET` WebSocket upgrade; server sends [`super::ServerEvent`] JSON text frames.
+    pub const EVENTS: &str = "/v1/events";
+    /// `POST` [`super::CreateHoldRequest`] → [`super::HoldStatus`];
+    /// `GET ?role=receiver|sender` → [`super::HoldList`].
+    pub const HOLDS: &str = "/v1/holds";
+    /// `GET` → [`super::HoldStatus`]; `DELETE` (sender) → 204.
+    pub const HOLD: &str = "/v1/holds/{hold_id}";
+    /// `PUT` / `GET` the CBOR `HeldHeaderEnvelope` (octet-stream).
+    pub const HOLD_HEADER: &str = "/v1/holds/{hold_id}/header";
+    /// `PUT` / `GET` one segment's ciphertext (octet-stream; `GET` honours `Range`).
+    pub const HOLD_CHUNK: &str = "/v1/holds/{hold_id}/chunks/{index}";
+    /// `POST` (sender, empty) → [`super::HoldStatus`]; starts the 24 h clock.
+    pub const HOLD_COMPLETE: &str = "/v1/holds/{hold_id}/complete";
+    /// `POST` (receiver, empty) → 204; deletes the stored objects at once.
+    pub const HOLD_DELIVERED: &str = "/v1/holds/{hold_id}/delivered";
+    /// `PUT` [`super::PushTokenRequest`] → 204; `DELETE` → 204.
+    pub const PUSH_TOKEN: &str = "/v1/push-token";
+}
+
+/// Step 1 of registration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterChallengeRequest {
+    /// Wanted username.
+    pub username: Username,
+    /// The hardware key that will own it.
+    pub device_key: DeviceKey,
+}
+
+/// A challenge to sign. Single use; expires after about a minute.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChallengeResponse {
+    /// Echo in the follow-up request.
+    pub challenge_id: ChallengeId,
+    /// Bytes to include in the signed proof.
+    pub nonce: Nonce,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+/// Step 2 of registration: proof of the device key plus the first certificate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterRequest {
+    /// From the challenge.
+    pub challenge_id: ChallengeId,
+    /// Same as in the challenge request.
+    pub username: Username,
+    /// Generation 1 certificate for this device key.
+    pub cert: DeviceCert,
+    /// Device-key signature over `identity::registration_proof_bytes`.
+    pub proof: EcdsaSignature,
+}
+
+/// Login step 1, by transport key (background-capable; see PROTOCOL.md §3.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginChallengeRequest {
+    /// Current certified transport key.
+    pub transport_key: TransportKey,
+}
+
+/// Login step 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginRequest {
+    /// From the challenge.
+    pub challenge_id: ChallengeId,
+    /// Same as in the challenge request.
+    pub transport_key: TransportKey,
+    /// Transport-key signature over `identity::login_proof_bytes`.
+    pub signature: Ed25519Signature,
+}
+
+/// A session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionResponse {
+    /// Bearer token.
+    pub session: SessionToken,
+    /// Unix seconds.
+    pub expires_at: i64,
+    /// The account's username.
+    pub username: Username,
+    /// The certificate the server holds for this device.
+    pub cert: DeviceCert,
+}
+
+/// Replace the certificate (new transport and/or hold key). Needs the device key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotateCertRequest {
+    /// From `POST /v1/certs/challenge`.
+    pub challenge_id: ChallengeId,
+    /// New certificate; `generation` must be higher than the stored one.
+    pub cert: DeviceCert,
+    /// Device-key signature over `identity::rotation_proof_bytes`.
+    pub proof: EcdsaSignature,
+}
+
+/// Connection state of a contact edge, from the caller's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactState {
+    /// The caller added the other person; they have not added the caller.
+    Waiting,
+    /// Mutual add or accepted invite: transfers allowed.
+    Connected,
+}
+
+/// Add a contact by username.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddContactRequest {
+    /// Who.
+    pub username: Username,
+}
+
+/// Result of an add. To resist enumeration the response is `Waiting` whether or not
+/// the username exists, unless the add completes a mutual pair.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddContactResponse {
+    /// New state of the edge.
+    pub state: ContactState,
+    /// Present when `state` is `Connected`.
+    #[serde(default)]
+    pub contact: Option<Contact>,
+}
+
+/// Remove a connected contact or withdraw a waiting add.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveContactRequest {
+    /// Who.
+    pub username: Username,
+}
+
+/// A connected contact (mutual add or accepted invite).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    /// Username.
+    pub username: Username,
+    /// Their device key; the client pins it when the contact first appears.
+    pub device_key: DeviceKey,
+    /// Their current certificate.
+    pub cert: DeviceCert,
+    /// Unix seconds the connection was made.
+    pub since: i64,
+}
+
+/// An add the caller made that the other side has not returned. Carries no key, so a
+/// waiting entry reveals nothing about whether the username exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingAdd {
+    /// Who the caller added.
+    pub username: Username,
+    /// Unix seconds of the add.
+    pub since: i64,
+}
+
+/// The caller's connected contacts and outgoing adds still waiting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactList {
+    /// Connected contacts.
+    pub contacts: Vec<Contact>,
+    /// Waiting adds.
+    #[serde(default)]
+    pub waiting: Vec<WaitingAdd>,
+}
+
+/// A new invite. The token is shown once; the server keeps only its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateInviteResponse {
+    /// For listing and cancelling.
+    pub invite_id: InviteId,
+    /// Bearer secret.
+    pub token: InviteToken,
+    /// Unix seconds (7 days after creation).
+    pub expires_at: i64,
+    /// `https://<domain>/i/<token>` when a public domain is configured.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// `synk://i/<token>`.
+    pub app_link: String,
+}
+
+/// An open invite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteSummary {
+    /// Id.
+    pub invite_id: InviteId,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+/// The caller's open invites (unused, unexpired, not cancelled).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteList {
+    /// Invites.
+    pub invites: Vec<InviteSummary>,
+}
+
+/// An invite token in a request body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteTokenRequest {
+    /// The bearer secret from the link.
+    pub token: InviteToken,
+}
+
+/// Who an invite connects to, for the confirmation screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitePreview {
+    /// Inviter's username.
+    pub username: Username,
+    /// Inviter's device key.
+    pub device_key: DeviceKey,
+}
+
+/// Invite accepted: both sides are connected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptInviteResponse {
+    /// The inviter, now connected.
+    pub contact: Contact,
+}
+
+/// How to reach a device: its iroh endpoint id plus hints. Peers dial the id; the
+/// relay URL and direct addresses only speed up the first packet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerAddr {
+    /// Iroh endpoint id.
+    pub transport_key: TransportKey,
+    /// Home relay URL.
+    #[serde(default)]
+    pub relay_url: Option<String>,
+    /// Direct UDP socket addresses (`ip:port`), LAN and public.
+    #[serde(default)]
+    pub direct_addrs: Vec<String>,
+}
+
+/// Publish the caller's current addressing (on start and whenever it changes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishPresenceRequest {
+    /// Current address.
+    pub addr: PeerAddr,
+}
+
+/// A connected contact's reachability.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresenceResponse {
+    /// Whose.
+    pub device_key: DeviceKey,
+    /// Connected to the relay now.
+    pub online: bool,
+    /// Last published address, when online.
+    #[serde(default)]
+    pub addr: Option<PeerAddr>,
+}
+
+/// Server → client events on the WebSocket at [`paths::EVENTS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerEvent {
+    /// A connected contact came online or changed address.
+    ContactOnline {
+        /// Whose.
+        device_key: DeviceKey,
+        /// Where.
+        addr: PeerAddr,
+    },
+    /// A connected contact went offline.
+    ContactOffline {
+        /// Whose.
+        device_key: DeviceKey,
+    },
+    /// A contact became connected (mutual add or invite accepted).
+    ContactConnected {
+        /// The contact.
+        contact: Contact,
+    },
+    /// A contact edge was removed.
+    ContactRemoved {
+        /// Whose.
+        device_key: DeviceKey,
+    },
+    /// A contact rotated its certificate.
+    ContactCertRotated {
+        /// The new certificate.
+        cert: DeviceCert,
+    },
+    /// A held file for the caller finished uploading.
+    HoldReady {
+        /// The hold.
+        hold: HoldStatus,
+    },
+    /// The receiver confirmed a hold the caller sent.
+    HoldDelivered {
+        /// The hold.
+        hold_id: HoldId,
+    },
+    /// A hold the caller sent expired unclaimed.
+    HoldExpired {
+        /// The hold.
+        hold_id: HoldId,
+    },
+    /// An event this version does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Start a held file. Quotas are checked here, before any data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateHoldRequest {
+    /// Receiver; must be a connected contact of the caller.
+    pub receiver_device_key: DeviceKey,
+    /// Plaintext file size in bytes.
+    pub size: u64,
+    /// Leaf size (`log2`); with `size` it fixes every segment's ciphertext length.
+    pub leaf_log2: u8,
+    /// Length of the header envelope that will be uploaded.
+    pub header_len: u32,
+}
+
+/// Lifecycle of a hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoldState {
+    /// Upload in progress (dropped after 24 h without activity).
+    Uploading,
+    /// Fully uploaded; waiting for the receiver until `expires_at`.
+    Ready,
+    /// Receiver confirmed; objects deleted.
+    Delivered,
+    /// 24 h passed; objects deleted.
+    Expired,
+    /// Sender cancelled; objects deleted.
+    Cancelled,
+    /// A state this version does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Server view of a hold (no names, no content).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldStatus {
+    /// Id.
+    pub hold_id: HoldId,
+    /// Sender.
+    pub sender_device_key: DeviceKey,
+    /// Receiver.
+    pub receiver_device_key: DeviceKey,
+    /// Plaintext size.
+    pub size: u64,
+    /// Leaf size (`log2`).
+    pub leaf_log2: u8,
+    /// Number of segments ("chunks").
+    pub chunk_count: u64,
+    /// Segments stored so far.
+    pub uploaded: IndexSet,
+    /// Header stored.
+    pub header_uploaded: bool,
+    /// State.
+    pub state: HoldState,
+    /// Unix seconds.
+    pub created_at: i64,
+    /// Unix seconds; set when the upload completed.
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    /// Unix seconds; `completed_at + 24 h`.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+/// Holds visible to the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldList {
+    /// Holds.
+    pub holds: Vec<HoldStatus>,
+}
+
+/// Push platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushPlatform {
+    /// Firebase Cloud Messaging (Android).
+    AndroidFcm,
+}
+
+/// Register or replace the caller's push token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushTokenRequest {
+    /// Platform.
+    pub platform: PushPlatform,
+    /// Token from the platform SDK (a secret; never logged).
+    pub token: String,
+}
+
+/// Error codes in [`ApiError`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiErrorCode {
+    /// Malformed or invalid request.
+    BadRequest,
+    /// Missing or expired session, or failed signature.
+    Unauthorized,
+    /// Authenticated but not allowed (for example not a contact).
+    Forbidden,
+    /// Unknown resource (also used for non-contacts, so existence is not revealed).
+    NotFound,
+    /// Username taken, stale certificate generation, or a state conflict.
+    Conflict,
+    /// Too many requests; see `retry_after_secs`.
+    RateLimited,
+    /// Hold quota exceeded (5 GB per file, 20 GB per sender by default).
+    QuotaExceeded,
+    /// Challenge or hold expired.
+    Expired,
+    /// Body larger than allowed.
+    PayloadTooLarge,
+    /// Client protocol version not supported.
+    UnsupportedVersion,
+    /// Server failure; retry later.
+    Internal,
+    /// A code this version does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Error body for every non-2xx response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiError {
+    /// Machine-readable code.
+    pub code: ApiErrorCode,
+    /// Human-readable detail (no secrets).
+    #[serde(default)]
+    pub message: String,
+    /// For `RateLimited`.
+    #[serde(default)]
+    pub retry_after_secs: Option<u32>,
+}

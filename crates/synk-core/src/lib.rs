@@ -2,6 +2,7 @@
 //! resume, compression, and route selection.
 
 pub mod net;
+pub mod tree;
 
 /// Human-readable engine name and version, e.g. `"Synk engine 0.1.0"`.
 pub fn engine_version() -> String {

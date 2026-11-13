@@ -9,6 +9,19 @@ publish.workspace = true
 
 [dependencies]
 synk-proto.workspace = true
+# iroh may be used only in src/net/ (see that module's docs and CLAUDE.md).
+iroh.workspace = true
+blake3.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+iroh-relay = { workspace = true, optional = true }
+
+[features]
+# SPIKE (task 2): runs an in-process iroh relay with access control so the CLI spike
+# can prove relay authentication. Pulls iroh's test utilities and the relay server;
+# never enabled by the app. Task 8 replaces this with the real relay in the server.
+spike-relay = ["iroh/test-utils", "dep:iroh-relay"]
 
 [lints]
 workspace = true

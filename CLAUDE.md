@@ -12,7 +12,8 @@ Rust engine (iroh/QUIC) + Rust server + Flutter app (macOS arm64, Android). Peer
 ## Conventions
 
 - Wire types live only in `crates/synk-proto`. Never redefine them in the server, FFI, or Dart.
-- iroh is imported only inside `synk-core::net`. Check the pinned version's docs before using its API; same for flutter_rust_bridge.
+- Protocol, keys, and server API: `docs/PROTOCOL.md`; keep it and `synk-proto` in step.
+- iroh is imported only inside `synk-core::net` (exception: the server's relay module imports `iroh-relay`). Check the pinned version's docs before using its API; same for flutter_rust_bridge.
 - A received file must be byte-identical. Transfers resume from the last verified chunk after network loss, kill, or reboot. Never weaken this for speed.
 - The server never sees plaintext or private keys. Keys, tokens, and signatures never appear in logs.
 - The UI holds no transfer logic and uses only theme tokens and the wording in the synk-ui skill (Direct, Relayed, Held, Paused, Delivered, Saved, Expired).

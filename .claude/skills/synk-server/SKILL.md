@@ -24,7 +24,7 @@ The server does four jobs: knows who owns which username, helps two devices find
 - The 24-hour clock starts when the upload **completes**. Incomplete uploads are deleted after 24 hours of inactivity.
 - Deletion is enforced twice: a sweeper job, and an expiry check on every read. An expired object is never served even if the sweeper is behind.
 - Delete immediately once the receiver confirms full verification.
-- Uploads and downloads are resumable per chunk, using the same chunk hashes as the engine.
+- Uploads and downloads are resumable per chunk, using the same chunk indices as the engine (leaves grouped into 4 MiB segments); the server never receives plaintext chunk hashes. API and types: `docs/PROTOCOL.md` §7–§8 and `synk_proto::api`.
 - Store ciphertext only. Metadata kept: sender key, receiver key, size, chunk count, timestamps. No filenames in plaintext.
 - Quotas are enforced before accepting the first chunk: 5 GB per file and 20 GB held per sender by default, read from config, never hardcoded.
 - Hold uploads are accepted only from a connected contact of the receiver.

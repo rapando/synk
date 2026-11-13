@@ -13,6 +13,12 @@ path = "src/main.rs"
 
 [dependencies]
 synk-core.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+
+[features]
+# SPIKE (task 2): `spike-recv --relay` runs an access-controlled local iroh relay.
+spike-relay = ["synk-core/spike-relay"]
 
 [lints]
 workspace = true

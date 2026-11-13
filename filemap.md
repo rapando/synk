@@ -4,17 +4,17 @@
 - `CLAUDE.md` — short rules loaded into every session
 - `docs/SPEC.md` — what Synk is and how it must behave; change only with the owner's approval
 - `docs/PLAN.md` — ordered tasks, tiers, dependencies, status
-- `docs/PROTOCOL.md` — (task 2) wire protocol, chunking, resume handshake, held-file encryption
+- `docs/PROTOCOL.md` — wire protocol, iroh usage, keys, chunking, resume state, held-file encryption, server API
 - `designs/` — Google Stitch screens and `synk_protocol/DESIGN.md` tokens; reference only
 - `.claude/skills/` — per-area working rules
 - `.claude/agents/` — project agents (core, server, flutter, platform, network-tester, security-reviewer)
 - `Cargo.toml` — Rust workspace, shared dependency pins, workspace lints; `rust-toolchain.toml`, `rustfmt.toml` beside it
 - `justfile` — all build, test, lint, codegen, and run commands
 - `.github/workflows/ci.yml` — Rust checks, codegen-is-clean, flutter analyze/test
-- `crates/synk-proto/` — wire types shared by engine and server
-- `crates/synk-core/` — transfer engine; `src/net/` is the only iroh importer
+- `crates/synk-proto/` — wire types shared by engine and server: `peer` (CBOR peer messages), `api` (server JSON + `paths`), `identity`, `chunking`, `hold`, `codec`
+- `crates/synk-core/` — transfer engine; `src/net/` is the only iroh importer (`net/spike.rs` is the task 2 spike); `src/tree.rs` BLAKE3 leaf tree
 - `crates/synk-ffi/` — package `synk_ffi` (underscore: cargokit names the library after the package); flutter_rust_bridge surface; `src/api/` is scanned by codegen, `src/frb_generated.rs` is generated
-- `crates/synk-cli/` — terminal driver for tests and benchmarks
+- `crates/synk-cli/` — terminal driver for tests and benchmarks (`spike-recv` / `spike-send` until task 3)
 - `server/` — `synk-server` binary: registry, login, contacts, relay, hold store; `migrations/` (planned) for SQL
 - `app/` — Flutter app (macOS, Android); `lib/engine` is the only user of the bindings
 - `app/lib/theme/` — design tokens (`tokens.dart`), type styles, `SynkTone` state colours, icon glyph paths, dark `ThemeData`

@@ -7,7 +7,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | # | Task | Tier | After | Status |
 |---|---|---|---|---|
 | 1 | Scaffold workspace | medium | – | done |
-| 2 | Protocol and iroh spike | heavy | 1 | todo |
+| 2 | Protocol and iroh spike | heavy | 1 | done |
 | 3 | Engine direct transfer | careful | 2 | todo |
 | 4 | Engine durable resume | fable | 3 | todo |
 | 5 | Engine compression and adaptive streams | careful | 4 | todo |

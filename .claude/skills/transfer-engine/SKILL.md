@@ -5,6 +5,8 @@ description: Rules for Synk's Rust transfer engine (crates/synk-core, synk-proto
 
 # Transfer engine
 
+The protocol is fixed in `docs/PROTOCOL.md` (decisions D1–D13: iroh 1.4.1 behind `synk-core::net`, own BLAKE3 leaf tree with 256 KiB leaves, no iroh-blobs, CBOR control frames). Implement that document; if it is wrong, change it in the same change.
+
 The engine is a Rust library with no UI and no platform code. Everything a client can do, `synk-cli` can do too; build and prove features there first.
 
 ## Before writing code

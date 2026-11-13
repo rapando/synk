@@ -7,7 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# No crypto and no networking here: only types, byte layouts, and encoding.
+# Hashing, signing, and encryption happen in synk-core and the server.
 [dependencies]
+serde.workspace = true
+ciborium.workspace = true
+data-encoding.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
