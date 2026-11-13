@@ -1,0 +1,56 @@
+#!/bin/bash
+# Runs one synk-cli (or any) process for the network test harness and records, on the
+# kernel clock shared by every container of the topology:
+#
+#   PREFIX.out   each stdout/stderr line as "<unix time, µs> <line>", plus "start" and
+#                "exit <code>" lines
+#   PREFIX.time  GNU time: "<peak RSS KiB> <user s> <system s> <elapsed s>"
+#   PREFIX.exit  the exit code (written last: the run is over when it exists)
+#   FIFO_OUT     with --fifo: each line written to FIFO, time-stamped the same way
+#                (synk-cli's --serve-log goes there, so every served leaf has a time)
+#
+# usage: synk-run --log PREFIX [--fifo FIFO FIFO_OUT] -- COMMAND ARGS...
+set -u
+prefix=""
+fifo=""
+fifo_out=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --log) prefix="$2"; shift 2 ;;
+        --fifo) fifo="$2"; fifo_out="$3"; shift 3 ;;
+        --) shift; break ;;
+        *) echo "synk-run: unknown option $1" >&2; exit 2 ;;
+    esac
+done
+[ -n "$prefix" ] && [ $# -gt 0 ] || { echo "usage: synk-run --log PREFIX [--fifo F OUT] -- CMD..." >&2; exit 2; }
+
+stamp() {
+    local line
+    while IFS= read -r line; do
+        printf '%s %s\n' "$EPOCHREALTIME" "$line"
+    done
+}
+
+rm -f "$prefix.exit"
+printf '%s start %s\n' "$EPOCHREALTIME" "$*" >> "$prefix.out"
+reader=""
+if [ -n "$fifo" ]; then
+    rm -f "$fifo"
+    mkfifo "$fifo"
+    stamp < "$fifo" >> "$fifo_out" &
+    reader=$!
+fi
+/usr/bin/time -f '%M %U %S %e' -a -o "$prefix.time" "$@" 2>&1 | stamp >> "$prefix.out"
+rc=${PIPESTATUS[0]}
+printf '%s exit %s\n' "$EPOCHREALTIME" "$rc" >> "$prefix.out"
+if [ -n "$reader" ]; then
+    # The writer is gone (exit or SIGKILL), so the reader sees the end of the FIFO. If
+    # the command never opened it, open it once for writing so the reader finishes.
+    if kill -0 "$reader" 2>/dev/null; then
+        timeout 2 bash -c "exec 3>'$fifo'" 2>/dev/null || true
+    fi
+    wait "$reader" 2>/dev/null || true
+    rm -f "$fifo"
+fi
+echo "$rc" > "$prefix.exit"
+exit "$rc"

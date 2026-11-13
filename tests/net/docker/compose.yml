@@ -1,0 +1,153 @@
+# Shaped test topology for tests/net (driven by tests/net/synknet.py; not meant to be
+# used by hand, but `docker compose -f tests/net/docker/compose.yml -p synknet ps` works).
+#
+#   sender  10.77.1.10 ─┐                    ┌─ 10.77.2.10 receiver ("Wi-Fi")
+#  (standby 10.77.5.10)─┤── router (.2) ─────┤
+#                       │   netem per egress  └─ 10.77.4.10 receiver standby ("cellular")
+#                       └─ 10.77.3.0/24 core: server 10.77.3.10 (API :8080, relay :3340),
+#                                             postgres 10.77.3.11
+#
+# Every packet between the peers, direct or through the relay, crosses the router, which
+# shapes each egress interface: towards the receiver = "down" (the data direction of a
+# send), towards the sender = "up". The core interface is not shaped, so a relayed path
+# crosses exactly one shaper per direction, like the direct one.
+#
+# Capabilities: router NET_ADMIN (tc, nft); sender, receiver, server NET_ADMIN only for
+# their own routes and the `switch` address change (netctl, run as root). synk-cli and
+# synk-server run as the unprivileged user synk (uid 10001) with no capabilities.
+
+name: synknet
+
+x-client: &client
+  image: ${SYNK_NET_IMAGE:?set SYNK_NET_IMAGE}
+  init: true
+  cpuset: ${SYNK_NET_CPUSET:-0-1}
+  cap_add: [NET_ADMIN]
+  labels: [synk-net=1]
+  command: ["sleep", "infinity"]
+
+services:
+  router:
+    image: ${SYNK_NET_IMAGE:?set SYNK_NET_IMAGE}
+    container_name: synknet-router
+    init: true
+    # Every container of the topology shares one small CPU set; on Docker Desktop the
+    # router keeps those CPUs awake (docker/bin/timer-keeper) so netem delays are exact.
+    cpuset: ${SYNK_NET_CPUSET:-0-1}
+    cap_add: [NET_ADMIN]
+    labels: [synk-net=1]
+    command: ["sleep", "infinity"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.rp_filter: "0"
+      net.ipv4.conf.default.rp_filter: "0"
+      net.ipv4.conf.all.send_redirects: "0"
+    networks:
+      snet: {ipv4_address: 10.77.1.2}
+      rnet: {ipv4_address: 10.77.2.2}
+      cnet: {ipv4_address: 10.77.3.2}
+      rnet2: {ipv4_address: 10.77.4.2}
+      snet2: {ipv4_address: 10.77.5.2}
+
+  sender:
+    <<: *client
+    container_name: synknet-sender
+    networks:
+      snet: {ipv4_address: 10.77.1.10}
+      snet2: {ipv4_address: 10.77.5.10}
+    volumes:
+      - payload:/payload
+      - cards:/cards
+      - swork:/work
+
+  receiver:
+    <<: *client
+    container_name: synknet-receiver
+    networks:
+      rnet: {ipv4_address: 10.77.2.10}
+      rnet2: {ipv4_address: 10.77.4.10}
+    volumes:
+      - cards:/cards
+      - rwork:/work
+    # Small volume for fault case 8 (disk full on the receiver).
+    tmpfs:
+      - /mnt/small:size=${SYNK_NET_SMALL_DISK:-160m},mode=1777
+
+  postgres:
+    image: ${SYNK_NET_POSTGRES_IMAGE:-postgres:17-alpine}
+    container_name: synknet-postgres
+    profiles: [server]
+    cpuset: ${SYNK_NET_CPUSET:-0-1}
+    labels: [synk-net=1]
+    environment:
+      POSTGRES_USER: synk
+      POSTGRES_PASSWORD: synk
+      POSTGRES_DB: synk
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "synk", "-d", "synk"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    networks:
+      cnet: {ipv4_address: 10.77.3.11}
+
+  server:
+    image: ${SYNK_NET_IMAGE:?set SYNK_NET_IMAGE}
+    container_name: synknet-server
+    profiles: [server]
+    init: true
+    cpuset: ${SYNK_NET_CPUSET:-0-1}
+    cap_add: [NET_ADMIN]
+    labels: [synk-net=1]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      SYNK_DATABASE_URL: postgres://synk:synk@10.77.3.11:5432/synk
+      SYNK_LISTEN_ADDR: 0.0.0.0:8080
+      SYNK_RELAY_ENABLED: "true"
+      SYNK_RELAY_HTTP_ADDR: 0.0.0.0:3340
+      SYNK_RELAY_CERT: none
+      SYNK_RELAY_PUBLIC_URL: http://10.77.3.10:3340
+      # The server's default fairness cap (8 MiB/s) unless the harness is told otherwise.
+      SYNK_RELAY_CLIENT_RX_BYTES_PER_SEC: ${SYNK_NET_RELAY_RX:-8388608}
+      SYNK_RELAY_CLIENT_RX_BURST_BYTES: ${SYNK_NET_RELAY_BURST:-16777216}
+      SYNK_HOLD_STORAGE: fs
+      SYNK_HOLD_FS_ROOT: /work/holds
+      SYNK_LOG: info
+    # Route via the router as root, then run the server as the unprivileged user.
+    command:
+      - bash
+      - -c
+      - netctl init 10.77.3 && install -d -o synk -g synk /work/holds && exec setpriv --reuid=10001 --regid=10001 --clear-groups synk-server
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    networks:
+      cnet: {ipv4_address: 10.77.3.10}
+
+networks:
+  snet:
+    labels: [synk-net=1]
+    ipam: {config: [{subnet: 10.77.1.0/24, gateway: 10.77.1.1}]}
+  rnet:
+    labels: [synk-net=1]
+    ipam: {config: [{subnet: 10.77.2.0/24, gateway: 10.77.2.1}]}
+  cnet:
+    labels: [synk-net=1]
+    ipam: {config: [{subnet: 10.77.3.0/24, gateway: 10.77.3.1}]}
+  rnet2:
+    labels: [synk-net=1]
+    ipam: {config: [{subnet: 10.77.4.0/24, gateway: 10.77.4.1}]}
+  snet2:
+    labels: [synk-net=1]
+    ipam: {config: [{subnet: 10.77.5.0/24, gateway: 10.77.5.1}]}
+
+volumes:
+  payload: {labels: [synk-net=1]}
+  cards: {labels: [synk-net=1]}
+  swork: {labels: [synk-net=1]}
+  rwork: {labels: [synk-net=1]}

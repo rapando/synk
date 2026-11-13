@@ -1,10 +1,13 @@
 //! `id`, `recv`, `send`, and `transfers`: direct transfers between two `synk-cli`
 //! processes.
 //!
-//! Identity file (JSON, mode 0600, CLI/test only): a software P-256 device key (PKCS#8),
-//! the Ed25519 transport seed, and the X25519 hold secret, all base64url. The device key
-//! signs a fresh certificate (generation 1) at every start; peers verify it against the
-//! device key pinned from the card.
+//! Identity (`--identity PATH`): the engine's key store (`synk_core::KeyStore`) in a
+//! directory (0700, files 0600; task 22 replaced the earlier JSON identity file): a
+//! software P-256 device key, the Ed25519 transport key, and the X25519 hold key. A key
+//! store registered with a server (server mode's `<state-dir>/keys`) uses the server's
+//! certificate, so the relay admits it; otherwise the device key signs a certificate
+//! (generation 1) at every start. Peers verify it against the device key pinned from
+//! the card.
 //!
 //! Card (JSON): `{"device_key": …, "addr": PeerAddr}` — what the server's contact list
 //! and presence will provide later (tasks 7–8). A process writes its card with
@@ -26,11 +29,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use data_encoding::BASE64URL_NOPAD;
 use serde::{Deserialize, Serialize};
+use synk_core::keystore::DEVICE_KEY_ITEM;
 use synk_core::store::{FaultHook, OutgoingStatus, WriteStep};
 use synk_core::{
-    AddressBook, ContactPolicy, DeviceSigner, Direction, Engine, EngineConfig, FileStore,
-    HoldSecret, LocalIdentity, MemoryStore, SoftwareDeviceSigner, StoredTransfer, TransferEvent,
-    TransferObserver, TransferState, TransferStore, TransportSecret,
+    AddressBook, ContactPolicy, DeviceSigner, Direction, Engine, EngineConfig, FileSecretStore,
+    FileStore, KeyStore, KeyStoreError, LocalIdentity, MemoryStore, SecretStore,
+    SoftwareDeviceSigner, StoredTransfer, TransferEvent, TransferObserver, TransferState,
+    TransferStore,
 };
 use synk_proto::api::PeerAddr;
 use synk_proto::chunking::LeafLayout;
@@ -68,6 +73,8 @@ struct Common {
     state_dir: Option<PathBuf>,
     card_out: Option<String>,
     checkpoint: Option<Duration>,
+    /// `--tuning key=value,...` (repeatable).
+    tuning: Vec<String>,
 }
 
 fn take_common(rest: &mut Vec<String>) -> Result<Common> {
@@ -83,6 +90,7 @@ fn take_common(rest: &mut Vec<String>) -> Result<Common> {
             })
             .transpose()?
             .map(Duration::from_millis),
+        tuning: std::iter::from_fn(|| take(rest, "--tuning").transpose()).collect::<Result<_>>()?,
     })
 }
 
@@ -142,14 +150,6 @@ async fn run(args: &[String]) -> Result<()> {
     }
 }
 
-/// Secrets of a software identity.
-#[derive(Serialize, Deserialize)]
-struct IdentityFile {
-    device_pkcs8: String,
-    transport: String,
-    hold: String,
-}
-
 /// What a contact needs to know about a device.
 #[derive(Debug, Serialize, Deserialize)]
 struct Card {
@@ -159,90 +159,49 @@ struct Card {
 
 struct Identity {
     signer: SoftwareDeviceSigner,
-    transport: TransportSecret,
-    hold: HoldSecret,
-}
-
-fn decode32(text: &str, what: &str) -> Result<[u8; 32]> {
-    let bytes = BASE64URL_NOPAD
-        .decode(text.as_bytes())
-        .with_context(|| format!("{what} is not base64url"))?;
-    bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("{what} must be 32 bytes"))
+    keys: KeyStore,
 }
 
 impl Identity {
     fn load_or_create(path: &Path) -> Result<Self> {
-        if path.exists() {
-            let text = std::fs::read_to_string(path)
-                .with_context(|| format!("reading {}", path.display()))?;
-            let f: IdentityFile = serde_json::from_str(&text).context("identity file")?;
-            let pkcs8 = BASE64URL_NOPAD
-                .decode(f.device_pkcs8.as_bytes())
-                .context("device key")?;
-            return Ok(Self {
-                signer: SoftwareDeviceSigner::from_pkcs8(&pkcs8)?,
-                transport: TransportSecret::from_bytes(decode32(&f.transport, "transport key")?),
-                hold: HoldSecret::from_bytes(decode32(&f.hold, "hold key")?),
-            });
+        if path.is_file() {
+            bail!(
+                "{} is a file: --identity is now a key-store directory (synk-cli id \
+                 --identity DIR, or a server-mode <state-dir>/keys)",
+                path.display()
+            );
         }
-        let id = Self {
-            signer: SoftwareDeviceSigner::generate()?,
-            transport: TransportSecret::generate()?,
-            hold: HoldSecret::generate()?,
-        };
-        let f = IdentityFile {
-            device_pkcs8: BASE64URL_NOPAD.encode(id.signer.pkcs8()),
-            transport: BASE64URL_NOPAD.encode(&id.transport.to_bytes()),
-            hold: BASE64URL_NOPAD.encode(&id.hold.to_bytes()),
-        };
-        write_private(path, serde_json::to_string_pretty(&f)?.as_bytes())?;
-        eprintln!("created identity {}", path.display());
-        Ok(id)
+        let secrets: Arc<dyn SecretStore> = Arc::new(FileSecretStore::open(path)?);
+        let created = secrets.read(DEVICE_KEY_ITEM)?.is_none();
+        let signer = SoftwareDeviceSigner::load_or_create(secrets.as_ref())?;
+        let shared: Arc<dyn DeviceSigner> =
+            Arc::new(SoftwareDeviceSigner::from_pkcs8(signer.pkcs8())?);
+        let keys = KeyStore::open(secrets, shared)?;
+        if created {
+            eprintln!("created identity {}", path.display());
+        }
+        Ok(Self { signer, keys })
     }
 
     fn local(&self) -> Result<LocalIdentity> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        Ok(LocalIdentity::certify(
-            &self.signer,
-            self.transport.clone(),
-            &self.hold,
-            1,
-            now,
-        )?)
+        match self.keys.identity() {
+            Ok(id) => Ok(id),
+            Err(KeyStoreError::NotRegistered) => Ok(self.keys.offline_identity(&self.signer)?),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Card without addresses (the receiver only needs the keys of a sender).
     fn card(&self) -> Result<Card> {
         Ok(Card {
-            device_key: self.signer.device_key(),
+            device_key: self.keys.device_key(),
             addr: PeerAddr {
-                transport_key: self.transport.public()?,
+                transport_key: self.local()?.cert().transport_key,
                 relay_url: None,
                 direct_addrs: Vec::new(),
             },
         })
     }
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    Ok(())
 }
 
 /// Writes atomically, so a process polling for the file never reads half of it.
@@ -447,6 +406,9 @@ async fn start(
     if let Some(interval) = common.checkpoint {
         cfg.checkpoint.interval = interval;
     }
+    for pairs in &common.tuning {
+        cfg.tuning.apply(pairs).context("--tuning")?;
+    }
     if let Some(serve) = serve
         && (serve.log.is_some() || serve.delay.is_some())
     {
@@ -567,7 +529,7 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 /// Lists what a state directory holds, without changing it.
-fn transfers(dir: &Path) -> Result<()> {
+pub(crate) fn transfers(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!("{} is not a directory", dir.display());
     }
@@ -725,14 +687,14 @@ fn mib(bytes: u64) -> f64 {
 /// the engine reports progress only after it is durable, so the last line printed
 /// before a kill is a lower bound of what the next start finds.
 #[derive(Default)]
-struct Printer {
+pub(crate) struct Printer {
     started: HashMap<TransferId, (Instant, u64)>,
     failed: Option<String>,
 }
 
 impl Printer {
     /// Prints `ev`; returns true when it is a terminal state.
-    fn print(&mut self, ev: &TransferEvent) -> bool {
+    pub(crate) fn print(&mut self, ev: &TransferEvent) -> bool {
         let id = ev.id();
         let tag = short(&id);
         match ev {
@@ -792,11 +754,16 @@ impl Printer {
                 file_index, code, ..
             } => println!("[{tag}] file {file_index} failed: {code:?}"),
             TransferEvent::Route { route, .. } => println!("[{tag}] route {route:?}"),
+            TransferEvent::Compression {
+                raw_bytes,
+                wire_bytes,
+                ..
+            } => println!("[{tag}] leaves {raw_bytes} bytes, {wire_bytes} on the wire"),
         }
         false
     }
 
-    fn result(self) -> Result<()> {
+    pub(crate) fn result(self) -> Result<()> {
         match self.failed {
             Some(e) => bail!(e),
             None => Ok(()),

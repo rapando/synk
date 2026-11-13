@@ -13,7 +13,7 @@ use synk_proto::chunking::{CV_LEN, IndexSet, LeafLayout};
 
 use crate::names::{PART_SUFFIX, unique_name};
 use crate::store::ManifestRead;
-use crate::tree::{TreeBuilder, leaf_cv, verify_manifest};
+use crate::tree::{TreeBuilder, leaf_cv, root_from_manifest, verify_manifest};
 
 /// Modification time as seconds and nanoseconds since the Unix epoch.
 pub(crate) type Mtime = (i64, u32);
@@ -179,6 +179,10 @@ pub(crate) fn stored_manifest_ok(
 /// Re-hashes a complete partial file from disk, leaf by leaf (PROTOCOL §5 "whole file
 /// is checked against the root before rename"). Returns the leaves that do not match
 /// their manifest CV (empty = the file hashes to `root`).
+///
+/// Each leaf is hashed once: its CV is compared with the manifest and the same CVs,
+/// all computed from the bytes on disk, are merged into the root that is compared
+/// with `root`.
 pub(crate) fn check_part(
     path: &Path,
     layout: &LeafLayout,
@@ -192,17 +196,34 @@ pub(crate) fn check_part(
             "partial file has the wrong size",
         ));
     }
-    let mut builder = TreeBuilder::new(*layout);
+    let n = layout.leaf_count();
     let mut buf = Vec::with_capacity(layout.leaf_size() as usize);
     let mut bad = Vec::new();
-    for i in 0..layout.leaf_count() {
-        read_leaf(&file, layout, i, &mut buf)?;
-        if !leaf_matches(layout, i, &buf, manifest, root)? {
-            bad.push(i);
+    let disk_root = if n < 2 {
+        // No manifest: the file (empty or one leaf) is its own root.
+        if n == 1 {
+            read_leaf(&file, layout, 0, &mut buf)?;
         }
-        builder.push_leaf(&buf).map_err(tree_error)?;
-    }
-    let (disk_root, _) = builder.finish().map_err(tree_error)?;
+        let disk_root = Hash(*blake3::hash(&buf).as_bytes());
+        if n == 1 && disk_root != *root {
+            bad.push(0);
+        }
+        disk_root
+    } else {
+        let manifest = manifest.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "no manifest for the file")
+        })?;
+        let mut cvs = Vec::with_capacity(layout.manifest_len() as usize);
+        for i in 0..n {
+            read_leaf(&file, layout, i, &mut buf)?;
+            let cv = leaf_cv(layout, i, &buf).map_err(tree_error)?;
+            if cv.as_bytes() != &manifest.cv(i)? {
+                bad.push(i);
+            }
+            cvs.extend_from_slice(cv.as_bytes());
+        }
+        root_from_manifest(layout, &cvs).map_err(tree_error)?
+    };
     if disk_root == *root {
         return Ok(Vec::new());
     }

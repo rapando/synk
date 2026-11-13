@@ -108,7 +108,8 @@ impl TransferEvent {
             | TransferEvent::Progress { id, .. }
             | TransferEvent::FileDone { id, .. }
             | TransferEvent::FileFailed { id, .. }
-            | TransferEvent::Route { id, .. } => *id,
+            | TransferEvent::Route { id, .. }
+            | TransferEvent::Compression { id, .. } => *id,
         }
     }
 }
@@ -171,5 +172,17 @@ pub enum TransferEvent {
         id: TransferId,
         /// New route.
         route: Route,
+    },
+    /// Compression savings, for Transfer details: leaf bytes this device moved for the
+    /// transfer since it was started or loaded in this process. The receiver counts
+    /// verified leaves, the sender every leaf it put on a lane. `wire_bytes` is smaller
+    /// than `raw_bytes` by what compression saved. Sent with progress, when changed.
+    Compression {
+        /// The send.
+        id: TransferId,
+        /// Leaf bytes, uncompressed.
+        raw_bytes: u64,
+        /// The same leaves as sent on the network (payloads, without frame headers).
+        wire_bytes: u64,
     },
 }

@@ -1,0 +1,111 @@
+//! [`EngineControl`]: a weak handle on a running engine for the server link (task 22)
+//! and the platform layer.
+//!
+//! The link learns of contacts coming online, being removed, and of network changes;
+//! through this handle it asks the engine to dial a peer now, to cut a peer off, and it
+//! reads the endpoint's address and relay state to publish presence. The handle does
+//! not keep the engine alive: once the [`Engine`] is shut down or dropped every call is
+//! a no-op.
+
+use std::sync::{Arc, Weak};
+
+use synk_proto::api::PeerAddr;
+use synk_proto::identity::DeviceKey;
+use tokio::sync::Notify;
+
+use super::{Engine, Inner, lock, session};
+use crate::net::{CloseCode, NetChanges, NetStatus};
+
+/// A weak handle on a running [`Engine`]. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct EngineControl {
+    inner: Weak<Inner>,
+}
+
+impl Engine {
+    /// A handle for the server link and the platform layer.
+    pub fn control(&self) -> EngineControl {
+        EngineControl {
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+}
+
+impl Inner {
+    /// The wake-up of `peer`'s reconnect loop.
+    pub(crate) fn peer_nudge(&self, peer: &DeviceKey) -> Arc<Notify> {
+        lock(&self.peer_nudges)
+            .entry(*peer)
+            .or_insert_with(|| Arc::new(Notify::new()))
+            .clone()
+    }
+}
+
+impl EngineControl {
+    fn live(&self) -> Option<Arc<Inner>> {
+        self.inner.upgrade().filter(|i| !i.stopping())
+    }
+
+    /// True if both handles are for the same engine.
+    pub fn is_same(&self, other: &EngineControl) -> bool {
+        Weak::ptr_eq(&self.inner, &other.inner)
+    }
+
+    /// True while the engine runs.
+    pub fn is_running(&self) -> bool {
+        self.live().is_some()
+    }
+
+    /// Dials `peer` now if a transfer or a cancellation is waiting for it, instead of
+    /// waiting out the reconnect backoff (the contact came online).
+    pub fn retry_peer(&self, peer: &DeviceKey) {
+        if let Some(inner) = self.live() {
+            // `notify_one` keeps the wake-up when the loop is dialling right now.
+            inner.peer_nudge(peer).notify_one();
+            session::want_session_if_needed(&inner, *peer);
+        }
+    }
+
+    /// Dials every disconnected peer now (network back).
+    pub fn retry_now(&self) {
+        if let Some(inner) = self.live() {
+            inner.nudge.notify_waiters();
+        }
+    }
+
+    /// Closes the connection with `peer` (it is no longer a contact). Its transfers try
+    /// to reconnect, find that the peer is not a contact, and end
+    /// `Failed(NotContact)`; the peer sees the close code "not a contact".
+    pub fn disconnect_peer(&self, peer: &DeviceKey) {
+        if let Some(inner) = self.live()
+            && let Some(s) = session::live_session(&inner, peer)
+        {
+            s.conn().close(CloseCode::NotContact, "not a contact");
+        }
+    }
+
+    /// This device's current address, for presence.
+    pub fn addr(&self) -> Option<PeerAddr> {
+        self.live().map(|i| i.node.addr())
+    }
+
+    /// The endpoint's address and relay connection.
+    pub fn net_status(&self) -> Option<NetStatus> {
+        self.live().map(|i| i.node.status())
+    }
+
+    /// Changes of [`EngineControl::net_status`] from now on.
+    pub fn net_changes(&self) -> Option<NetChanges> {
+        self.live().map(|i| i.node.changes())
+    }
+
+    /// Tells the network layer that connectivity may have changed (platform callback,
+    /// task 17) and dials disconnected peers now.
+    pub async fn network_change(&self) {
+        let Some(inner) = self.live() else {
+            return;
+        };
+        inner.node.network_change().await;
+        inner.nudge.notify_waiters();
+    }
+}

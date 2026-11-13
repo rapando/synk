@@ -14,19 +14,17 @@ path = "src/main.rs"
 [dependencies]
 synk-core.workspace = true
 synk-proto.workspace = true
-tokio.workspace = true
+# `signal`: `recv` stops on Ctrl-C. The server client, key store, and event stream
+# are the engine's (synk_core::link, task 22).
+tokio = { workspace = true, features = ["signal"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 data-encoding.workspace = true
-# Server commands (task 6): software test keys and the HTTP client.
+
+[dev-dependencies]
+# tests/resume.rs: SHA-256 of received files.
 ring.workspace = true
-curve25519-dalek.workspace = true
-reqwest.workspace = true
-rustls.workspace = true
-# Server events (task 8): the `/v1/events` WebSocket (wss with the system's roots).
-tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
-futures-util.workspace = true
 
 [lints]
 workspace = true

@@ -17,11 +17,13 @@
 //! The receiver pulls: every lane request is served by [`serve_lane`], which re-reads
 //! each leaf from disk and checks it against the sender's own manifest before sending
 //! it, so a file changed after the offer is reported as `SourceChanged` instead of being
-//! sent.
+//! sent. When the request allows zstd, the leaf is compressed on the blocking pool if
+//! its file compresses (decided per file from the first leaves, engine `compress`) and
+//! the frame is smaller than the leaf.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use synk_proto::Hash;
@@ -37,6 +39,7 @@ use synk_proto::peer::{
 };
 use tokio::sync::mpsc;
 
+use super::compress::{FileCodec, LeafEncoder};
 use super::session::{self, Session};
 use super::{Inner, TransferError, lock};
 use crate::events::{Direction, FileSummary, PauseReason, TransferEvent, TransferState};
@@ -87,6 +90,8 @@ pub(crate) struct OutFile {
     manifest: Mutex<Option<Arc<dyn ManifestRead>>>,
     /// The source changed or is gone: never served again.
     failed: AtomicBool,
+    /// Whether its leaves are worth compressing.
+    codec: FileCodec,
 }
 
 /// Live state of one outgoing transfer.
@@ -102,6 +107,9 @@ pub(crate) struct OutgoingTransfer {
     paused: AtomicBool,
     /// The task is waiting for a connection to the peer.
     wants: AtomicBool,
+    /// Leaf bytes put on lanes, raw and as sent (this process).
+    raw_served: AtomicU64,
+    wire_served: AtomicU64,
 }
 
 impl OutgoingTransfer {
@@ -115,6 +123,8 @@ impl OutgoingTransfer {
             cancelled: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             wants: AtomicBool::new(false),
+            raw_served: AtomicU64::new(0),
+            wire_served: AtomicU64::new(0),
         }
     }
 
@@ -384,6 +394,7 @@ async fn drive(
         total,
         session: None,
         shown,
+        wire_reported: (0, 0),
     };
     if stored {
         if let Some(end) = task.recover().await {
@@ -466,6 +477,7 @@ async fn prepare(
             root: h.root,
             manifest: Mutex::new(manifest),
             failed: AtomicBool::new(false),
+            codec: FileCodec::new(&summary.name, h.layout.size()),
         });
     }
     let record = OutgoingRecord {
@@ -590,6 +602,8 @@ struct Task<'a> {
     session: Option<Arc<Session>>,
     /// The last state emitted.
     shown: TransferState,
+    /// Raw and wire bytes last reported in a `Compression` event.
+    wire_reported: (u64, u64),
 }
 
 impl Task<'_> {
@@ -638,12 +652,24 @@ impl Task<'_> {
             .sum()
     }
 
-    fn report_progress(&self) {
+    fn report_progress(&mut self) {
         self.inner.emit(TransferEvent::Progress {
             id: self.t.id,
             done: self.done_bytes(),
             total: self.total,
         });
+        let wire = (
+            self.t.raw_served.load(Ordering::SeqCst),
+            self.t.wire_served.load(Ordering::SeqCst),
+        );
+        if wire != self.wire_reported {
+            self.wire_reported = wire;
+            self.inner.emit(TransferEvent::Compression {
+                id: self.t.id,
+                raw_bytes: wire.0,
+                wire_bytes: wire.1,
+            });
+        }
     }
 
     /// Every file is delivered or can no longer be sent.
@@ -753,6 +779,7 @@ impl Task<'_> {
                 root: entry.root,
                 manifest: Mutex::new(manifest),
                 failed: AtomicBool::new(self.st.files[i].failed.is_some()),
+                codec: FileCodec::new(&entry.name, entry.size),
             })
             .collect();
         let _ = self.t.files.set(out_files);
@@ -1170,6 +1197,67 @@ fn read_checked(
     Ok((file, buf))
 }
 
+/// One leaf ready for the lane, produced on the blocking pool.
+struct Prepared {
+    file: Arc<File>,
+    /// The raw leaf.
+    buf: Vec<u8>,
+    /// The lane's compression context, handed back.
+    encoder: Option<LeafEncoder>,
+    /// Length of the zstd frame in `encoder` when the leaf goes compressed.
+    zstd: Option<usize>,
+    /// Test fault: a malformed frame to send instead.
+    #[cfg(test)]
+    fault: Option<(FrameHeader, Vec<u8>)>,
+}
+
+/// Reads and checks leaf `index` of file `fi` and compresses it when `zstd` allows and
+/// its file compresses (blocking).
+#[allow(clippy::too_many_arguments)]
+fn prepare_leaf(
+    inner: &Inner,
+    t: &OutgoingTransfer,
+    fi: u32,
+    index: u64,
+    cached: Option<Arc<File>>,
+    buf: Vec<u8>,
+    mut encoder: Option<LeafEncoder>,
+    zstd: bool,
+) -> Result<Prepared, TransferError> {
+    #[cfg_attr(not(test), allow(unused_mut))]
+    let (file, mut buf) = read_checked(t, fi as usize, index, cached, buf)?;
+    #[cfg(test)]
+    corrupt_hook(inner, fi, index, &mut buf);
+    let mut frame = None;
+    let codec = t
+        .files
+        .get()
+        .and_then(|f| f.get(fi as usize))
+        .map(|f| &f.codec);
+    if zstd
+        && inner.cfg.tuning.compression
+        && let Some(codec) = codec
+        && codec.wants(index, &buf)
+    {
+        if encoder.is_none() {
+            // Without a context the leaf simply goes raw.
+            encoder = LeafEncoder::new(inner.cfg.tuning.zstd_level).ok();
+        }
+        if let Some(enc) = encoder.as_mut() {
+            frame = enc.encode(&buf);
+            codec.record(buf.len() as u64, frame.unwrap_or(buf.len()) as u64);
+        }
+    }
+    Ok(Prepared {
+        #[cfg(test)]
+        fault: wire_fault(inner, fi, index, &buf),
+        file,
+        buf,
+        encoder,
+        zstd: frame,
+    })
+}
+
 async fn serve(
     inner: &Arc<Inner>,
     s: &Arc<Session>,
@@ -1179,6 +1267,8 @@ async fn serve(
     // The open source file of the last leaf served on this lane.
     let mut cache: Option<(TransferId, u32, Arc<File>)> = None;
     let mut buf = Vec::new();
+    // This lane's compression context, created with its first compressed leaf.
+    let mut encoder: Option<LeafEncoder> = None;
     while let Some(req) = read_lane_request(recv).await? {
         let id = match &req {
             LaneRequest::Manifest(m) => m.transfer_id,
@@ -1265,13 +1355,16 @@ async fn serve(
                             }
                             _ => None,
                         };
-                        let t2 = t.clone();
-                        let taken = std::mem::take(&mut buf);
+                        let (inner2, t2) = (inner.clone(), t.clone());
+                        let (taken, enc) = (std::mem::take(&mut buf), encoder.take());
+                        let zstd = req.zstd;
                         let read = inner
-                            .blocking(move || read_checked(&t2, fi as usize, index, cached, taken))
+                            .blocking(move || {
+                                prepare_leaf(&inner2, &t2, fi, index, cached, taken, enc, zstd)
+                            })
                             .await
                             .map_err(join_error)?;
-                        let (file, data) = match read {
+                        let leaf = match read {
                             Ok(r) => r,
                             Err(e) => {
                                 let code = e.code().unwrap_or(ErrorCode::Internal);
@@ -1279,34 +1372,57 @@ async fn serve(
                                 return error_frame(send, id, code, "cannot serve leaf").await;
                             }
                         };
-                        cache = Some((id, fi, file));
-                        buf = data;
-                        #[cfg(test)]
-                        corrupt_hook(inner, fi, index, &mut buf);
-                        let len = u32::try_from(buf.len())
+                        cache = Some((id, fi, leaf.file));
+                        buf = leaf.buf;
+                        encoder = leaf.encoder;
+                        let payload: &[u8] = match (leaf.zstd, &encoder) {
+                            (Some(_), Some(enc)) => enc.frame(),
+                            _ => &buf,
+                        };
+                        let raw_len = u32::try_from(buf.len())
+                            .map_err(|e| TransferError::Protocol(e.to_string()))?;
+                        let wire_len = u32::try_from(payload.len())
                             .map_err(|e| TransferError::Protocol(e.to_string()))?;
                         let header = FrameHeader {
                             kind: FrameKind::Leaf,
-                            encoding: Encoding::Raw,
+                            encoding: if leaf.zstd.is_some() {
+                                Encoding::Zstd
+                            } else {
+                                Encoding::Raw
+                            },
                             file_index: fi,
                             index,
-                            raw_len: len,
-                            wire_len: len,
+                            raw_len,
+                            wire_len,
                         };
                         // Counted when the leaf is handed to the network, whether or
-                        // not it arrives: an upper bound of what was sent.
+                        // not it arrives: an upper bound of what was sent (raw bytes).
                         if let Some(observer) = &inner.cfg.observer {
-                            observer.leaf_served(id, fi, index, u64::from(len));
+                            observer.leaf_served(id, fi, index, u64::from(raw_len));
                         }
+                        t.raw_served
+                            .fetch_add(u64::from(raw_len), Ordering::Relaxed);
+                        t.wire_served
+                            .fetch_add(u64::from(wire_len), Ordering::Relaxed);
                         #[cfg(test)]
                         {
                             let hooks = &inner.cfg.hooks;
                             hooks
                                 .served_bytes
-                                .fetch_add(u64::from(len), Ordering::SeqCst);
+                                .fetch_add(u64::from(raw_len), Ordering::SeqCst);
+                            hooks
+                                .served_wire_bytes
+                                .fetch_add(u64::from(wire_len), Ordering::SeqCst);
+                            if leaf.zstd.is_some() {
+                                hooks.served_zstd.fetch_add(1, Ordering::SeqCst);
+                            }
                             lock(&hooks.served_log).push((fi, index));
+                            if let Some((header, payload)) = &leaf.fault {
+                                write_lane_frame(send, header, payload).await?;
+                                continue;
+                            }
                         }
-                        write_lane_frame(send, &header, &buf).await?;
+                        write_lane_frame(send, &header, payload).await?;
                     }
                 }
             }
@@ -1315,10 +1431,17 @@ async fn serve(
     Ok(())
 }
 
-/// Test hook: hold serving once `hold_after` leaves were served, until released.
+/// Test hook: hold serving once `hold_after` leaves were served, until released; and
+/// serve at most one leaf per `serve_delay`.
 #[cfg(test)]
 async fn hold_gate(inner: &Inner) {
     let hooks = &inner.cfg.hooks;
+    let delay = *lock(&hooks.serve_delay);
+    if let Some(delay) = delay {
+        // One leaf at a time across all lanes: a slow link, not slow lanes.
+        let _link = hooks.slow_link.lock().await;
+        tokio::time::sleep(delay).await;
+    }
     let hold = *lock(&hooks.hold_after);
     if hold.is_some_and(|n| hooks.served.load(Ordering::SeqCst) >= n)
         && let Ok(permit) = hooks.gate.acquire().await
@@ -1326,6 +1449,85 @@ async fn hold_gate(inner: &Inner) {
         drop(permit);
     }
     hooks.served.fetch_add(1, Ordering::SeqCst);
+}
+
+/// A malformed leaf frame a test makes the sender produce.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WireFault {
+    /// Raw payload with `raw_len` one byte longer than the leaf.
+    RawLenTooLarge,
+    /// A zstd frame of the leaf followed by 4 KiB more (decodes past `raw_len`).
+    Inflates,
+    /// A zstd frame of 16 MiB of zeros that does not state its size.
+    Bomb,
+    /// `wire_len` one above the zstd bound for the leaf (the payload is not sent).
+    WireLenOverBound,
+    /// The first half of a zstd frame of the leaf.
+    Truncated,
+    /// The raw leaf labelled zstd.
+    RawLabelledZstd,
+    /// A zstd frame of the leaf labelled raw.
+    ZstdLabelledRaw,
+}
+
+/// Test hook: the malformed frame to send for this leaf instead of the real one.
+#[cfg(test)]
+fn wire_fault(inner: &Inner, fi: u32, index: u64, raw: &[u8]) -> Option<(FrameHeader, Vec<u8>)> {
+    use std::io::Write;
+    let fault = {
+        let mut faults = lock(&inner.cfg.hooks.wire_faults);
+        let (fault, left) = faults.get_mut(&(fi, index))?;
+        if *left == 0 {
+            return None;
+        }
+        *left -= 1;
+        *fault
+    };
+    let frame = |data: &[u8]| zstd::bulk::compress(data, 1).unwrap_or_default();
+    let header = |encoding, raw_len: usize, wire_len: usize| FrameHeader {
+        kind: FrameKind::Leaf,
+        encoding,
+        file_index: fi,
+        index,
+        raw_len: u32::try_from(raw_len).unwrap_or(u32::MAX),
+        wire_len: u32::try_from(wire_len).unwrap_or(u32::MAX),
+    };
+    let n = raw.len();
+    Some(match fault {
+        WireFault::RawLenTooLarge => (header(Encoding::Raw, n + 1, n), raw.to_vec()),
+        WireFault::Inflates => {
+            let mut more = raw.to_vec();
+            more.extend(std::iter::repeat_n(b'x', 4096));
+            let p = frame(&more);
+            (header(Encoding::Zstd, n, p.len()), p)
+        }
+        WireFault::Bomb => {
+            let mut p = Vec::new();
+            if let Ok(mut w) = zstd::stream::Encoder::new(&mut p, 1) {
+                let zeros = vec![0u8; 1 << 20];
+                for _ in 0..16 {
+                    let _ = w.write_all(&zeros);
+                }
+                let _ = w.finish();
+            }
+            (header(Encoding::Zstd, n, p.len()), p)
+        }
+        WireFault::WireLenOverBound => {
+            let over = super::compress::max_wire_len(n) + 1;
+            (header(Encoding::Zstd, n, over), Vec::new())
+        }
+        WireFault::Truncated => {
+            let p = frame(raw);
+            let half = p[..p.len() / 2].to_vec();
+            (header(Encoding::Zstd, n, half.len()), half)
+        }
+        WireFault::RawLabelledZstd => (header(Encoding::Zstd, n, n), raw.to_vec()),
+        WireFault::ZstdLabelledRaw => {
+            let p = frame(raw);
+            (header(Encoding::Raw, n, p.len()), p)
+        }
+    })
 }
 
 /// Test hook: corrupt a leaf on the wire after the sender's own check.

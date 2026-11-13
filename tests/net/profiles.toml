@@ -1,0 +1,118 @@
+# Network profiles for every Synk benchmark (network-testing skill). One file, so
+# results stay comparable: change a value here and old results no longer compare (the
+# runner stores a hash of each profile with its results and `compare` refuses to mix).
+#
+# A profile describes the path between the two peers as the router shapes it
+# (tests/net/docker/compose.yml):
+#   down_kbit / up_kbit  rate towards the receiver (the data direction of a send) and
+#                        towards the sender (requests, acknowledgements). 0 = unlimited.
+#                        `--data-direction up` swaps them (the slow side sends).
+#   rtt_ms               round-trip propagation delay; half is added in each direction.
+#   jitter_ms            delay variation (± per direction). netem with a rate keeps
+#                        packets in order, so jitter never reorders.
+#   loss_pct             independent random loss, applied to each direction separately.
+#   loss = "gemodel"     bursty loss instead (Gilbert-Elliott, `tc netem loss gemodel`):
+#                        ge_p_pct  good→bad transition per packet
+#                        ge_r_pct  bad→good transition per packet (mean burst 100/r packets)
+#                        ge_bad_loss_pct / ge_good_loss_pct  loss inside each state
+#                        mean loss = π_bad·bad + (1−π_bad)·good, π_bad = p / (p + r)
+#   queue_ms             bottleneck buffer, in milliseconds at the shaped rate (cellular
+#                        links buffer deeply, Wi-Fi less). netem's packet limit is
+#                        sized from it plus the packets in flight on the delay line.
+#   base                 inherit every field from another profile, then override.
+#   events               scripted changes during a transfer (see flapping and switch).
+#
+# "Bandwidth unlimited" (lan) means no qdisc at all: whatever the container bridge
+# gives, measured by `just net-calibrate`.
+
+schema = 1
+
+[profile.lan]
+summary = "baseline: unshaped container link, RTT < 1 ms, no loss"
+down_kbit = 0
+up_kbit = 0
+rtt_ms = 0
+jitter_ms = 0
+loss_pct = 0
+queue_ms = 0
+
+[profile.good-wifi]
+summary = "100 Mbit/s, 20 ms RTT, 0.1% loss"
+down_kbit = 100_000
+up_kbit = 100_000
+rtt_ms = 20
+jitter_ms = 1
+loss_pct = 0.1
+queue_ms = 30
+
+[profile.4g]
+summary = "20 Mbit/s down / 5 up, 60 ms RTT, 1% loss (asymmetric)"
+down_kbit = 20_000
+up_kbit = 5_000
+rtt_ms = 60
+jitter_ms = 5
+loss_pct = 1.0
+queue_ms = 150
+
+[profile.3g]
+summary = "1.5 Mbit/s, 200 ms RTT, 2% loss"
+down_kbit = 1_500
+up_kbit = 1_500
+rtt_ms = 200
+jitter_ms = 10
+loss_pct = 2.0
+queue_ms = 300
+
+[profile.edge]
+summary = "200 kbit/s, 500 ms RTT, 5% loss: the worst case that must still finish"
+down_kbit = 200
+up_kbit = 200
+rtt_ms = 500
+jitter_ms = 20
+loss_pct = 5.0
+queue_ms = 1000
+
+[profile.lossy-wifi]
+summary = "50 Mbit/s, 30 ms RTT, 8% bursty loss (Gilbert-Elliott)"
+down_kbit = 50_000
+up_kbit = 50_000
+rtt_ms = 30
+jitter_ms = 2
+loss = "gemodel"
+# π_bad = 1.2097 / (1.2097 + 10) = 0.1079; mean loss = 0.1079·70% + 0.8921·0.5% = 8.0%;
+# a bad period lasts 10 packets on average and loses 7 of them.
+ge_p_pct = 1.2097
+ge_r_pct = 10.0
+ge_bad_loss_pct = 70.0
+ge_good_loss_pct = 0.5
+queue_ms = 50
+
+[profile.flapping]
+summary = "4g, link down 5 s every 30 s (resume stress)"
+base = "4g"
+
+# Both directions black-holed (100% loss, nothing signalled to the hosts, like a
+# radio that loses coverage) at 5 s, 35 s, 65 s, ... after the send starts (the first
+# outage early, so even a short scaled transfer meets one).
+[[profile.flapping.events]]
+kind = "link-down"
+first_at_s = 5
+every_s = 30
+duration_s = 5
+
+[profile.switch]
+summary = "good-wifi, then 4g mid-transfer with a new local address"
+base = "good-wifi"
+
+# At 40% of the payload the switching side's cellular interface gets its address and
+# the default route, then its Wi-Fi interface loses its address and goes down (make
+# before break, like a phone leaving Wi-Fi). The path from then on is shaped as `to`.
+# card_update: the runner rewrites that side's card with the new address, standing in
+# for the presence update the server will send after task 22 (the card file is the
+# CLI's presence stand-in today).
+[[profile.switch.events]]
+kind = "switch"
+at_fraction = 0.4
+to = "4g"
+side = "receiver"
+card_update = true

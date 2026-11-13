@@ -18,10 +18,14 @@
 //! blocking file operation goes through [`Inner::blocking`], so shutdown can wait until
 //! nothing touches the disk any more.
 
+mod compress;
+mod control;
 pub mod error;
+mod policy;
 mod receive;
 mod send;
 mod session;
+mod tuning;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -43,7 +47,9 @@ use crate::identity::{LocalIdentity, random_bytes};
 use crate::net::{NetConfig, Node};
 use crate::store::{CancelRecord, MemoryStore, StoreError, StoredTransfer, TransferStore};
 
+pub use control::EngineControl;
 pub use error::{EngineError, TransferError};
+pub use tuning::{Tuning, TuningError};
 
 use receive::{InMsg, IncomingTransfer};
 use send::{OutMsg, OutgoingTransfer};
@@ -54,30 +60,6 @@ pub type EventReceiver = mpsc::UnboundedReceiver<TransferEvent>;
 
 /// How long [`Engine::shutdown`] waits for transfers to write a last checkpoint.
 const SHUTDOWN_CHECKPOINT_WAIT: Duration = Duration::from_secs(10);
-
-/// Request sizing on the receiver.
-///
-/// Fixed defaults. Extension point: the adaptive policy (task 5) chooses these per
-/// transfer from measured RTT, loss, and goodput (PROTOCOL §5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tuning {
-    /// Parallel lanes per transfer.
-    pub lanes: usize,
-    /// Leaves per `LeafRequest`.
-    pub leaves_per_request: u64,
-    /// Requests in flight per lane.
-    pub pipeline_depth: usize,
-}
-
-impl Default for Tuning {
-    fn default() -> Self {
-        Self {
-            lanes: 4,
-            leaves_per_request: 4,
-            pipeline_depth: 2,
-        }
-    }
-}
 
 /// When the receiver makes progress durable (PROTOCOL §6). The defaults are the
 /// protocol's; tests shorten them to interleave more checkpoints with small files.
@@ -180,6 +162,9 @@ pub struct EngineConfig {
     pub save_dir: PathBuf,
     /// Synk relay URL; `None` = direct paths only.
     pub relay_url: Option<String>,
+    /// No direct paths: every connection goes through the relay (networks that block
+    /// direct UDP; relayed-route tests). Needs `relay_url`.
+    pub relay_only: bool,
     /// Lane and request sizing.
     pub tuning: Tuning,
     /// Checkpoint and reservation sizing.
@@ -211,6 +196,7 @@ impl EngineConfig {
             accept_policy: Arc::new(AcceptAll),
             save_dir,
             relay_url: None,
+            relay_only: false,
             tuning: Tuning::default(),
             checkpoint: Checkpointing::default(),
             retry: Retry::default(),
@@ -245,6 +231,17 @@ pub(crate) struct TestHooks {
     /// Receiver: close the connection once, right after a file was saved and before
     /// `Delivered` is sent.
     pub cut_before_delivered: std::sync::atomic::AtomicBool,
+    /// Sender: `(file, leaf)` → a malformed frame to send for that leaf, and how many
+    /// more times.
+    pub wire_faults: Mutex<HashMap<(u32, u64), (send::WireFault, u32)>>,
+    /// Sender: leaves served compressed and their wire bytes.
+    pub served_zstd: std::sync::atomic::AtomicU64,
+    pub served_wire_bytes: std::sync::atomic::AtomicU64,
+    /// Sender: serve at most one leaf per this long, across all lanes (a slow path).
+    pub serve_delay: Mutex<Option<Duration>>,
+    pub slow_link: tokio::sync::Mutex<()>,
+    /// Receiver: every plan the adaptive policy applied during a pull, in order.
+    pub plans: Mutex<Vec<policy::Plan>>,
 }
 
 #[cfg(test)]
@@ -259,6 +256,12 @@ impl Default for TestHooks {
             gate: tokio::sync::Semaphore::new(0),
             disk: Mutex::new(None),
             cut_before_delivered: std::sync::atomic::AtomicBool::new(false),
+            wire_faults: Mutex::new(HashMap::new()),
+            served_zstd: std::sync::atomic::AtomicU64::new(0),
+            served_wire_bytes: std::sync::atomic::AtomicU64::new(0),
+            serve_delay: Mutex::new(None),
+            slow_link: tokio::sync::Mutex::new(()),
+            plans: Mutex::new(Vec::new()),
         }
     }
 }
@@ -334,6 +337,9 @@ pub(crate) struct Inner {
     reconnecting: Mutex<HashSet<DeviceKey>>,
     /// Wakes reconnect loops early ([`Engine::retry_now`]).
     nudge: Notify,
+    /// Wakes one peer's reconnect loop early ([`EngineControl::retry_peer`]); a wake-up
+    /// while the loop is dialling is kept for its next wait.
+    peer_nudges: Mutex<HashMap<DeviceKey, Arc<Notify>>>,
     /// Serialises "pick free names, record them, create the partial files".
     names_lock: tokio::sync::Mutex<()>,
     active: Arc<Active>,
@@ -511,7 +517,9 @@ impl Engine {
         let node = Node::bind(NetConfig {
             secret: cfg.identity.transport_secret().clone(),
             relay_url: cfg.relay_url.clone(),
+            relay_only: cfg.relay_only,
             contacts: cfg.contacts.clone(),
+            transport: cfg.tuning.transport,
             #[cfg(test)]
             test: cfg.net_test.clone(),
         })
@@ -534,6 +542,7 @@ impl Engine {
             generations: Mutex::new(HashMap::new()),
             reconnecting: Mutex::new(HashSet::new()),
             nudge: Notify::new(),
+            peer_nudges: Mutex::new(HashMap::new()),
             names_lock: tokio::sync::Mutex::new(()),
             active: Arc::new(Active::default()),
         });

@@ -14,7 +14,7 @@ synk-proto = { workspace = true, features = ["verify"] }
 iroh.workspace = true
 n0-future.workspace = true
 blake3.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 thiserror.workspace = true
 serde.workspace = true
 # Software device signer (P-256), random ids, Ed25519 public keys from seeds.
@@ -22,6 +22,18 @@ ring.workspace = true
 # X25519 hold public key from its secret.
 curve25519-dalek.workspace = true
 rustix.workspace = true
+# Per-leaf compression of direct and relayed transfers (engine `compress`).
+zstd.workspace = true
+# Server link (task 22, src/link/): HTTPS + JSON API and the `/v1/events` WebSocket.
+# rustls with ring only (no OpenSSL, no native-tls), so Android cross-builds work.
+reqwest.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+rustls-platform-verifier.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+futures-util.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 # In-process relay for the relayed-route test (src/net/tests.rs only).

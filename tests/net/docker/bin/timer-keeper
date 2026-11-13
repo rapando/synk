@@ -1,0 +1,32 @@
+#!/bin/bash
+# Keeps the topology's CPUs from idling, so netem's timers fire on time.
+#
+# On Docker Desktop (macOS) an idle vCPU is woken late by the host (timer coalescing):
+# every netem delay then overshoots by 0–10 ms per hop (measured: 30 ms per direction
+# gave a 67 ± 4 ms RTT instead of 60). A busy-loop at SCHED_IDLE on each CPU of the
+# topology's cpuset removes that (60.02 ± 0.03 ms) and yields to any real work: an idle
+# class task gets ~0.3% of a CPU against a normal one. It does burn host CPU while the
+# topology is up, so it runs only where needed (`--timer-keeper auto` = Docker Desktop).
+#
+# usage: timer-keeper start CPU... | stop | status
+set -u
+case "${1:-}" in
+    start)
+        shift
+        pkill -f '^timer-keeper-spin' 2>/dev/null
+        for c in "$@"; do
+            taskset -c "$c" chrt --idle 0 bash -c 'exec -a timer-keeper-spin bash -c "while :; do :; done"' \
+                </dev/null >/dev/null 2>&1 &
+        done
+        ;;
+    stop)
+        pkill -f '^timer-keeper-spin' 2>/dev/null || true
+        ;;
+    status)
+        pgrep -fc '^timer-keeper-spin' || true
+        ;;
+    *)
+        echo "usage: timer-keeper start CPU... | stop | status" >&2
+        exit 2
+        ;;
+esac

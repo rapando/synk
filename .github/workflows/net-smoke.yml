@@ -1,0 +1,44 @@
+name: Network smoke
+
+# Shaped-network smoke test (tests/net, `just net-smoke`): lan and 4g profiles, one
+# 8 MiB incompressible payload, direct and relayed routes, byte-identical check.
+# Runs on Linux, where tc netem is native; the image build dominates the time.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: net-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  net-smoke:
+    name: Shaped-network smoke (net-smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kernel qdiscs for the router (netem, tbf)
+        run: |
+          if ! sudo modprobe sch_netem; then
+            sudo apt-get update
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe sch_netem
+          fi
+          sudo modprobe sch_tbf || true
+      - uses: extractions/setup-just@v2
+      - name: just net-smoke
+        run: just net-smoke --out tests/net/results/ci-smoke
+      - name: Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: net-smoke-results
+          path: tests/net/results/
+          if-no-files-found: ignore
+      - name: Clean up
+        if: always()
+        run: just net-down

@@ -7,27 +7,37 @@
 //! With a [`FileStore`] as the configured store, every transfer survives a lost
 //! connection, a process kill, and a reboot on either side: [`Engine::start`] loads the
 //! stored transfers and continues them from the last verified leaf.
+//!
+//! With a Synk server: [`KeyStore`] holds this device's identity, [`ServerLink`]
+//! registers, logs in, keeps contacts, presence, and events current, and provides the
+//! engine's contact policy, address book, and relay (see [`link`]).
 
 pub mod contacts;
 pub mod engine;
 pub mod events;
 mod files;
 pub mod identity;
+pub mod keystore;
+pub mod link;
 pub mod names;
 pub mod net;
 pub mod store;
 pub mod tree;
 mod wire;
 
-pub use contacts::{AddressBook, ContactPolicy, MemoryDirectory};
+pub use contacts::{AddressBook, ContactPolicy, MemoryDirectory, PeerStatus};
 pub use engine::{
-    AcceptAll, AcceptDecision, AcceptPolicy, Checkpointing, Engine, EngineConfig, EngineError,
-    EventReceiver, Retry, TransferError, TransferObserver, Tuning,
+    AcceptAll, AcceptDecision, AcceptPolicy, Checkpointing, Engine, EngineConfig, EngineControl,
+    EngineError, EventReceiver, Retry, TransferError, TransferObserver, Tuning, TuningError,
 };
 pub use events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
 pub use identity::{
-    DeviceSigner, HoldSecret, LocalIdentity, SoftwareDeviceSigner, TransportSecret,
+    DeviceSigner, HoldSecret, LocalIdentity, SignError, SignFuture, SignPurpose,
+    SoftwareDeviceSigner, TransportSecret,
 };
+pub use keystore::{FileSecretStore, KeyStore, KeyStoreError, MemorySecretStore, SecretStore};
+pub use link::{LinkConfig, LinkError, LinkEvent, LinkState, ServerLink};
+pub use net::{NetStatus, RelayState, TransportTuning};
 pub use store::{FileStore, MemoryStore, StoredTransfer, TransferStore};
 
 /// Human-readable engine name and version, e.g. `"Synk engine 0.1.0"`.

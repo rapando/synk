@@ -1,0 +1,63 @@
+#!/bin/bash
+# Network set-up inside a sender, receiver, or server container (run as root; the
+# container has NET_ADMIN, the synk processes run as the unprivileged synk user and have
+# no capabilities). Interfaces are found by subnet, never by name.
+#
+#   netctl init PRIMARY [STANDBY]   default route via PRIMARY's router (x.y.z.2); the
+#                                   STANDBY interface (if any) is taken down and its
+#                                   address removed, as if that radio were off
+#   netctl use NET                  switch to NET (PRIMARY or STANDBY): its address is
+#                                   added back, its link brought up, the default route
+#                                   moved to it, then the other interface's address is
+#                                   removed and its link taken down — a real change of
+#                                   the local address
+#   netctl show                     addresses and routes
+#
+# PRIMARY / STANDBY / NET are the first three octets of a subnet, e.g. 10.77.2.
+set -euo pipefail
+state=/run/netctl.state
+
+iface_of() { # subnet prefix -> "iface addr/len"
+    ip -o -4 addr show | awk -v p="$1." '$4 ~ "^"p { sub(/:$/, "", $2); print $2, $4; exit }'
+}
+
+case "${1:-}" in
+    init)
+        primary="$2"
+        standby="${3:-}"
+        # Initialised before (addresses already moved): just go back to PRIMARY.
+        [ -f "$state" ] && exec "$0" use "$primary"
+        read -r pif paddr < <(iface_of "$primary") || { echo "netctl: no interface on $primary.0/24" >&2; exit 1; }
+        echo "$primary $pif $paddr" > "$state"
+        ip route replace default via "$primary.2" dev "$pif"
+        if [ -n "$standby" ]; then
+            read -r sif saddr < <(iface_of "$standby") || { echo "netctl: no interface on $standby.0/24" >&2; exit 1; }
+            echo "$standby $sif $saddr" >> "$state"
+            ip addr flush dev "$sif"
+            ip link set "$sif" down
+        fi
+        ;;
+    use)
+        net="$2"
+        [ -f "$state" ] || { echo "netctl: run init first" >&2; exit 1; }
+        read -r _ nif naddr < <(awk -v n="$net" '$1 == n' "$state")
+        [ -n "${nif:-}" ] || { echo "netctl: $net is not configured" >&2; exit 1; }
+        ip link set "$nif" up
+        ip addr replace "$naddr" dev "$nif"
+        ip route replace default via "$net.2" dev "$nif"
+        while read -r onet oif oaddr; do
+            if [ "$onet" != "$net" ]; then
+                ip addr flush dev "$oif"
+                ip link set "$oif" down
+            fi
+        done < "$state"
+        ;;
+    show)
+        ip -o -4 addr show
+        ip route show
+        ;;
+    *)
+        echo "usage: netctl init PRIMARY [STANDBY] | use NET | show" >&2
+        exit 2
+        ;;
+esac

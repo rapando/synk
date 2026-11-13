@@ -50,6 +50,27 @@ test-server:
     SYNK_TEST_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
         cargo test -p synk-server --locked
 
+# Engine <-> server integration tests (task 22: register, invites, presence, transfers
+# direct and through the server's relay, rotation, restarts) against a throwaway
+# PostgreSQL container (needs Docker; fails rather than skips when Docker is not running).
+test-link:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! docker info >/dev/null 2>&1; then
+        echo "Docker is not running (start Docker Desktop: open -a Docker)." >&2
+        exit 1
+    fi
+    cid="$(docker run -d --rm --label synk-link-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
+    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
+    for _ in $(seq 1 180); do
+        docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    SYNK_TEST_REQUIRE_DB=1 \
+    SYNK_TEST_DATABASE_URL="postgres://postgres:synk@127.0.0.1:${port}/postgres" \
+        cargo test -p synk-link-tests --locked
+
 # Engine large-file test (multi-GB sparse file, release mode). Needs that much free
 # disk for the received copy; `SYNK_LARGE_TEST_GIB=1 just test-large` for 1 GiB.
 test-large:
@@ -84,6 +105,41 @@ build-android:
 # Run the terminal driver, e.g. `just cli` or `just cli --help`.
 cli *args:
     cargo run --quiet -p synk-cli -- {{args}}
+
+# --- Network test harness (tests/net; Docker + Python 3.11; see tests/net/README.md) ---
+
+# Build the harness image (Linux synk-cli + synk-server) from committed HEAD;
+# `just net-build worktree` for uncommitted changes, or any git revision.
+net-build src="head":
+    python3 tests/net/synknet.py build --src {{src}}
+
+# Prove the shaper enforces each profile (ping + iperf3 through the router).
+net-calibrate *args:
+    python3 tests/net/synknet.py calibrate {{args}}
+
+# CI smoke: lan and 4g × 8 MiB × direct and relayed, one run each (builds if needed).
+net-smoke *args:
+    python3 tests/net/synknet.py smoke --build {{args}}
+
+# Profile × payload × route matrix, medians of 3 runs (e.g. `--scale 1/16 --max-secs 20`).
+net-run *args:
+    python3 tests/net/synknet.py run {{args}}
+
+# Fault-injection cases 1-8 (e.g. `just net-faults --cases 2,3`).
+net-faults *args:
+    python3 tests/net/synknet.py faults {{args}}
+
+# Compare two results (directories or results.json); exits 1 on any regression.
+net-compare a b *args:
+    python3 tests/net/synknet.py compare {{a}} {{b}} {{args}}
+
+# Stop the harness topology.
+net-down:
+    python3 tests/net/synknet.py down
+
+# Remove everything the harness created: topology, volumes, images, build cache.
+net-clean:
+    python3 tests/net/synknet.py clean
 
 # Build the synk-server container image (deploy/Dockerfile; server only).
 deploy-build tag="synk-server:local":

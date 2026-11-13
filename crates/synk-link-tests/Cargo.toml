@@ -1,0 +1,25 @@
+[package]
+name = "synk-link-tests"
+description = "Engine ↔ server integration tests (task 22): real server, real PostgreSQL (Docker), engines over the server's relay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The library is the test harness (server in its own runtime, devices, TCP proxy);
+# the tests are in tests/. Without Docker (and without SYNK_TEST_DATABASE_URL) every
+# test prints SKIPPED and passes, unless SYNK_TEST_REQUIRE_DB=1 (`just test-link`).
+[dependencies]
+synk-core.workspace = true
+synk-proto.workspace = true
+synk-server = { path = "../../server" }
+tokio = { workspace = true, features = ["net"] }
+sqlx.workspace = true
+data-encoding.workspace = true
+rustls.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

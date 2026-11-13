@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 use super::receive::{self, InMsg};
 use super::send::{self, OutMsg};
 use super::{Inner, TransferError, lock};
+use crate::contacts::PeerStatus;
 use crate::events::{Route, TransferEvent};
 use crate::identity::check_peer_cert;
 use crate::net::{CloseCode, Conn, NetError, RecvHalf, SendHalf};
@@ -114,8 +115,14 @@ pub(crate) async fn session_for(
     if let Some(s) = live(inner, &peer) {
         return Ok(s);
     }
+    // Removed or blocked contacts are never dialled (task 22): their transfers end.
+    match inner.cfg.contacts.peer_status(&peer) {
+        PeerStatus::Contact => {}
+        PeerStatus::NotContact => return Err(TransferError::Refused(ErrorCode::NotContact)),
+        PeerStatus::KeyChanged => return Err(TransferError::Refused(ErrorCode::BadCertificate)),
+    }
     let addr =
-        inner.cfg.addresses.lookup(&peer).ok_or_else(|| {
+        inner.cfg.addresses.resolve(&peer).await.ok_or_else(|| {
             TransferError::Net(NetError::Connect("no address for contact".into()))
         })?;
     let conn = match tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr)).await {
@@ -138,6 +145,13 @@ fn wanted(inner: &Inner, peer: &DeviceKey) -> bool {
     inner.outgoing_with(peer).iter().any(|t| t.wants_session())
         || inner.incoming_with(peer).iter().any(|t| t.wants_session())
         || lock(&inner.tombstones).values().any(|t| t.peer == *peer)
+}
+
+/// [`want_session`] if anything waits for `peer` (a contact came online).
+pub(crate) fn want_session_if_needed(inner: &Arc<Inner>, peer: DeviceKey) {
+    if wanted(inner, &peer) {
+        want_session(inner, peer);
+    }
 }
 
 /// Makes sure a connection to `peer` is being established: starts the peer's reconnect
@@ -196,11 +210,14 @@ async fn reconnect(inner: Arc<Inner>, peer: DeviceKey) {
         }
         // Registered before sleeping, so a nudge during the dial is not lost.
         let nudged = inner.nudge.notified();
+        // The contact came online (server link): a wake-up during the dial is kept.
+        let peer_nudge = inner.peer_nudge(&peer);
         tokio::select! {
             () = tokio::time::sleep(jittered(delay)) => {
                 delay = (delay * 2).min(retry.reconnect_max);
             }
             () = nudged => delay = retry.reconnect_min,
+            () = peer_nudge.notified() => delay = retry.reconnect_min,
         }
     }
     lock(&inner.reconnecting).remove(&peer);
@@ -313,6 +330,9 @@ async fn establish(
                 .map_err(TransferError::Store)?;
         }
         lock(&inner.generations).insert(pinned, generation);
+        // A newer certificate learned from `Hello` (a rotation the server link has not
+        // reported yet) is kept by the contact policy.
+        inner.cfg.contacts.cert_verified(&peer_hello.cert);
         if !dialer {
             write_frame(&mut send, &ControlMessage::Hello(hello(inner))).await?;
         }

@@ -18,15 +18,18 @@
 //! Test fault injection ([`NetFaults`], test builds only): cut the connection when the
 //! bytes read by an endpoint cross chosen offsets.
 //!
-//! Timeouts are iroh 1.4.1's defaults: keep-alive every 5 s, a path is dropped after
-//! 15 s of silence and the connection after 30 s. A peer that vanished without closing
-//! (process kill, power loss) is therefore noticed within 15–30 s unless it reconnects
-//! first, which replaces the old connection at once (engine `session`).
+//! Transport settings come from [`TransportTuning`] (PROTOCOL §2 "Transport tuning"):
+//! keep-alive every 2 s, a silent path is dropped after 6 s and the connection after
+//! 8 s, so a peer that vanished without closing (process kill, power loss) is noticed
+//! within about 6–8 s unless it reconnects first, which replaces the old connection at
+//! once (engine `session`). noq never times out sooner than 3 × PTO, so slow,
+//! high-latency links (the `edge` profile) are not cut by these values. The selected
+//! path's statistics ([`Conn::path_sample`]) feed the engine's adaptive policy.
 //!
 //! Extension points: the server-backed address lookup (task 8) becomes an iroh
 //! `AddressLookup` built here from the engine's `AddressBook`, so reconnects can dial by
 //! id alone; `Endpoint::network_change` is exposed when the platform layer (task 17)
-//! reports connectivity changes; transport windows are tuned with numbers (task 5/19).
+//! reports connectivity changes.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -34,8 +37,8 @@ use std::time::Duration;
 
 use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, ConnectError, Connection, ConnectionError,
-    EndpointHooks, Incoming, PathEventStream, ReadError, ReadExactError, RecvStream, SendStream,
-    VarInt, WriteError, presets,
+    EndpointHooks, IdleTimeout, Incoming, PathEventStream, PathId, QuicTransportConfig, ReadError,
+    ReadExactError, RecvStream, SendStream, VarInt, WriteError, presets,
 };
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use n0_future::StreamExt;
@@ -171,23 +174,91 @@ impl EndpointHooks for ContactHooks {
         remote_addr: &'a EndpointAddr,
         _alpn: &'a [u8],
     ) -> BeforeConnectOutcome {
-        match self.contacts.pinned_device(&transport_key(&remote_addr.id)) {
+        let remote = transport_key(&remote_addr.id);
+        match self.contacts.check_transport(&remote).await {
             Some(_) => BeforeConnectOutcome::Accept,
             None => BeforeConnectOutcome::Reject,
         }
     }
 
     async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
-        match self
-            .contacts
-            .pinned_device(&transport_key(&conn.remote_id()))
-        {
+        // May ask the server on a miss (a contact that just rotated its keys).
+        let remote = transport_key(&conn.remote_id());
+        match self.contacts.check_transport(&remote).await {
             Some(_) => AfterHandshakeOutcome::accept(),
             None => AfterHandshakeOutcome::Reject {
                 error_code: VarInt::from_u32(CloseCode::NotContact as u32),
                 reason: b"not a contact".to_vec(),
             },
         }
+    }
+}
+
+/// QUIC transport settings of the endpoint (PROTOCOL §2 "Transport tuning").
+///
+/// Defaults are conservative and chosen for the network-testing profiles; task 19 tunes
+/// them with measurements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportTuning {
+    /// Keep-alive after this much silence on the connection and on each path. Must be
+    /// well below `path_idle`. 2 s: three keep-alives fit in `path_idle`, so a few lost
+    /// packets (5 % loss on `edge`) never end a healthy idle connection; costs one small
+    /// packet per 2 s only while nothing else is sent (iroh's default is 5 s).
+    pub keep_alive: Duration,
+    /// A path that received nothing for this long is abandoned; when it was the last
+    /// one the connection closes. 6 s (iroh: 15 s, its maximum). noq waits at least
+    /// 3 × PTO anyway, so a link whose round trip balloons is not cut early.
+    pub path_idle: Duration,
+    /// The connection closes after this long without receiving anything. 8 s (iroh:
+    /// 30 s); same 3 × PTO floor.
+    pub idle_timeout: Duration,
+    /// Flow-control credit per stream (one lane). 2 MiB: a lane's whole pipeline of the
+    /// largest default request (2 × 4 leaves) is on the wire without waiting for a
+    /// window update; above the bandwidth-delay product of every profile per lane.
+    pub stream_receive_window: u64,
+    /// Flow-control credit for the whole connection. 16 MiB: twice the in-flight cap of
+    /// a pull (32 leaves, 8 MiB) plus manifests, and a bound on what a peer can make
+    /// this side buffer (noq's default is unlimited).
+    pub receive_window: u64,
+    /// Bytes sent and not yet acknowledged, per connection. 16 MiB, matching the
+    /// receive window (noq's default is 10 MB).
+    pub send_window: u64,
+}
+
+impl Default for TransportTuning {
+    fn default() -> Self {
+        Self {
+            keep_alive: Duration::from_secs(2),
+            path_idle: Duration::from_secs(6),
+            idle_timeout: Duration::from_secs(8),
+            stream_receive_window: 2 << 20,
+            receive_window: 16 << 20,
+            send_window: 16 << 20,
+        }
+    }
+}
+
+impl TransportTuning {
+    /// The iroh transport configuration (iroh's multipath and NAT-traversal settings
+    /// kept).
+    fn quic_config(&self) -> Result<QuicTransportConfig, NetError> {
+        let bad = |what: &str| NetError::Bind(format!("transport tuning: {what} out of range"));
+        let idle = IdleTimeout::try_from(self.idle_timeout).map_err(|_| bad("idle_timeout"))?;
+        let stream =
+            VarInt::from_u64(self.stream_receive_window).map_err(|_| bad("stream window"))?;
+        let conn = VarInt::from_u64(self.receive_window).map_err(|_| bad("receive window"))?;
+        if self.keep_alive.is_zero() || self.keep_alive >= self.path_idle {
+            return Err(bad("keep_alive"));
+        }
+        Ok(QuicTransportConfig::builder()
+            .keep_alive_interval(self.keep_alive)
+            .default_path_keep_alive_interval(self.keep_alive)
+            .default_path_max_idle_timeout(self.path_idle)
+            .max_idle_timeout(Some(idle))
+            .stream_receive_window(stream)
+            .receive_window(conn)
+            .send_window(self.send_window)
+            .build())
     }
 }
 
@@ -200,6 +271,11 @@ pub(crate) struct NetConfig {
     pub relay_url: Option<String>,
     /// Contact check for the endpoint hooks.
     pub contacts: Arc<dyn ContactPolicy>,
+    /// QUIC transport settings.
+    pub transport: TransportTuning,
+    /// No IP transports: every path goes through the relay (task 22; a network where
+    /// direct UDP is blocked, and the relayed-route tests).
+    pub relay_only: bool,
     /// Test-only switches.
     #[cfg(test)]
     pub test: NetTestOptions,
@@ -283,6 +359,8 @@ impl NetTestOptions {
 #[derive(Debug, Clone)]
 pub struct Node {
     ep: Endpoint,
+    /// A relay URL was configured.
+    relay_configured: bool,
     #[cfg(test)]
     faults: Option<Arc<NetFaults>>,
 }
@@ -301,6 +379,7 @@ impl Node {
         let builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&cfg.secret.to_bytes()))
             .alpns(vec![ALPN.to_vec()])
+            .transport_config(cfg.transport.quic_config()?)
             .relay_mode(match &relay {
                 Some(url) => RelayMode::custom([url.clone()]),
                 None => RelayMode::Disabled,
@@ -308,6 +387,11 @@ impl Node {
             .hooks(ContactHooks {
                 contacts: cfg.contacts.clone(),
             });
+        let builder = if cfg.relay_only {
+            builder.clear_ip_transports()
+        } else {
+            builder
+        };
         #[cfg(test)]
         let faults = cfg.test.faults.clone();
         #[cfg(test)]
@@ -338,6 +422,7 @@ impl Node {
         }
         Ok(Self {
             ep,
+            relay_configured: relay.is_some(),
             #[cfg(test)]
             faults,
         })
@@ -509,6 +594,23 @@ impl Conn {
         }
     }
 
+    /// Statistics of the currently selected path, if any path is selected. The counters
+    /// are cumulative for that path; callers take differences between samples.
+    pub(crate) fn path_sample(&self) -> Option<PathSample> {
+        let paths = self.inner.paths();
+        let selected = paths.iter().find(|p| p.is_selected())?;
+        let stats = selected.stats();
+        Some(PathSample {
+            path: PathKey(selected.id()),
+            relayed: selected.is_relay(),
+            rtt: stats.rtt,
+            received_bytes: stats.udp_rx.bytes,
+            sent_packets: stats.sent_packets,
+            lost_packets: stats.lost_packets,
+            congestion_events: stats.congestion_events,
+        })
+    }
+
     /// Notifications of path changes (open, close, selection).
     pub(crate) fn path_changes(&self) -> PathChanges {
         PathChanges(self.inner.path_events())
@@ -518,6 +620,34 @@ impl Conn {
     pub(crate) fn is_dialer(&self) -> bool {
         matches!(self.inner.side(), iroh::endpoint::Side::Client)
     }
+}
+
+/// Identifies one path of a connection (opaque outside this module).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PathKey(PathId);
+
+/// What noq reports for the selected path (iroh 1.4.1 `Path::stats`, noq `PathStats`).
+///
+/// The packet counters are this side's: `lost_packets` counts packets *this* side sent
+/// that were declared lost. On the receiver of a transfer those are mostly requests and
+/// flow-control updates, so loss is seen in the reverse direction only (and assumed
+/// symmetric by the adaptive policy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PathSample {
+    /// Which path is selected.
+    pub path: PathKey,
+    /// The path goes through the relay.
+    pub relayed: bool,
+    /// Smoothed round-trip time estimate.
+    pub rtt: Duration,
+    /// UDP payload bytes received on this path so far.
+    pub received_bytes: u64,
+    /// Ack-eliciting packets sent on this path so far.
+    pub sent_packets: u64,
+    /// Of those, declared lost.
+    pub lost_packets: u64,
+    /// Congestion events so far.
+    pub congestion_events: u64,
 }
 
 /// Path change notifications for one connection.
@@ -602,6 +732,98 @@ impl RecvHalf {
             Err(ReadExactError::FinishedEarly(_)) => Err(NetError::Truncated),
             Err(ReadExactError::ReadError(e)) => Err(from_read_error(&e)),
         }
+    }
+}
+
+// --- Network status for the server link (task 22): presence publishing, relay state ---
+
+/// Connection state of the Synk relay for this endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayState {
+    /// No relay configured (direct paths only; the device is never "online" for the
+    /// server, which counts relay connections).
+    Disabled,
+    /// Connecting or reconnecting to the relay.
+    Connecting,
+    /// Connected: the device is online for its contacts and reachable through the relay.
+    Connected,
+    /// The relay refused this device, with the relay's reason. The Synk relay answers
+    /// "not a registered device" when the transport key is not the current key of a
+    /// registered device (not registered yet, rotated elsewhere, or released). iroh keeps
+    /// retrying with backoff; it will not succeed with the same key.
+    Refused(String),
+}
+
+/// What the server link needs to know about this endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetStatus {
+    /// The address to publish (`PUT /v1/presence`).
+    pub addr: PeerAddr,
+    /// The relay connection.
+    pub relay: RelayState,
+}
+
+/// Notifications of changes of [`NetStatus`] (addresses or relay connection).
+pub struct NetChanges {
+    addr: std::pin::Pin<Box<dyn n0_future::Stream<Item = ()> + Send>>,
+    relay: std::pin::Pin<Box<dyn n0_future::Stream<Item = ()> + Send>>,
+}
+
+impl std::fmt::Debug for NetChanges {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NetChanges")
+    }
+}
+
+impl NetChanges {
+    /// Waits for the next change; `false` once the endpoint is gone.
+    pub async fn changed(&mut self) -> bool {
+        tokio::select! {
+            a = self.addr.next() => a.is_some(),
+            r = self.relay.next() => r.is_some(),
+        }
+    }
+}
+
+impl Node {
+    /// Current address and relay connection.
+    pub(crate) fn status(&self) -> NetStatus {
+        use iroh::Watcher;
+        let relay = if !self.relay_configured {
+            RelayState::Disabled
+        } else {
+            let statuses = self.ep.home_relay_status().get();
+            if statuses.iter().any(|s| s.is_connected()) {
+                RelayState::Connected
+            } else if let Some(reason) = statuses.iter().find_map(|s| s.auth_denied_reason()) {
+                RelayState::Refused(reason.to_owned())
+            } else {
+                RelayState::Connecting
+            }
+        };
+        NetStatus {
+            addr: self.addr(),
+            relay,
+        }
+    }
+
+    /// Changes of [`Node::status`] from now on.
+    pub(crate) fn changes(&self) -> NetChanges {
+        use iroh::Watcher;
+        NetChanges {
+            addr: Box::pin(self.ep.watch_addr().stream_updates_only().map(|_| ())),
+            relay: Box::pin(
+                self.ep
+                    .home_relay_status()
+                    .stream_updates_only()
+                    .map(|_| ()),
+            ),
+        }
+    }
+
+    /// Tells iroh the network may have changed (Android connectivity callbacks, task 17).
+    pub(crate) async fn network_change(&self) {
+        self.ep.network_change().await;
     }
 }
 

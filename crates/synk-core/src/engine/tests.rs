@@ -691,3 +691,210 @@ async fn large_sparse_file_arrives_byte_identical() {
     }
     send_and_verify(&mut a, &mut b, &[path], None).await;
 }
+
+// ---- Compression (task 5) ----
+
+/// Log-like text: compresses several times over, every leaf different.
+fn write_log(dir: &Path, name: &str, size: u64, seed: u64) -> PathBuf {
+    let path = dir.join(name);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&path).expect("create"));
+    let mut x = seed | 1;
+    let mut written = 0u64;
+    while written < size {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let line = format!(
+            "2026-11-13T20:{:02}:{:02}Z INFO synk::engine transfer={:08x} leaf={} verified ok\n",
+            (x >> 8) % 60,
+            (x >> 16) % 60,
+            x >> 32,
+            x % 1000
+        );
+        let take = (size - written).min(line.len() as u64) as usize;
+        out.write_all(&line.as_bytes()[..take]).expect("write");
+        written += take as u64;
+    }
+    out.flush().expect("flush");
+    path
+}
+
+fn served(node: &Node) -> (u64, u64, u64) {
+    (
+        node.hooks.served_bytes.load(Ordering::SeqCst),
+        node.hooks.served_wire_bytes.load(Ordering::SeqCst),
+        node.hooks.served_zstd.load(Ordering::SeqCst),
+    )
+}
+
+/// The last `Compression` event among `events`.
+fn last_compression(events: &[TransferEvent]) -> Option<(u64, u64)> {
+    events.iter().rev().find_map(|e| match e {
+        TransferEvent::Compression {
+            raw_bytes,
+            wire_bytes,
+            ..
+        } => Some((*raw_bytes, *wire_bytes)),
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compressible_payload_shrinks_on_the_wire() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    let size = 12 * LEAF + 999;
+    let f = write_log(src.path(), "app.log", size, 7);
+    let id = a
+        .engine
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send");
+    let (s, sender_events) = a.until_terminal(id).await;
+    let (r, receiver_events) = b.until_terminal(id).await;
+    assert_eq!((s, r), (TransferState::Delivered, TransferState::Saved));
+    assert_eq!(
+        file_hash(&f),
+        file_hash(&saved_paths(&receiver_events)[0].1)
+    );
+    let (raw, wire, zstd) = served(&a);
+    assert_eq!(raw, size, "each leaf served once");
+    assert_eq!(zstd, 13, "every leaf went compressed");
+    assert!(wire * 2 < raw, "{wire} bytes on the wire for {raw}");
+    // Both sides report the savings for Transfer details.
+    let (r_raw, r_wire) = last_compression(&receiver_events).expect("receiver reports");
+    assert_eq!((r_raw, r_wire), (raw, wire));
+    let (s_raw, s_wire) = last_compression(&sender_events).expect("sender reports");
+    assert!(s_raw <= raw && s_wire <= wire && s_wire < s_raw);
+    b.assert_no_partials();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn incompressible_and_known_compressed_files_go_raw() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    // Random bytes: the sample does not shrink.
+    let random = write_file(src.path(), "random.bin", 6 * LEAF + 3, "random");
+    // Compressible content, but a known compressed type by name.
+    let named = write_log(src.path(), "holiday.JPG", 3 * LEAF, 1);
+    // Compressible content after PNG magic bytes, no extension.
+    let magic = src.path().join("image");
+    {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(std::fs::read(write_log(src.path(), "x", LEAF / 2, 2)).expect("read"));
+        std::fs::write(&magic, bytes).expect("write");
+    }
+    send_and_verify(&mut a, &mut b, &[random, named, magic], None).await;
+    let (raw, wire, zstd) = served(&a);
+    assert_eq!(zstd, 0, "nothing compressed");
+    assert_eq!(raw, wire);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mixed_files_and_per_leaf_fallback() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    let text = write_log(src.path(), "server.log", 6 * LEAF, 3);
+    let random = write_file(src.path(), "noise.bin", 4 * LEAF, "noise");
+    let video = write_log(src.path(), "clip.mp4", 2 * LEAF, 4);
+    // Three compressible leaves, then three random ones: the file compresses, the
+    // random leaves go raw.
+    let half = src.path().join("half.dat");
+    {
+        let mut bytes = std::fs::read(write_log(src.path(), "t", 3 * LEAF, 5)).expect("read");
+        bytes.extend(std::fs::read(write_file(src.path(), "r", 3 * LEAF, "r")).expect("read"));
+        std::fs::write(&half, bytes).expect("write");
+    }
+    send_and_verify(&mut a, &mut b, &[text, random, video, half], None).await;
+    let (raw, wire, zstd) = served(&a);
+    assert_eq!(raw, 18 * LEAF);
+    assert_eq!(zstd, 6 + 3, "the log and the text half of half.dat");
+    assert!(wire < raw - 4 * LEAF, "{wire} of {raw}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compression_off_on_the_receiver_sends_raw() {
+    let a = Node::start("a").await;
+    let (_, ib) = identity();
+    let mut b = Node::start_with("b", ib, |c| c.tuning.compression = false).await;
+    a.knows(&b);
+    b.knows(&a);
+    let mut a = a;
+    let src = TempDir::new("src");
+    let f = write_log(src.path(), "app.log", 4 * LEAF, 9);
+    send_and_verify(&mut a, &mut b, &[f], None).await;
+    assert_eq!(served(&a).2, 0);
+}
+
+/// Sends a compressible file whose leaf 2 the sender answers `times` with `fault`.
+/// Returns both nodes, the source (kept alive), and both terminal states.
+async fn malformed(
+    fault: send::WireFault,
+    times: u32,
+) -> (Node, Node, TempDir, PathBuf, TransferState, TransferState) {
+    let (mut a, mut b) = pair().await;
+    lock(&a.hooks.wire_faults).insert((0, 2), (fault, times));
+    let src = TempDir::new("src");
+    let f = write_log(src.path(), "app.log", 5 * LEAF + 10, 11);
+    let id = a
+        .engine
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send");
+    let (r, _) = b.until_terminal(id).await;
+    let (s, _) = a.until_terminal(id).await;
+    (a, b, src, f, r, s)
+}
+
+const FAULTS: [send::WireFault; 7] = [
+    send::WireFault::RawLenTooLarge,
+    send::WireFault::Inflates,
+    send::WireFault::Bomb,
+    send::WireFault::WireLenOverBound,
+    send::WireFault::Truncated,
+    send::WireFault::RawLabelledZstd,
+    send::WireFault::ZstdLabelledRaw,
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn malformed_frames_are_refused_and_requested_again() {
+    for fault in FAULTS {
+        let (a, b, _src, f, r, s) = malformed(fault, 2).await;
+        assert_eq!(r, TransferState::Saved, "{fault:?}");
+        assert_eq!(s, TransferState::Delivered, "{fault:?}");
+        assert_eq!(
+            file_hash(&f),
+            file_hash(&b.save.path().join("app.log")),
+            "{fault:?}"
+        );
+        // Leaf 2 was served three times: two bad frames, then the good one.
+        let log = lock(&a.hooks.served_log).clone();
+        assert_eq!(log.iter().filter(|l| **l == (0, 2)).count(), 3, "{fault:?}");
+        assert_eq!(
+            lock(&a.hooks.wire_faults).get(&(0, 2)).map(|f| f.1),
+            Some(0)
+        );
+        b.assert_no_partials();
+        a.store_drains().await;
+        b.store_drains().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistently_malformed_frames_fail_with_verification_failed() {
+    for fault in FAULTS {
+        let (a, b, _src, _f, r, s) = malformed(fault, u32::MAX).await;
+        let failed = TransferState::Failed(ErrorCode::VerificationFailed);
+        assert_eq!((r, s), (failed, failed), "{fault:?}");
+        assert!(
+            b.saved_names().is_empty(),
+            "{fault:?}: {:?}",
+            b.saved_names()
+        );
+        // Sent once and requested again three times.
+        let left = lock(&a.hooks.wire_faults).get(&(0, 2)).map(|f| f.1);
+        assert_eq!(left, Some(u32::MAX - 4), "{fault:?}");
+        a.store_drains().await;
+        b.store_drains().await;
+    }
+}

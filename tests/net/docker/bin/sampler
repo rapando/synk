@@ -1,0 +1,42 @@
+#!/bin/bash
+# Router-side byte counter sampler. Every INTERVAL seconds appends one line to OUT:
+#   "<unix time, µs> <tx bytes of IFACE1> <tx bytes of IFACE2> ..."
+# from /sys/class/net/<iface>/statistics/tx_bytes: what each egress interface actually
+# put on the wire after shaping. Runs until killed (sampler stop).
+#
+# usage: sampler start OUT INTERVAL IFACE...  |  sampler stop
+set -u
+pidfile=/run/sampler.pid
+case "${1:-}" in
+    start)
+        out="$2"
+        interval="$3"
+        shift 3
+        [ -f "$pidfile" ] && kill "$(cat "$pidfile")" 2>/dev/null
+        : > "$out"
+        (
+            files=()
+            for i in "$@"; do files+=("/sys/class/net/$i/statistics/tx_bytes"); done
+            while :; do
+                line="$EPOCHREALTIME"
+                for f in "${files[@]}"; do
+                    read -r v < "$f" || v=0
+                    line+=" $v"
+                done
+                echo "$line" >> "$out"
+                sleep "$interval"
+            done
+        ) </dev/null >/dev/null 2>&1 &
+        echo $! > "$pidfile"
+        ;;
+    stop)
+        if [ -f "$pidfile" ]; then
+            kill "$(cat "$pidfile")" 2>/dev/null || true
+            rm -f "$pidfile"
+        fi
+        ;;
+    *)
+        echo "usage: sampler start OUT INTERVAL IFACE... | sampler stop" >&2
+        exit 2
+        ;;
+esac

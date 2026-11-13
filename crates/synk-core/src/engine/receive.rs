@@ -9,6 +9,13 @@
 //! file is re-hashed from disk, moved to its final name (never over an existing file),
 //! reported, and `Delivered` is sent.
 //!
+//! Requests are cut from queues of leaf ranges when a lane asks, so the plan of the
+//! adaptive policy (lanes, leaves per request, pipeline depth; engine `policy`) applies
+//! to the running pull: lanes are added or retire after their last request, and the
+//! next request has the new size. Leaves may arrive zstd-compressed (engine `compress`):
+//! a frame that is malformed or decodes to anything but the leaf is treated like a
+//! leaf that fails verification.
+//!
 //! What makes this survive a kill at any point (PROTOCOL §6):
 //!
 //! - **Reservation.** A leaf is requested only after the window containing it was
@@ -49,13 +56,15 @@ use synk_proto::peer::{
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use super::compress::{LeafDecoder, max_wire_len};
+use super::policy::{Plan, Policy, Sample};
 use super::send::verified_bytes;
 use super::session::{self, Session};
-use super::{AcceptDecision, Checkpointing, Inner, TransferError, Tuning, lock};
+use super::{AcceptDecision, Checkpointing, Inner, TransferError, lock};
 use crate::events::{Direction, FileSummary, PauseReason, TransferEvent, TransferState};
 use crate::files::{self, WriteQuota};
 use crate::names::{sanitize, unique_name};
-use crate::net::{Conn, RecvHalf};
+use crate::net::{Conn, PathSample, RecvHalf};
 use crate::store::{
     CancelRecord, IncomingFileState, IncomingRecord, IncomingState, ManifestRead, TransferStore,
 };
@@ -1134,9 +1143,22 @@ impl Task {
         let inner = self.inner.clone();
         let t = self.t.clone();
         let tuning = inner.cfg.tuning;
+        // Every pull (a new connection, maybe another network) starts the policy anew.
+        let mut policy = tuning
+            .adaptive
+            .then(|| Policy::new(tuning.max_in_flight_leaves));
+        let plan = match &policy {
+            Some(p) => p.plan(),
+            None => Plan {
+                lanes: tuning.lanes,
+                leaves_per_request: tuning.leaves_per_request,
+                depth: tuning.pipeline_depth,
+            }
+            .bounded(tuning.max_in_flight_leaves),
+        };
         let setup = async {
             recover_files(&inner, sh).await?;
-            fetch_manifests(&inner, sh, s.conn(), tuning).await?;
+            fetch_manifests(&inner, sh, s.conn(), plan.depth.max(2)).await?;
             persist(&inner, &t, sh, false).await
         };
         let ready = tokio::select! {
@@ -1146,29 +1168,34 @@ impl Task {
         if let Err(e) = ready {
             return PullEnd::Error(e);
         }
-        // No more lanes than requests to make; one at least, for leaves that the
-        // whole-file check sends back.
-        let lane_count = sh.start_pull(tuning).clamp(1, tuning.lanes.max(1));
+        sh.start_pull(plan);
+        #[cfg(test)]
+        lock(&inner.cfg.hooks.plans).push(plan);
+        // Lanes by index: lane `i` runs while `i` < the plan's lane count.
         let mut lanes = JoinSet::new();
-        for _ in 0..lane_count {
-            lanes.spawn(lane(
-                inner.clone(),
-                sh.clone(),
-                s.conn().clone(),
-                tuning.pipeline_depth.max(1),
-            ));
-        }
+        let mut running: HashSet<usize> = HashSet::new();
         let mut ticker = tokio::time::interval(sh.cfg.interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ticker.reset();
+        let mut adapt = tokio::time::interval(tuning.adapt_interval);
+        adapt.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        adapt.reset();
+        let mut meter = Meter::new(sh);
         let end = loop {
+            // As many lanes as the plan has and there are leaves to ask for (also for
+            // leaves the whole-file check sends back after the lanes ended).
+            for i in 0..sh.lanes_wanted() {
+                if running.insert(i) {
+                    lanes.spawn(lane(inner.clone(), sh.clone(), s.conn().clone(), i));
+                }
+            }
             if sh.all_done() {
                 break PullEnd::Complete;
             }
             if let Some(e) = sh.take_error() {
                 break PullEnd::Error(e);
             }
-            if lanes.is_empty() && (sh.stalled() || sh.has_ready()) {
+            if lanes.is_empty() && sh.stalled() {
                 // Cannot happen while the schedule is consistent; start the pull again
                 // rather than wait for ever.
                 let stalled = std::io::Error::other("pull ended with leaves missing");
@@ -1176,13 +1203,23 @@ impl Task {
             }
             tokio::select! {
                 Some(joined) = lanes.join_next(), if !lanes.is_empty() => match joined {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(i)) => {
+                        running.remove(&i);
+                    }
                     Ok(Err(e)) => break PullEnd::Error(e),
                     Err(e) => break PullEnd::Error(join_error(e)),
                 },
                 _ = ticker.tick() => {
                     if let Err(e) = persist(&inner, &t, sh, false).await {
                         break PullEnd::Error(e);
+                    }
+                }
+                _ = adapt.tick(), if policy.is_some() => {
+                    let sample = meter.sample(sh, s.conn());
+                    if let Some(plan) = policy.as_mut().and_then(|p| p.observe(&sample)) {
+                        sh.set_plan(plan);
+                        #[cfg(test)]
+                        lock(&inner.cfg.hooks.plans).push(plan);
                     }
                 }
                 () = sh.maint.notified() => {
@@ -1408,6 +1445,143 @@ enum Next {
     Batch(Vec<LeafRange>),
     Wait,
     Done,
+    /// The plan has fewer lanes now: finish what is in flight, then end.
+    Retire,
+}
+
+/// Leaf ranges waiting to be requested, and how many leaves they hold.
+#[derive(Debug, Default)]
+struct LeafQueue {
+    ranges: VecDeque<LeafRange>,
+    leaves: u64,
+}
+
+impl LeafQueue {
+    fn from_ranges(ranges: impl IntoIterator<Item = (u32, Range<u64>)>) -> Self {
+        let mut q = Self::default();
+        for (file_index, r) in ranges {
+            q.push_back(LeafRange {
+                file_index,
+                start: r.start,
+                end: r.end,
+            });
+        }
+        q
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    fn push_back(&mut self, r: LeafRange) {
+        if r.start < r.end {
+            self.leaves += r.end - r.start;
+            self.ranges.push_back(r);
+        }
+    }
+
+    fn push_front(&mut self, r: LeafRange) {
+        if r.start < r.end {
+            self.leaves += r.end - r.start;
+            self.ranges.push_front(r);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.ranges.clear();
+        self.leaves = 0;
+    }
+
+    /// Cuts the next request from the front: whole leaves worth at most `budget` bytes
+    /// (one leaf at least), at most [`MAX_LEAVES_PER_LEAF_REQUEST`] leaves and
+    /// [`MAX_ITEMS_PER_LEAF_REQUEST`] items. Items may span files, so many small files
+    /// share one request.
+    fn take_batch(&mut self, files: &[PullFile], budget: u64) -> Vec<LeafRange> {
+        let mut out: Vec<LeafRange> = Vec::new();
+        let (mut leaves, mut bytes) = (0u64, 0u64);
+        while leaves < MAX_LEAVES_PER_LEAF_REQUEST {
+            let Some(front) = self.ranges.front_mut() else {
+                break;
+            };
+            let layout = &files[front.file_index as usize].layout;
+            let len = layout
+                .leaf_len(front.start)
+                .unwrap_or_else(|| layout.leaf_size());
+            if leaves > 0 && bytes + len > budget {
+                break;
+            }
+            let items = out.len();
+            match out.last_mut() {
+                Some(last) if last.file_index == front.file_index && last.end == front.start => {
+                    last.end += 1;
+                }
+                _ if items == MAX_ITEMS_PER_LEAF_REQUEST => break,
+                _ => out.push(LeafRange {
+                    file_index: front.file_index,
+                    start: front.start,
+                    end: front.start + 1,
+                }),
+            }
+            leaves += 1;
+            bytes += len;
+            self.leaves -= 1;
+            front.start += 1;
+            if front.start >= front.end {
+                self.ranges.pop_front();
+            }
+        }
+        out
+    }
+
+    /// Takes ranges from the front until they hold at least `bytes` (the last range is
+    /// split there).
+    fn take_window(&mut self, files: &[PullFile], bytes: u64) -> Vec<LeafRange> {
+        let mut out = Vec::new();
+        let mut taken = 0u64;
+        while taken < bytes {
+            let Some(front) = self.ranges.front_mut() else {
+                break;
+            };
+            let layout = &files[front.file_index as usize].layout;
+            let span = |start: u64, end: u64| match (
+                layout.leaf_range(start),
+                end.checked_sub(1).and_then(|l| layout.leaf_range(l)),
+            ) {
+                (Some(first), Some(last)) if start < end => last.end - first.start,
+                _ => 0,
+            };
+            let whole = span(front.start, front.end);
+            let count = if taken + whole <= bytes {
+                front.end - front.start
+            } else {
+                (bytes - taken)
+                    .div_ceil(layout.leaf_size())
+                    .clamp(1, front.end - front.start)
+            };
+            let part = LeafRange {
+                file_index: front.file_index,
+                start: front.start,
+                end: front.start + count,
+            };
+            taken += span(part.start, part.end);
+            self.leaves -= count;
+            front.start += count;
+            if front.start >= front.end {
+                self.ranges.pop_front();
+            }
+            out.push(part);
+        }
+        out
+    }
+}
+
+fn leaves_in(ranges: &[LeafRange]) -> u64 {
+    ranges.iter().map(|r| r.end.saturating_sub(r.start)).sum()
+}
+
+/// Reserve more when fewer leaves than this are ready: two plans' worth in flight.
+fn low_water(plan: Plan) -> u64 {
+    (2 * plan.in_flight()).max(4)
 }
 
 /// One file's progress.
@@ -1436,15 +1610,20 @@ impl FileSched {
 /// finisher.
 #[derive(Debug, Default)]
 struct Sched {
-    /// Requests whose leaves are all reserved: lanes take these.
-    ready: VecDeque<Vec<LeafRange>>,
-    /// Requests waiting for their window to be reserved.
-    pending: VecDeque<Vec<LeafRange>>,
+    /// Reserved leaves: lanes cut their requests from these.
+    ready: LeafQueue,
+    /// Leaves waiting for their window to be reserved.
+    pending: LeafQueue,
     /// Requests sent and not yet fully handled.
     inflight: usize,
-    /// Requests taken out of `pending` by a checkpoint that is still writing their
+    /// Leaves taken out of `pending` by a checkpoint that is still writing their
     /// reservation; they reach `ready` when it is durable.
-    staging: usize,
+    staging: u64,
+    /// Lanes, request size, and depth of the running pull.
+    plan: Plan,
+    /// Raw bytes of leaves verified (this process), and their bytes on the wire.
+    raw_total: u64,
+    wire_total: u64,
     files: Vec<FileSched>,
     /// Partial files written since the last `fdatasync`.
     touched: HashSet<u32>,
@@ -1461,8 +1640,8 @@ struct Sched {
     paused: bool,
     /// A pull is running (the queues are meaningful).
     pulling: bool,
-    /// Reserve more when fewer requests than this are ready.
-    low_water: usize,
+    /// Reserve more when fewer leaves than this are ready.
+    low_water: u64,
     /// The transfer ended: the finisher must not save anything more.
     stopped: bool,
 }
@@ -1488,7 +1667,7 @@ impl Sched {
     }
 
     fn needs_reservation(&self) -> bool {
-        self.pulling && !self.pending.is_empty() && self.ready.len() < self.low_water
+        self.pulling && !self.pending.is_empty() && self.ready.leaves < self.low_water
     }
 }
 
@@ -1503,6 +1682,8 @@ struct Durable {
     /// Files changed since the last `Progress` message.
     unsent: HashSet<u32>,
     last_message: Option<Instant>,
+    /// Raw and wire bytes last reported in a `Compression` event.
+    wire_reported: (u64, u64),
 }
 
 /// State of one accepted transfer, shared by its task, lanes, and finisher.
@@ -1689,10 +1870,10 @@ impl Shared {
         }
     }
 
-    /// Builds the request queues for a new pull from what is still missing: leaves
+    /// Builds the leaf queues for a new pull from what is still missing: leaves
     /// already reserved can be requested at once, the rest wait for their window.
-    /// Returns the number of requests queued.
-    fn start_pull(&self, tuning: Tuning) -> usize {
+    /// Returns the number of leaves queued.
+    fn start_pull(&self, plan: Plan) -> u64 {
         let mut reserved_items = Vec::new();
         let mut other_items = Vec::new();
         let queued;
@@ -1712,13 +1893,14 @@ impl Shared {
                     other_items.push((i as u32, r.clone()));
                 }
             }
-            s.ready = batches(reserved_items, tuning.leaves_per_request);
-            s.pending = batches(other_items, tuning.leaves_per_request);
+            s.ready = LeafQueue::from_ranges(reserved_items);
+            s.pending = LeafQueue::from_ranges(other_items);
             s.inflight = 0;
             s.error = None;
             s.pulling = true;
-            s.low_water = (tuning.lanes.max(1) * tuning.pipeline_depth.max(1) * 2).max(4);
-            queued = s.ready.len() + s.pending.len();
+            s.plan = plan;
+            s.low_water = low_water(plan);
+            queued = s.ready.leaves + s.pending.leaves;
         }
         self.queue_complete();
         self.maint.notify_one();
@@ -1733,15 +1915,47 @@ impl Shared {
         s.inflight = 0;
     }
 
-    /// True when a lane could find nothing to do although requests are ready (they
-    /// were released after the last lane left).
-    fn has_ready(&self) -> bool {
-        !lock(&self.sched).ready.is_empty()
+    /// Applies a new plan to the running pull: the next requests have its size, lanes
+    /// beyond its count retire, and the reservation keeps two plans' worth ready.
+    fn set_plan(&self, plan: Plan) {
+        {
+            let mut s = lock(&self.sched);
+            s.plan = plan;
+            s.low_water = low_water(plan);
+        }
+        self.work.notify_waiters();
+        self.maint.notify_one();
     }
 
-    fn next(&self) -> Next {
+    /// Requests a lane keeps in flight.
+    fn depth(&self) -> usize {
+        lock(&self.sched).plan.depth.max(1)
+    }
+
+    /// Lanes the pull should have now: the plan's count, but no more than leaves left
+    /// to request, and none when nothing is left.
+    fn lanes_wanted(&self) -> usize {
+        let s = lock(&self.sched);
+        let queued = s.ready.leaves + s.pending.leaves;
+        usize::try_from(queued)
+            .unwrap_or(usize::MAX)
+            .min(s.plan.lanes.max(1))
+    }
+
+    /// Raw leaf bytes verified so far and requests in flight (for the policy).
+    fn meter(&self) -> (u64, usize) {
+        let s = lock(&self.sched);
+        (s.raw_total, s.inflight)
+    }
+
+    fn next(&self, lane: usize) -> Next {
         let mut s = lock(&self.sched);
-        if let Some(b) = s.ready.pop_front() {
+        if lane >= s.plan.lanes.max(1) {
+            return Next::Retire;
+        }
+        if !s.ready.is_empty() {
+            let budget = s.plan.leaves_per_request.max(1) << LEAF_LOG2_V1;
+            let b = s.ready.take_batch(&self.files, budget);
             s.inflight += 1;
             let low = s.needs_reservation();
             drop(s);
@@ -1769,15 +1983,18 @@ impl Shared {
         self.maint.notify_one();
     }
 
-    /// Records a verified, written leaf; hands its file to the finisher when it was the
-    /// last missing leaf.
-    fn leaf_ok(&self, fi: u32, index: u64, len: u64) {
+    /// Records a verified, written leaf (`wire` bytes on the network); hands its file
+    /// to the finisher when it was the last missing leaf.
+    fn leaf_ok(&self, fi: u32, index: u64, len: u64, wire: u64) {
         let (complete, checkpoint) = {
             let mut s = lock(&self.sched);
             let f = &mut s.files[fi as usize];
             if f.verified.contains(index) {
                 return;
             }
+            s.raw_total += len;
+            s.wire_total += wire;
+            let f = &mut s.files[fi as usize];
             f.verified.insert(index);
             f.missing = f.missing.saturating_sub(1);
             let complete = f.missing == 0 && !f.settled() && !f.finalizing;
@@ -1812,22 +2029,47 @@ impl Shared {
             if *n > MAX_REREQUESTS {
                 return Err(TransferError::Verification);
             }
-            let batch = vec![LeafRange {
+            let leaf = LeafRange {
                 file_index: fi,
                 start: index,
                 end: index + 1,
-            }];
+            };
             // Requested before, so normally reserved; otherwise it waits for a window.
             if s.files[fi as usize].reserved.contains(index) {
-                s.ready.push_back(batch);
+                s.ready.push_back(leaf);
             } else {
-                s.pending.push_front(batch);
+                s.pending.push_front(leaf);
             }
         }
         drop(s);
         self.work.notify_waiters();
         self.maint.notify_one();
         Ok(())
+    }
+
+    /// Puts back leaves that were requested but will not arrive on their lane (it was
+    /// given up), without counting an attempt; they are asked for first.
+    fn requeue_quiet(&self, ranges: Vec<LeafRange>) {
+        {
+            let mut s = lock(&self.sched);
+            if !s.pulling {
+                return;
+            }
+            for r in ranges.into_iter().rev() {
+                let reserved = (r.start..r.end).all(|i| {
+                    s.files
+                        .get(r.file_index as usize)
+                        .is_some_and(|f| f.reserved.contains(i))
+                });
+                if reserved {
+                    s.ready.push_front(r);
+                } else {
+                    s.pending.push_front(r);
+                }
+            }
+        }
+        self.work.notify_waiters();
+        self.maint.notify_one();
     }
 
     /// The whole-file check found bad leaves in a complete file: unverify and re-pull
@@ -1890,39 +2132,6 @@ impl Shared {
         }
         Ok(ok)
     }
-}
-
-/// Groups leaf ranges into requests of up to `per_request` leaves; small files share
-/// requests (items may span files).
-fn batches(
-    ranges: impl IntoIterator<Item = (u32, Range<u64>)>,
-    per_request: u64,
-) -> VecDeque<Vec<LeafRange>> {
-    let per_request = per_request.clamp(1, MAX_LEAVES_PER_LEAF_REQUEST);
-    let mut out = VecDeque::new();
-    let mut current: Vec<LeafRange> = Vec::new();
-    let mut in_current = 0;
-    for (file_index, range) in ranges {
-        let mut start = range.start;
-        while start < range.end {
-            let take = (per_request - in_current).min(range.end - start);
-            current.push(LeafRange {
-                file_index,
-                start,
-                end: start + take,
-            });
-            in_current += take;
-            start += take;
-            if in_current == per_request || current.len() == MAX_ITEMS_PER_LEAF_REQUEST {
-                out.push_back(std::mem::take(&mut current));
-                in_current = 0;
-            }
-        }
-    }
-    if !current.is_empty() {
-        out.push_back(current);
-    }
-    out
 }
 
 fn join_error(e: tokio::task::JoinError) -> TransferError {
@@ -2127,25 +2336,14 @@ async fn persist(
     let mut durable = sh.durable.lock().await;
     let (state, touched, staged, write) = {
         let mut s = lock(&sh.sched);
-        let mut staged: Vec<Vec<LeafRange>> = Vec::new();
-        if s.needs_reservation() {
-            let mut bytes = 0u64;
-            while bytes < sh.cfg.reserve_window {
-                let Some(batch) = s.pending.pop_front() else {
-                    break;
-                };
-                for item in &batch {
-                    let layout = &sh.files[item.file_index as usize].layout;
-                    bytes += (item.start..item.end)
-                        .filter_map(|i| layout.leaf_len(i))
-                        .sum::<u64>();
-                }
-                staged.push(batch);
-            }
-        }
-        s.staging += staged.len();
+        let staged: Vec<LeafRange> = if s.needs_reservation() {
+            s.pending.take_window(&sh.files, sh.cfg.reserve_window)
+        } else {
+            Vec::new()
+        };
+        s.staging += leaves_in(&staged);
         let mut state = s.state();
-        for item in staged.iter().flatten() {
+        for item in &staged {
             state.files[item.file_index as usize]
                 .reserved
                 .insert_range(item.start..item.end);
@@ -2182,10 +2380,10 @@ async fn persist(
             let mut s = lock(&sh.sched);
             s.touched.extend(touched);
             s.changed = true;
-            s.staging = s.staging.saturating_sub(staged.len());
+            s.staging = s.staging.saturating_sub(leaves_in(&staged));
             if s.pulling {
-                for batch in staged.into_iter().rev() {
-                    s.pending.push_front(batch);
+                for range in staged.into_iter().rev() {
+                    s.pending.push_front(range);
                 }
             }
             return Err(e);
@@ -2194,9 +2392,11 @@ async fn persist(
         for (f, written) in s.files.iter_mut().zip(&state.files) {
             f.reserved = written.reserved.clone();
         }
-        s.staging = s.staging.saturating_sub(staged.len());
+        s.staging = s.staging.saturating_sub(leaves_in(&staged));
         if s.pulling {
-            s.ready.extend(staged);
+            for range in staged {
+                s.ready.push_back(range);
+            }
         }
         drop(s);
         sh.work.notify_waiters();
@@ -2223,6 +2423,18 @@ async fn persist(
             id: sh.id,
             done,
             total: sh.total,
+        });
+    }
+    let wire = {
+        let s = lock(&sh.sched);
+        (s.raw_total, s.wire_total)
+    };
+    if wire != durable.wire_reported {
+        durable.wire_reported = wire;
+        inner.emit(TransferEvent::Compression {
+            id: sh.id,
+            raw_bytes: wire.0,
+            wire_bytes: wire.1,
         });
     }
     let due = force_message
@@ -2467,7 +2679,7 @@ async fn fetch_manifests(
     inner: &Arc<Inner>,
     sh: &Arc<Shared>,
     conn: &Conn,
-    tuning: Tuning,
+    depth: usize,
 ) -> Result<(), TransferError> {
     let mut need: Vec<usize> = {
         let s = lock(&sh.sched);
@@ -2501,7 +2713,7 @@ async fn fetch_manifests(
         let mut bad = Vec::new();
         let mut inflight = VecDeque::new();
         loop {
-            while inflight.len() < tuning.pipeline_depth.max(1) {
+            while inflight.len() < depth.max(1) {
                 let Some((i, start, end)) = jobs.pop_front() else {
                     break;
                 };
@@ -2572,70 +2784,140 @@ async fn fetch_manifests(
     Err(TransferError::Verification)
 }
 
-/// One lane: request batches (up to `depth` in flight), verify and write each leaf.
+/// One lane, number `index` of the pull: requests batches (up to the plan's depth in
+/// flight), verifies and writes each leaf. Ends when nothing is left to request or the
+/// plan has fewer lanes; returns its index.
+///
+/// A frame whose payload cannot be skipped safely (`wire_len` beyond any leaf's bound)
+/// costs the stream: its leaf counts as a failed attempt, everything else requested on
+/// it is put back, and the lane continues on a new stream.
 async fn lane(
     inner: Arc<Inner>,
     sh: Arc<Shared>,
     conn: Conn,
-    depth: usize,
-) -> Result<(), TransferError> {
+    index: usize,
+) -> Result<usize, TransferError> {
     // Counted as active until the lane is gone, so shutdown waits for its last write.
     let _active = inner.active.enter();
-    let (mut send, mut recv) = conn.open().await.map_err(TransferError::Net)?;
-    let mut inflight: VecDeque<Vec<LeafRange>> = VecDeque::new();
-    let mut buf = Vec::new();
+    let zstd = inner.cfg.tuning.compression;
+    let mut bufs = LaneBuffers::default();
     loop {
-        // Registered before looking at the schedule, so no wake-up is missed.
-        let notified = sh.work.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        let mut done = false;
-        while inflight.len() < depth {
-            match sh.next() {
-                Next::Batch(items) => {
-                    let req = LaneRequest::Leaves(LeafRequest {
-                        transfer_id: sh.id,
-                        items: items.clone(),
-                        // Compression arrives with task 5; leaves are sent raw.
-                        zstd: false,
-                    });
-                    write_frame(&mut send, &req).await?;
-                    inflight.push_back(items);
+        let (mut send, mut recv) = conn.open().await.map_err(TransferError::Net)?;
+        let mut inflight: VecDeque<Vec<LeafRange>> = VecDeque::new();
+        loop {
+            // Registered before looking at the schedule, so no wake-up is missed.
+            let notified = sh.work.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let mut done = false;
+            while inflight.len() < sh.depth() {
+                match sh.next(index) {
+                    Next::Batch(items) => {
+                        let req = LaneRequest::Leaves(LeafRequest {
+                            transfer_id: sh.id,
+                            items: items.clone(),
+                            zstd,
+                        });
+                        write_frame(&mut send, &req).await?;
+                        inflight.push_back(items);
+                    }
+                    Next::Wait => break,
+                    Next::Done | Next::Retire => {
+                        done = true;
+                        break;
+                    }
                 }
-                Next::Wait => break,
-                Next::Done => {
-                    done = true;
-                    break;
+            }
+            let Some(items) = inflight.pop_front() else {
+                if done {
+                    send.finish();
+                    return Ok(index);
+                }
+                notified.await;
+                continue;
+            };
+            let mut lost = None;
+            'items: for (n, item) in items.iter().enumerate() {
+                for leaf in item.start..item.end {
+                    let got = receive_leaf(
+                        &inner,
+                        &sh,
+                        &mut recv,
+                        item.file_index,
+                        leaf,
+                        zstd,
+                        &mut bufs,
+                    )
+                    .await?;
+                    if got == Received::Desync {
+                        // What this request still owed: the rest of this item and the
+                        // items after it.
+                        let mut rest = vec![LeafRange {
+                            file_index: item.file_index,
+                            start: leaf + 1,
+                            end: item.end,
+                        }];
+                        rest.extend(items[n + 1..].iter().cloned());
+                        lost = Some(rest);
+                        break 'items;
+                    }
                 }
             }
-        }
-        let Some(items) = inflight.pop_front() else {
-            if done {
-                break;
+            let Some(mut rest) = lost else {
+                sh.batch_done();
+                continue;
+            };
+            // Back in the queue before the requests count as done, so no lane takes
+            // the schedule for finished in between.
+            let abandoned = 1 + inflight.len();
+            rest.extend(inflight.drain(..).flatten());
+            rest.retain(|r| r.start < r.end);
+            sh.requeue_quiet(rest);
+            for _ in 0..abandoned {
+                sh.batch_done();
             }
-            notified.await;
-            continue;
-        };
-        for item in &items {
-            for index in item.start..item.end {
-                buf = receive_leaf(&inner, &sh, &mut recv, item.file_index, index, buf).await?;
-            }
+            break;
         }
-        sh.batch_done();
+        // Dropping the halves stops the stream; the sender's lane ends with it.
+        drop(send);
+        drop(recv);
     }
-    send.finish();
-    Ok(())
 }
 
-/// Reads one leaf frame, verifies it, and writes it (or queues it again).
+/// Buffers a lane reuses from leaf to leaf (one leaf each; created when first needed).
+#[derive(Debug, Default)]
+struct LaneBuffers {
+    /// Raw leaf.
+    raw: Vec<u8>,
+    /// Compressed payload.
+    wire: Vec<u8>,
+    decoder: Option<LeafDecoder>,
+}
+
+/// How one expected leaf frame went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Received {
+    /// Verified and written.
+    Ok,
+    /// Refused (bad encoding, does not decode, fails verification) and queued again;
+    /// the stream is still in step.
+    Rejected,
+    /// Refused without reading its payload: the stream cannot be used any more.
+    Desync,
+}
+
+/// Reads one leaf frame, decodes and verifies it, and writes it (or queues it again,
+/// counting an attempt). Only the frame's position (file and leaf) must be right for
+/// the stream to make sense; anything wrong with its lengths or payload is a bad leaf.
 async fn receive_leaf(
     inner: &Arc<Inner>,
     sh: &Arc<Shared>,
     recv: &mut RecvHalf,
     fi: u32,
     index: u64,
-    mut buf: Vec<u8>,
-) -> Result<Vec<u8>, TransferError> {
+    zstd: bool,
+    bufs: &mut LaneBuffers,
+) -> Result<Received, TransferError> {
     let h = read_lane_header(recv).await?;
     match h.kind {
         FrameKind::Leaf => {}
@@ -2648,34 +2930,152 @@ async fn receive_leaf(
     let len = layout
         .leaf_len(index)
         .ok_or_else(|| TransferError::Protocol("leaf out of range".into()))?;
-    if h.encoding != Encoding::Raw
-        || h.file_index != fi
-        || h.index != index
-        || u64::from(h.raw_len) != len
-        || h.wire_len != h.raw_len
-    {
+    if h.file_index != fi || h.index != index {
         return Err(TransferError::Protocol(format!(
             "unexpected leaf frame {h:?}"
         )));
     }
-    buf.resize(len as usize, 0);
-    recv.read_exact(&mut buf)
-        .await
-        .map_err(TransferError::Net)?;
+    // Never read more than the largest payload any leaf of this file may have.
+    if h.wire_len as usize > max_wire_len(layout.leaf_size() as usize) {
+        sh.requeue(fi, &[index])?;
+        return Ok(Received::Desync);
+    }
+    let wire_len = u64::from(h.wire_len);
+    let encoding_ok = match h.encoding {
+        Encoding::Raw => h.wire_len == h.raw_len,
+        Encoding::Zstd => zstd && h.wire_len as usize <= max_wire_len(len as usize),
+    };
+    if u64::from(h.raw_len) != len || !encoding_ok {
+        // Read past it (bounded above) and ask again.
+        bufs.wire.resize(h.wire_len as usize, 0);
+        recv.read_exact(&mut bufs.wire)
+            .await
+            .map_err(TransferError::Net)?;
+        sh.requeue(fi, &[index])?;
+        return Ok(Received::Rejected);
+    }
+    let compressed = h.encoding == Encoding::Zstd;
+    if compressed {
+        bufs.wire.resize(h.wire_len as usize, 0);
+        recv.read_exact(&mut bufs.wire)
+            .await
+            .map_err(TransferError::Net)?;
+    } else {
+        bufs.raw.resize(len as usize, 0);
+        recv.read_exact(&mut bufs.raw)
+            .await
+            .map_err(TransferError::Net)?;
+    }
+    let mut taken = std::mem::take(bufs);
     let sh2 = sh.clone();
-    let (buf, ok) = inner
+    let (back, ok) = inner
         .blocking(move || {
-            let ok = sh2.verify_and_write(fi, index, &buf);
-            (buf, ok)
+            let ok = decode_and_write(&sh2, fi, index, len, compressed, &mut taken);
+            (taken, ok)
         })
         .await
         .map_err(TransferError::Io)?;
+    *bufs = back;
     if ok? {
-        sh.leaf_ok(fi, index, len);
+        sh.leaf_ok(fi, index, len, wire_len);
+        Ok(Received::Ok)
     } else {
         sh.requeue(fi, &[index])?;
+        Ok(Received::Rejected)
     }
-    Ok(buf)
+}
+
+/// Decodes a compressed leaf into `bufs.raw` (exactly `len` bytes), verifies it, and
+/// writes it (blocking). `Ok(false)`: it does not decode or does not verify.
+fn decode_and_write(
+    sh: &Shared,
+    fi: u32,
+    index: u64,
+    len: u64,
+    compressed: bool,
+    bufs: &mut LaneBuffers,
+) -> Result<bool, TransferError> {
+    if compressed {
+        let decoder = match bufs.decoder.as_mut() {
+            Some(d) => d,
+            None => bufs
+                .decoder
+                .insert(LeafDecoder::new().map_err(TransferError::Io)?),
+        };
+        if decoder
+            .decode(&bufs.wire, len as usize, &mut bufs.raw)
+            .is_err()
+        {
+            return Ok(false);
+        }
+    }
+    sh.verify_and_write(fi, index, &bufs.raw)
+}
+
+/// Turns what the connection and the schedule report into policy samples.
+#[derive(Debug)]
+struct Meter {
+    at: Instant,
+    raw: u64,
+    path: Option<PathSample>,
+    busy: bool,
+    last_progress: Instant,
+}
+
+impl Meter {
+    fn new(sh: &Shared) -> Self {
+        let now = Instant::now();
+        Self {
+            at: now,
+            raw: sh.meter().0,
+            path: None,
+            busy: false,
+            last_progress: now,
+        }
+    }
+
+    fn sample(&mut self, sh: &Shared, conn: &Conn) -> Sample {
+        let now = Instant::now();
+        let (raw, inflight) = sh.meter();
+        let path = conn.path_sample();
+        let (path_bytes, sent, lost, changed) = match (self.path, path) {
+            (Some(old), Some(new)) if old.path == new.path => (
+                Some(new.received_bytes.saturating_sub(old.received_bytes)),
+                new.sent_packets.saturating_sub(old.sent_packets),
+                new.lost_packets.saturating_sub(old.lost_packets),
+                false,
+            ),
+            // The first sample of the pull, or another path was selected.
+            _ => (None, 0, 0, true),
+        };
+        let raw_bytes = raw.saturating_sub(self.raw);
+        let busy_now = inflight > 0;
+        // Keep-alives alone (a few bytes) are not progress.
+        if raw_bytes > 0 || path_bytes.is_some_and(|b| b >= 4096) || !busy_now {
+            self.last_progress = now;
+        }
+        let busy = busy_now && self.busy;
+        let sample = Sample {
+            elapsed: now.saturating_duration_since(self.at),
+            raw_bytes,
+            path_bytes,
+            rtt: path.map(|p| p.rtt),
+            sent_packets: sent,
+            lost_packets: lost,
+            busy,
+            quiet: if busy {
+                now.saturating_duration_since(self.last_progress)
+            } else {
+                Duration::ZERO
+            },
+            path_changed: changed,
+        };
+        self.at = now;
+        self.raw = raw;
+        self.path = path;
+        self.busy = busy_now;
+        sample
+    }
 }
 
 #[cfg(test)]
@@ -2686,43 +3086,103 @@ mod tests {
         LeafLayout::new(size, LEAF_LOG2_V1).expect("layout")
     }
 
+    fn pull_files(layouts: &[LeafLayout]) -> Vec<PullFile> {
+        layouts
+            .iter()
+            .map(|l| PullFile {
+                name: "f".into(),
+                layout: *l,
+                root: Hash([0; 32]),
+                manifest: Mutex::new(None),
+            })
+            .collect()
+    }
+
+    fn all(files: &[LeafLayout]) -> Vec<(u32, Range<u64>)> {
+        files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.leaf_count() > 0)
+            .map(|(fi, f)| (fi as u32, 0..f.leaf_count()))
+            .collect()
+    }
+
+    fn drain(q: &mut LeafQueue, files: &[PullFile], budget: u64) -> Vec<Vec<LeafRange>> {
+        let mut out = Vec::new();
+        while !q.is_empty() {
+            out.push(q.take_batch(files, budget));
+        }
+        assert_eq!(q.leaves, 0);
+        out
+    }
+
     #[test]
-    fn batches_cover_every_leaf_once_and_share_small_files() {
+    fn requests_cover_every_leaf_once_and_share_small_files() {
         let leaf = 1u64 << LEAF_LOG2_V1;
-        let files = [
+        let layouts = [
             layout(0),
             layout(1),
             layout(10 * leaf + 1),
             layout(5),
             layout(leaf),
         ];
-        let all = |files: &[LeafLayout]| -> Vec<(u32, Range<u64>)> {
-            files
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| f.leaf_count() > 0)
-                .map(|(fi, f)| (fi as u32, 0..f.leaf_count()))
-                .collect()
-        };
-        let b = batches(all(&files), 4);
+        let files = pull_files(&layouts);
+        let mut q = LeafQueue::from_ranges(all(&layouts));
+        assert_eq!(q.leaves, 1 + 11 + 1 + 1);
+        let b = drain(&mut q, &files, 4 * leaf);
         let mut seen: Vec<(u32, u64)> = Vec::new();
         for batch in &b {
-            let n: u64 = batch.iter().map(|r| r.end - r.start).sum();
-            assert!(n <= 4 && n > 0);
+            let leaves: u64 = batch.iter().map(|r| r.end - r.start).sum();
+            let bytes: u64 = batch
+                .iter()
+                .flat_map(|r| (r.start..r.end).map(move |i| (r.file_index, i)))
+                .map(|(fi, i)| layouts[fi as usize].leaf_len(i).expect("leaf"))
+                .sum();
+            assert!(leaves > 0 && bytes <= 4 * leaf, "{batch:?}");
             for r in batch {
                 seen.extend((r.start..r.end).map(|i| (r.file_index, i)));
             }
         }
-        let expected: Vec<(u32, u64)> = files
+        let expected: Vec<(u32, u64)> = layouts
             .iter()
             .enumerate()
             .flat_map(|(fi, f)| (0..f.leaf_count()).map(move |i| (fi as u32, i)))
             .collect();
         assert_eq!(seen, expected);
-        // File 1 (one leaf) and the first three leaves of file 2 share a request.
+        // File 1 (one byte) and the first three leaves of file 2 share a request.
         assert_eq!(b[0].len(), 2);
-        let many: Vec<LeafLayout> = (0..300).map(|_| layout(10)).collect();
-        assert_eq!(batches(all(&many), 4).len(), 75);
+        // Small files share requests by bytes: 300 files of 10 bytes need 5 requests of
+        // at most 64 leaves, not 75 of 4.
+        let tiny: Vec<LeafLayout> = (0..300).map(|_| layout(10)).collect();
+        let tiny_files = pull_files(&tiny);
+        let mut q = LeafQueue::from_ranges(all(&tiny));
+        let b = drain(&mut q, &tiny_files, 4 * leaf);
+        assert_eq!(b.len(), 5);
+        assert!(b.iter().all(|batch| batch.len() <= 64));
+        // One leaf per request: still one full leaf at most, never zero.
+        let mut q = LeafQueue::from_ranges(all(&layouts));
+        let b = drain(&mut q, &files, leaf);
+        assert!(b.iter().all(|batch| !batch.is_empty()));
+        assert_eq!(b.len(), 11 + 1 + 1, "{b:?}");
+    }
+
+    #[test]
+    fn reservation_windows_split_ranges() {
+        let leaf = 1u64 << LEAF_LOG2_V1;
+        let layouts = [layout(20 * leaf), layout(3), layout(5 * leaf + 7)];
+        let files = pull_files(&layouts);
+        let mut q = LeafQueue::from_ranges(all(&layouts));
+        let w = q.take_window(&files, 8 * leaf);
+        assert_eq!(leaves_in(&w), 8);
+        assert_eq!(q.leaves, 12 + 1 + 6);
+        let w = q.take_window(&files, 13 * leaf);
+        // The rest of file 0, file 1, and enough of file 2.
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert_eq!(leaves_in(&w), 12 + 1 + 1);
+        let w = q.take_window(&files, u64::MAX);
+        assert_eq!(leaves_in(&w), 5);
+        assert!(q.is_empty() && q.leaves == 0);
+        assert!(q.take_window(&files, leaf).is_empty());
     }
 
     #[test]

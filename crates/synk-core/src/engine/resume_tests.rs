@@ -103,6 +103,8 @@ struct Peer {
     patience: Duration,
     /// Checkpoint sizing other than the tests' default.
     checkpoint: Option<Checkpointing>,
+    /// Tuning other than the default.
+    tuning: Option<Tuning>,
     engine: Option<Engine>,
     events: Option<EventReceiver>,
 }
@@ -127,6 +129,7 @@ impl Peer {
             released: Arc::new(AtomicBool::new(false)),
             patience: WAIT,
             checkpoint: None,
+            tuning: None,
             engine: None,
             events: None,
         }
@@ -177,6 +180,9 @@ impl Peer {
         cfg.net_test.faults = Some(self.faults.clone());
         if let Some(policy) = &self.policy {
             cfg.accept_policy = policy.clone();
+        }
+        if let Some(tuning) = self.tuning {
+            cfg.tuning = tuning;
         }
         let (engine, events) = Engine::start(cfg).await.expect("engine starts");
         self.engine = Some(engine);
@@ -1943,4 +1949,157 @@ async fn large_sparse_file_resumes_after_each_side_is_killed() {
         "served {} of at most {allowed}",
         a.served_bytes()
     );
+}
+
+// ---- Compression and adaptive lanes with interruptions (task 5) ----
+
+/// Log-like text that compresses a few times over; every leaf differs.
+fn write_log(dir: &Path, name: &str, size: u64, seed: u64) -> PathBuf {
+    let path = dir.join(name);
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&path).expect("create"));
+    let mut x = seed | 1;
+    let mut written = 0u64;
+    while written < size {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let line = format!(
+            "2026-11-13T20:{:02}:{:02}Z WARN synk::net path={:08x} rtt_ms={} retrying\n",
+            (x >> 8) % 60,
+            (x >> 16) % 60,
+            x >> 32,
+            x % 900
+        );
+        let take = (size - written).min(line.len() as u64) as usize;
+        out.write_all(&line.as_bytes()[..take]).expect("write");
+        written += take as u64;
+    }
+    out.flush().expect("flush");
+    path
+}
+
+fn wire_served(peer: &Peer) -> (u64, u64) {
+    (
+        peer.hooks.served_wire_bytes.load(Ordering::SeqCst),
+        peer.hooks.served_zstd.load(Ordering::SeqCst),
+    )
+}
+
+/// Ten connection cuts in what the receiver reads, with every leaf compressed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compressed_transfer_survives_connection_drops() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    let size = 64 * LEAF + 777;
+    let f = write_log(src.path(), "app.log", size, 21);
+    // The receiver reads compressed bytes: cut early and often.
+    let cuts: Vec<u64> = (1..=10).map(|i| i * 150_000).collect();
+    b.faults.cut_at(cuts.clone());
+    let id = a
+        .engine()
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send");
+    let (received, receiver_events) = b.until_terminal(id).await;
+    let (sent, sender_events) = a.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "cuts at {cuts:?}");
+    assert_eq!(sent, TransferState::Delivered);
+    assert_eq!(b.faults.cuts_done(), 10);
+    assert_never_failed(&receiver_events);
+    assert_never_failed(&sender_events);
+    let (wire, zstd) = wire_served(&a);
+    assert!(zstd > 0 && wire < a.served_bytes() / 2, "{wire} {zstd}");
+    assert_delivered(&a, &b, &f, 10).await;
+}
+
+/// Kills of each side mid-transfer with compression on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn compressed_transfer_resumes_after_kills() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    let size = 48 * LEAF + 5;
+    let f = write_log(src.path(), "app.log", size, 33);
+    a.hold_after(12);
+    let id = a
+        .engine()
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send");
+    a.until_served(12).await;
+    b.until_progress(id, LEAF).await;
+    b.kill().await;
+    a.release_and_settle().await;
+    a.hold_after(30);
+    restart(&mut b, &a).await;
+    a.until_served(30).await;
+    a.kill().await;
+    a.release();
+    restart(&mut a, &b).await;
+    let (received, _) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved);
+    assert_eq!(a.until_terminal(id).await.0, TransferState::Delivered);
+    assert!(wire_served(&a).1 > 0, "compressed");
+    assert_delivered(&a, &b, &f, 2).await;
+}
+
+/// The policy changes the plan while a pull runs: it climbs on loopback, steps down
+/// when the sender becomes a slow link (one leaf per 500 ms), climbs again when it
+/// recovers; one connection drop on the way. The file arrives byte-identical within
+/// the re-sent bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tuning_follows_a_degraded_path_mid_pull() {
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    let tuning = Tuning {
+        adapt_interval: Duration::from_millis(100),
+        ..Tuning::default()
+    };
+    b.tuning = Some(tuning);
+    a.start().await;
+    b.start().await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let leaves = 400;
+    let f = write_file(src.path(), "data.bin", leaves * LEAF + 99, "adapt");
+    let id = a
+        .engine()
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send");
+    let plans = |b: &Peer| lock(&b.hooks.plans).clone();
+    // Fast first: the plan climbs above the start plan.
+    let high = |p: &policy::Plan| p.in_flight() >= 16;
+    let low = |p: &policy::Plan| p.leaves_per_request == 1 && p.in_flight() <= 4;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !plans(&b).iter().any(high) {
+        assert!(tokio::time::Instant::now() < deadline, "{:?}", plans(&b));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The path degrades.
+    *lock(&a.hooks.serve_delay) = Some(Duration::from_millis(500));
+    let mark = plans(&b).len();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !plans(&b)[mark..].iter().any(low) {
+        assert!(tokio::time::Instant::now() < deadline, "{:?}", plans(&b));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // A drop while degraded, then the path recovers.
+    a.engine().drop_connections();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    *lock(&a.hooks.serve_delay) = None;
+    let (received, events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved);
+    assert_never_failed(&events);
+    assert_eq!(a.until_terminal(id).await.0, TransferState::Delivered);
+    // Start plan, up, down, and up again.
+    let all = plans(&b);
+    let up = all.iter().position(high).expect("climbed");
+    let down = up + all[up..].iter().position(low).expect("lowered");
+    assert!(all[down..].iter().any(high), "climbed again: {all:?}");
+    assert!(
+        all.iter().all(|p| p.in_flight() <= IN_FLIGHT_LEAVES),
+        "{all:?}"
+    );
+    assert_delivered(&a, &b, &f, 1).await;
 }

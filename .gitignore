@@ -32,3 +32,7 @@ app/rust_builder/android/build/
 # Deployment: database dumps (deploy/scripts/backup-db.sh, local smoke test)
 /deploy/backups/
 /deploy/local/backups/
+# Network test harness: results, logs, and the last built image (tests/net)
+/tests/net/results/
+/tests/net/.state.json
+__pycache__/

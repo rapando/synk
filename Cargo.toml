@@ -5,6 +5,7 @@ members = [
     "crates/synk-core",
     "crates/synk-ffi",
     "crates/synk-cli",
+    "crates/synk-link-tests",
     "server",
 ]
 
@@ -33,6 +34,11 @@ iroh-base = { version = "=1.4.1", default-features = false, features = ["key"] }
 rcgen = "0.14.10"
 # WebSocket client for the server-event stream (synk-cli, server tests).
 tokio-tungstenite = "0.29.0"
+# Server link TLS roots (synk-core::link, task 22): Mozilla's roots compiled in (the
+# default: works on Android without platform set-up, as iroh's relay client does), or
+# the operating system's verifier (synk-cli, so a locally trusted CA works).
+webpki-roots = "1.0.12"
+rustls-platform-verifier = "0.7.1"
 
 # Wire encoding (synk-proto): CBOR for the peer protocol, JSON for the server API.
 serde = { version = "1.0.229", features = ["derive"] }
@@ -49,6 +55,9 @@ anyhow = "1.0.104"
 n0-future = "0.3.2"
 # Free-space check before accepting an offer (safe statvfs, no unsafe).
 rustix = { version = "1.1.6", features = ["fs"] }
+# Per-leaf compression (PROTOCOL §5). The reference C library through zstd-sys (built
+# with cc; cross-builds with the Android NDK). No legacy formats, no dictionary builder.
+zstd = { version = "0.14.4", default-features = false }
 
 # Server (task 6) and its clients. ring verifies identity signatures (synk-proto
 # `verify` feature) and does the server's hashing and randomness.
