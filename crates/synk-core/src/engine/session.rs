@@ -14,6 +14,7 @@
 //! re-sent on it; what each transfer then sends (`Offer`, `Resume`, `Delivered`) is in
 //! [`super::send`] and [`super::receive`].
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -161,6 +162,14 @@ pub(crate) async fn session_for(
 }
 
 /// Looks the peer up and dials it (QUIC/TLS handshake, no `Hello` yet).
+///
+/// A newer address of the peer that arrives during the dial (the server link's
+/// [`super::EngineControl::retry_peer`]: the contact came online, published other
+/// addresses, or rotated its key) replaces the address being dialled at once. A peer
+/// that comes online is first announced with its relay alone and publishes its direct
+/// addresses a moment later; a dial over a relay this device is not connected to yet
+/// cannot finish before the transport gives up (15 s), and the direct address would
+/// otherwise wait for that.
 async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError> {
     // Removed or blocked contacts are never dialled (task 22): their transfers end.
     match inner.cfg.contacts.peer_status(&peer) {
@@ -168,14 +177,55 @@ async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError
         PeerStatus::NotContact => return Err(TransferError::Refused(ErrorCode::NotContact)),
         PeerStatus::KeyChanged => return Err(TransferError::Refused(ErrorCode::BadCertificate)),
     }
-    let addr =
+    // Listening before the look-up, so no announcement falls in between.
+    let nudge = inner.peer_nudge(&peer);
+    let newer = nudge.notified();
+    tokio::pin!(newer);
+    newer.as_mut().enable();
+    let mut addr =
         inner.cfg.addresses.resolve(&peer).await.ok_or_else(|| {
             TransferError::Net(NetError::Connect("no address for contact".into()))
         })?;
-    match tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr)).await {
-        Ok(conn) => conn.map_err(TransferError::Net),
-        Err(_) => Err(TransferError::Net(NetError::Connect("timed out".into()))),
+    let mut woken = false;
+    let result = loop {
+        let next = {
+            let attempt = tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr));
+            tokio::pin!(attempt);
+            loop {
+                tokio::select! {
+                    r = &mut attempt => break ControlFlow::Break(r),
+                    () = &mut newer => {
+                        newer.set(nudge.notified());
+                        newer.as_mut().enable();
+                        woken = true;
+                        if let Some(latest) = inner.cfg.addresses.lookup(&peer)
+                            && latest != addr
+                        {
+                            break ControlFlow::Continue(latest);
+                        }
+                    }
+                }
+            }
+        };
+        match next {
+            ControlFlow::Break(r) => break r,
+            ControlFlow::Continue(latest) => {
+                tracing::debug!("the peer has a newer address; dialling that instead");
+                addr = latest;
+            }
+        }
+    };
+    let e = match result {
+        Ok(Ok(conn)) => return Ok(conn),
+        Ok(Err(e)) => e,
+        Err(_) => NetError::Connect("timed out".into()),
+    };
+    if woken {
+        // The reconnect loop retries at once after a wake-up during its dial; this dial
+        // took it, so it is handed on.
+        nudge.notify_one();
     }
+    Err(TransferError::Net(e))
 }
 
 /// This device lost an address while it was the accepting side of `old`. Only the
