@@ -59,6 +59,40 @@ jobs:
       - name: flutter analyze
         working-directory: app
         run: flutter analyze
-      - name: flutter test
+      # Goldens are made on macOS and text rasterises differently on Linux: they
+      # run in the macOS job below.
+      - name: flutter test (no goldens)
         working-directory: app
-        run: flutter test
+        run: flutter test --exclude-tags golden
+
+  goldens:
+    name: Flutter goldens (macOS)
+    # Same image as the macOS app build (build.yml). Goldens are made on the
+    # developer's Mac and compared exactly. If this runner's macOS anti-aliases
+    # glyphs differently, set SYNK_GOLDEN_TOLERANCE_PERCENT here (see
+    # app/test/flutter_test_config.dart) from the failure images rather than
+    # regenerating goldens on CI; keep it small: a different avatar letter is
+    # only 0.01% of that golden's pixels.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Fetch Dart packages
+        working-directory: app
+        run: flutter pub get
+      - name: flutter test (goldens)
+        working-directory: app
+        run: flutter test --tags golden
+      - name: Golden failure images
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: app/test/**/failures/
+          retention-days: 7
+          if-no-files-found: ignore
