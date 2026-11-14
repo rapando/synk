@@ -57,10 +57,12 @@ impl EngineControl {
     }
 
     /// Dials `peer` now if a transfer or a cancellation is waiting for it, instead of
-    /// waiting out the reconnect backoff (the contact came online).
+    /// waiting out the reconnect backoff (the contact came online, or has a new
+    /// address: a dial in progress switches to it).
     pub fn retry_peer(&self, peer: &DeviceKey) {
         if let Some(inner) = self.live() {
-            // `notify_one` keeps the wake-up when the loop is dialling right now.
+            // A dial in progress takes the wake-up (and the newer address); otherwise
+            // `notify_one` keeps it for the reconnect loop.
             inner.peer_nudge(peer).notify_one();
             session::want_session_if_needed(&inner, *peer);
         }

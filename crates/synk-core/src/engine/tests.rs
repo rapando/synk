@@ -1095,3 +1095,68 @@ async fn persistently_malformed_frames_fail_with_verification_failed() {
         b.store_drains().await;
     }
 }
+
+/// A contact that comes online is announced first at an address this device cannot
+/// reach yet (its relay, before this device's own relay connection is up) and a moment
+/// later with its direct addresses. The dial in progress switches to the newer address
+/// at once; before, it waited until the transport gave up on the first one (15 s
+/// connection idle), so a sender back online stayed unreached for that long (the held
+/// tampering test timed out in CI this way).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_newer_address_replaces_a_dial_in_progress() {
+    let mut a = Node::start("a").await;
+    let mut b = Node::start("b").await;
+    b.knows(&a);
+    // `a` first knows `b` at an address where nothing answers.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+    let unreachable = PeerAddr {
+        relay_url: None,
+        direct_addrs: vec![silent.local_addr().expect("addr").to_string()],
+        ..b.addr()
+    };
+    a.dir.insert(b.device, unreachable);
+    let src = TempDir::new("src");
+    let f = write_file(
+        src.path(),
+        "newer-address.bin",
+        3 * LEAF + 17,
+        "newer-address",
+    );
+    let id = a
+        .engine
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send accepted");
+    // The dial to the silent address is under way.
+    for _ in 0..200 {
+        if lock(&a.engine.inner.reconnecting).contains(&b.device) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(session::live_session(&a.engine.inner, &b.device).is_none());
+
+    // `b`'s reachable address is announced (the server link calls `retry_peer`).
+    let announced = std::time::Instant::now();
+    a.knows(&b);
+    a.engine.control().retry_peer(&b.device);
+    let (sent, sender_events) = a.until_terminal(id).await;
+    let took = announced.elapsed();
+    assert_eq!(sent, TransferState::Delivered, "sender: {sender_events:?}");
+    assert!(
+        took < Duration::from_secs(8),
+        "delivered {took:?} after the newer address (the old dial times out after 15 s)"
+    );
+    let (received, receiver_events) = b.until_terminal(id).await;
+    assert_eq!(
+        received,
+        TransferState::Saved,
+        "receiver: {receiver_events:?}"
+    );
+    let saved = saved_paths(&receiver_events);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(file_hash(&saved[0].1), file_hash(&f));
+    b.assert_no_partials();
+    drop(silent);
+}
