@@ -15,10 +15,17 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
 
+    <!-- Security review L6: no Auto Backup and no device-to-device transfer of
+         keys, engine state, or preferences. allowBackup="false" turns backup off
+         on Android 6-11 and stops cloud backup on 12+; dataExtractionRules also
+         excludes everything from device-to-device transfer on 12+, which some
+         devices still run despite allowBackup="false". -->
     <application
         android:label="Synk"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"

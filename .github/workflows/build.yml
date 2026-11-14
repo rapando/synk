@@ -18,6 +18,17 @@ on:
         description: "Git ref to build (a release tag); empty = the triggering commit"
         type: string
         default: ""
+    # Release signing for the APK (docs/RELEASING.md "Android signing"). All
+    # optional: without them the APK is debug-signed and the build log says so.
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
   workflow_dispatch:
 
 env:
@@ -147,8 +158,33 @@ jobs:
       - name: Fetch Dart packages
         working-directory: app
         run: flutter pub get
-      # Release APK is signed with the debug key (see build.gradle.kts);
-      # google-services.json is optional and absent in CI.
+      # With the four ANDROID_* secrets the APK is signed with the owner's
+      # release key (key.properties, read by build.gradle.kts); without them it
+      # is debug-signed with a warning. The keystore is written to the runner's
+      # temp dir and never uploaded. google-services.json is optional and
+      # absent in CI.
+      - name: Release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::warning::Android signing secrets not set; the APK is DEBUG-SIGNED (docs/RELEASING.md)."
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/synk-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          {
+            printf 'storeFile=%s\n' "$keystore"
+            printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } > app/android/key.properties
+          chmod 600 app/android/key.properties
+          echo "APK will be signed with the release key."
       - name: flutter build apk
         working-directory: app
         run: >-

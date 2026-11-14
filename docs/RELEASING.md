@@ -83,6 +83,53 @@ The next release PR then proposes exactly that version. Use it for the first 1.0
 or to correct a wrong bump. To fix the notes of an open release PR, edit its body or
 amend the commits' messages before merging.
 
+## Android signing
+
+Android only installs an update over an APK signed with the same key, and uninstalling
+deletes the Keystore device key and with it the identity (no recovery). So every APK
+given to testers must be signed with one long-lived release key (security review L7).
+
+`app/android/app/build.gradle.kts` signs release builds with the keystore named in
+`app/android/key.properties` when that file exists. Without it the release APK is
+signed with the machine's debug key and Gradle prints `WARNING: … the release APK is
+DEBUG-SIGNED`; such an APK cannot update one built on another machine or CI run.
+`key.properties`, `*.jks`, and `*.keystore` are git-ignored: never commit them.
+
+Create the key once and keep the keystore and passwords somewhere safe (a password
+manager); losing them means testers must uninstall and re-register:
+
+```
+keytool -genkeypair -v -keystore ~/synk-release.jks -storetype PKCS12 \
+  -keyalg RSA -keysize 4096 -validity 10000 -alias synk
+```
+
+Local release builds: create `app/android/key.properties` (`storeFile` is relative to
+`app/android`, or absolute):
+
+```
+storeFile=/Users/<you>/synk-release.jks
+storePassword=<store password>
+keyAlias=synk
+keyPassword=<key password>
+```
+
+With a PKCS12 keystore the key password is the store password.
+
+CI: add four repository secrets (Settings → Secrets and variables → Actions).
+`release.yml` passes them to `build.yml`, which writes the keystore and
+`key.properties` into the runner before `flutter build apk`. If any is missing the
+build still succeeds, debug-signed, with a warning annotation.
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | `base64 -i ~/synk-release.jks` (one line) |
+| `ANDROID_KEYSTORE_PASSWORD` | the store password |
+| `ANDROID_KEY_ALIAS` | `synk` (the `-alias` above) |
+| `ANDROID_KEY_PASSWORD` | the key password |
+
+Check a downloaded APK's signer with `apksigner verify --print-certs Synk-….apk`; the
+SHA-256 digest must match `keytool -list -v -keystore ~/synk-release.jks`.
+
 ## GitHub settings the owner must set
 
 - Settings → Actions → General → Workflow permissions: **Allow GitHub Actions to create

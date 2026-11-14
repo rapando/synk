@@ -6,6 +6,8 @@ target/
 !.env.example
 *.jks
 *.keystore
+# Android release signing (docs/RELEASING.md); never commit.
+key.properties
 *.p12
 *.mobileprovision
 app/build/

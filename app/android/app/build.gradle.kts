@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -11,6 +13,19 @@ plugins {
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
+
+// Release signing (security review L7; docs/RELEASING.md). The owner's keystore is
+// described by app/android/key.properties (git-ignored): storeFile (relative to
+// app/android or absolute), storePassword, keyAlias, keyPassword. Without it the
+// release APK is signed with the debug key, which cannot update an APK built on
+// another machine, so the build says so loudly.
+val keyPropertiesFile = rootProject.file("key.properties")
+val keyProperties: Properties? =
+    if (keyPropertiesFile.exists()) {
+        Properties().apply { keyPropertiesFile.inputStream().use { load(it) } }
+    } else {
+        null
+    }
 
 android {
     namespace = "dev.synk.synk"
@@ -37,11 +52,33 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (keyProperties != null) {
+            create("release") {
+                fun prop(name: String): String =
+                    keyProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+                        ?: throw GradleException("key.properties has no $name")
+                storeFile = rootProject.file(prop("storeFile"))
+                storePassword = prop("storePassword")
+                keyAlias = prop("keyAlias")
+                keyPassword = prop("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                if (keyProperties != null) {
+                    signingConfigs.getByName("release")
+                } else {
+                    logger.warn(
+                        "WARNING: app/android/key.properties not found; the release APK is " +
+                            "DEBUG-SIGNED and cannot update an install signed with another key " +
+                            "(docs/RELEASING.md).",
+                    )
+                    signingConfigs.getByName("debug")
+                }
         }
     }
 }
