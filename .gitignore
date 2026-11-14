@@ -42,3 +42,4 @@ __pycache__/
 /deploy/secrets/
 *service-account*.json
 app/android/app/google-services.json
+app/android/build/
