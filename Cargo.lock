@@ -4439,7 +4439,7 @@ dependencies = [
 
 [[package]]
 name = "synk-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -4453,7 +4453,7 @@ dependencies = [
 
 [[package]]
 name = "synk-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -4483,7 +4483,7 @@ dependencies = [
 
 [[package]]
 name = "synk-link-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -4501,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "synk-proto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ciborium",
  "data-encoding",
@@ -4513,7 +4513,7 @@ dependencies = [
 
 [[package]]
 name = "synk-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4543,7 +4543,7 @@ dependencies = [
 
 [[package]]
 name = "synk_ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flutter_rust_bridge",
  "synk-core",
