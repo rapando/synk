@@ -114,14 +114,18 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 | L6 | Android Auto Backup excludes engine data and keys | done (code complete) |
 | L7 | Release APK signed with an owner keystore when `key.properties` exists (debug key only as a labelled fallback) | done (code complete) |
 
-**Follow-up review (2026-11-15, `docs/SECURITY_REVIEW.md` "Follow-up review"):** all of M1, M2, and L1–L7 verified closed in code (M2 and the Docker server tests not run). L4's `--allow-plain-http` cannot be set by the app or the FFI, and release builds still refuse plain http. New findings: 0 critical, 0 high, 0 medium, 3 low, 5 info. Open:
+**Follow-up review (2026-11-15, `docs/SECURITY_REVIEW.md` "Follow-up review"):** all of M1, M2, and L1–L7 verified closed in code (M2 and the Docker server tests not run). L4's `--allow-plain-http` cannot be set by the app or the FFI, and release builds still refuse plain http. New findings: 0 critical, 0 high, 0 medium, 3 low, 5 info. Fixed on branch `fix/security-followups` (2026-11-15):
 
 | Item | Fix | Status |
 |---|---|---|
-| F-1 (low) | A dial refused by an endpoint that is not authenticated by the pinned certificate (a key only presence vouches for, `unexpected device`, a failed `Hello`) pauses and retries instead of failing every transfer with the contact and dropping its tombstones | open |
-| F-2 (low) | Android signing secrets in a protected GitHub Environment (`main` and `v*` tags); signing in a separate job, or key files deleted right after `flutter build apk`; third-party actions pinned by SHA; dev builds not signed with the release key | open (owner decision on dev-build signing) |
-| F-3 (low) | Rotation also revokes the session that made it, and always closes the device's event connections | open |
-| F-4–F-8 (info) | Monotonic in-memory generation floor; `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, and `net-smoke.yml`; presence address and relay URL filtering; public key stored in the macOS key record (F-7 needs no change) | open |
+| F-1 (low) | A dial refused by an endpoint that is not authenticated by the pinned certificate (a key only presence vouches for, `unexpected device`, a failed `Hello`, a close code or `Error` before `Hello` verified) pauses and retries instead of failing every transfer with the contact and dropping its tombstones; that address is not dialled again until the directory reports another (`session::screen_refusal`, `ContactPolicy::certifies`) | done; test `engine::tests::a_lying_presence_address_never_fails_or_forgets_a_send` |
+| F-2 (low) | Dev and manual builds get no signing secrets (debug-signed); release builds sign in `android-release` (`environment: release`); key files deleted in an `if: always()` step after `flutter build apk`; `Swatinem/rust-cache` and `subosito/flutter-action` pinned by SHA in the Android jobs | done in CI config; **owner:** move the four secrets into a protected `release` environment (`docs/RELEASING.md` "Android signing"; the first release run creates it unprotected). Not run on GitHub yet |
+| F-3 (low) | Rotation revokes every session of the device, the caller's included, and always closes its event connections | done; `server/tests/api/certs.rs` updated (compiles; Docker suite not run: under 12 GiB free) |
+| F-4 (info) | Monotonic in-memory generation floor (`session::note_generation`) | done; test `engine::tests::the_cached_generation_floor_never_goes_down` |
+| F-5 (info) | `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, `net-smoke.yml` | done |
+| F-6 (info) | Presence address and relay URL filtering | accepted for v0.2 (see the review) |
+| F-7 (info) | Old-generation receipt refused | accepted (no change needed) |
+| F-8 (info) | macOS fallback key matched by tag only | accepted for v0.2 (see the review) |
 
 ## CI fixes (2026-11-14, first GitHub Actions runs)
 

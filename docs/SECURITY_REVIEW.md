@@ -347,6 +347,19 @@ Push (FCM sender, `push_tokens`, `SynkMessagingService`, headless start) has not
   - Signatures from a foreign key fail at the server, so the effect is denial of service, which deletion already allows.
   - Optional fix: store the public key (or `kSecAttrApplicationLabel`) in the record and match on it.
 
+### Status of the follow-up findings (2026-11-15, branch `fix/security-followups`)
+
+| ID | Status | What changed |
+|---|---|---|
+| F-1 | **Fixed** | `engine/session.rs` `screen_refusal`: a refusal on a dialled connection (close code 1 or 3, an `Error` before `Hello`, a failed `Hello` check, `unexpected device`, no common version, a malformed first frame) stays terminal only if the endpoint's transport key is the one the pinned certificate certifies (new `ContactPolicy::certifies`; `ServerDirectory` answers from the pinned certificate only, never from presence). Otherwise it is a lost connection: transfers Paused, tombstones kept, retries with backoff, and that address is not dialled again until the address book reports another one (`Inner::distrusted`). PROTOCOL §4.2. Test: `engine::tests::a_lying_presence_address_never_fails_or_forgets_a_send` (another contact's endpoint, an endpoint that answers `Hello` with its own certificate, and one that closes with "not a contact": the send and a cancellation survive each, the refused address is not redialled, and the send is Delivered byte-identical once the real address appears; it fails without the fix). |
+| F-2 | **Fixed in config; owner action open** | Dev builds and manual `build.yml` runs get no signing secrets and are debug-signed. Release builds (`sign: true`) run in the `android-release` job with `environment: release`. The keystore and `key.properties` are deleted in an `if: always()` step right after `flutter build apk`. The Android jobs pin `Swatinem/rust-cache` (v2.9.3) and `subosito/flutter-action` (v2.23.0) by commit SHA. Owner: move the secrets into the `release` environment and protect it (`docs/RELEASING.md` "Android signing"); GitHub creates it unprotected on first use. Signing in a separate `apksigner` job was not done. Not yet run on GitHub. |
+| F-3 | **Fixed** | `devices::rotate` deletes every session of the device in the rotation's transaction, and `POST /v1/certs` always closes the device's event connections with `SESSION_ENDED`. The client already dropped its session. PROTOCOL §3.3. Tests: `api::certs::rotation_revokes_every_session_of_the_device`, `rotation_closes_the_rotating_sessions_event_stream` (and the other rotation tests adjusted); compiled, Docker suite not run. |
+| F-4 | **Fixed** | `session::note_generation` keeps the maximum. Test: `engine::tests::the_cached_generation_floor_never_goes_down`. |
+| F-5 | **Fixed** | `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, and `net-smoke.yml`. |
+| F-6 | **Accepted for v0.2** | Only a connected contact can publish presence, and the effect is QUIC Initials (unanswered unless an iroh endpoint with that key listens there) and relay connections to a host the contact chose, at most about once per second. Peer traffic stays authenticated by the pinned certificate, and F-1 now keeps a lying address from ending transfers. Filtering needs care: LAN and private addresses are legitimate direct addresses, loopback is used by tests, and the relay URL check would have to match the client's own configured relay. Revisit with the presence work after v0.2. |
+| F-7 | **Accepted** | Safe as is: the file stays `unconfirmed` and completes on the receiver's direct `Delivered`. |
+| F-8 | **Accepted for v0.2** | Only reachable by a process running as the same user, and the effect is denial of service, which deleting the key already allows. Matching on the public key changes the Swift key plugin and needs testing on a real Mac (entitled and ad-hoc paths), which is not possible here. |
+
 ### First-review fixes verified
 
 | ID | Verdict | Evidence |
