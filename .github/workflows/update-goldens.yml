@@ -3,8 +3,12 @@ name: Update goldens
 # Goldens are generated on CI's macOS image and compared exactly there. Run this
 # workflow, download the `goldens` artifact, copy it into app/, and commit.
 # See docs/RELEASING.md ("Refreshing goldens").
+# Manual runs need this file on the default branch; until then (and from any
+# branch), pushing a branch named goldens/<anything> runs it too.
 on:
   workflow_dispatch:
+  push:
+    branches: ['goldens/**']
 
 env:
   FLUTTER_VERSION: "3.50.0"
