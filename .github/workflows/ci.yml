@@ -19,7 +19,15 @@ jobs:
   rust:
     name: Rust fmt, clippy, test
     runs-on: ubuntu-latest
+    env:
+      # No incremental artifacts: keeps target/ (and the rust-cache save) small.
+      CARGO_INCREMENTAL: "0"
     steps:
+      # The runner ran out of disk while rust-cache saved target/.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android
+          df -h /
       - uses: actions/checkout@v4
       # rustup reads rust-toolchain.toml and installs the pinned toolchain.
       - run: rustup show active-toolchain || rustup toolchain install
