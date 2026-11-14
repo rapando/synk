@@ -36,6 +36,20 @@ fn routes(d: &Device, id: synk_proto::ids::TransferId) -> Vec<Route> {
         .collect()
 }
 
+/// Waits until `a`'s presence view shows contact `b` online (`true`) or offline.
+/// A send to a contact the engine sees offline goes to the hold store at once, so
+/// tests about direct and relayed routes start once the receiver is seen online.
+async fn sees(a: &Device, b: &str, online: bool) {
+    let what = format!("{b} {}", if online { "online" } else { "offline" });
+    wait_until(&format!("{}: {what}", a.name), || {
+        a.link
+            .contact(b)
+            .is_some_and(|c| c.online == online)
+            .then_some(())
+    })
+    .await;
+}
+
 /// Sends `len` bytes from `a` to `b` by username and checks the copy.
 async fn send_and_check(
     a: &Device,
@@ -177,18 +191,25 @@ async fn send_by_username_goes_direct_and_relayed_through_the_servers_relay() {
         d.start_engine(EngineOpts::default()).await;
     }
     // No address was exchanged out of band: B is found through presence.
+    sees(&alice, "bob", true).await;
     let (_, r) = send_and_check(&alice, &bob, 3 * 256 * 1024 + 17, 1).await;
     assert!(r.contains(&Route::Direct), "direct route: {r:?}");
 
-    // Direct paths blocked on both sides: through the server's relay.
+    // Direct paths blocked on both sides: through the server's relay. The restart
+    // takes bob off the relay; the send starts once alice has seen him leave and
+    // come back (otherwise it may go to the hold store first, PROTOCOL §4.4).
     for d in [&mut alice, &mut bob] {
         d.stop_engine().await;
+    }
+    sees(&alice, "bob", false).await;
+    for d in [&mut alice, &mut bob] {
         d.start_engine(EngineOpts {
             relay_only: true,
             ..EngineOpts::default()
         })
         .await;
     }
+    sees(&alice, "bob", true).await;
     let (_, r) = send_and_check(&alice, &bob, 2 * 256 * 1024 + 3, 2).await;
     assert!(
         !r.is_empty() && r.iter().all(|r| *r == Route::Relayed),
