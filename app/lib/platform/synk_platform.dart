@@ -73,8 +73,10 @@ PickedFile? pickedFileFromMap(Object? raw) {
 }
 
 /// A command from outside the Flutter UI: the notification's or the menu-bar
-/// item's "Pause all".
-enum PlatformCommand { pauseAll }
+/// item's "Pause all"; [wake]: the Mac woke from sleep, or an Android push
+/// said a held file is waiting (task 18), so reconnect now and look for held
+/// files.
+enum PlatformCommand { pauseAll, wake }
 
 /// What the platform shows while sends run: the Android foreground-service
 /// notification, the macOS menu-bar item. [active] false stops the Android
@@ -270,6 +272,14 @@ abstract interface class SynkPlatform {
 
   /// macOS: a folder picker. Null when cancelled.
   Future<ChosenFolder?> chooseFolder();
+
+  /// Android: the FCM token for held-file wake-ups (task 18); null when push
+  /// is not set up in this build (no `google-services.json`) or unavailable.
+  /// A secret: never logged.
+  Future<String?> pushToken();
+
+  /// Android: a new FCM token after the platform rotated it.
+  Stream<String> get pushTokens;
 }
 
 /// [SynkPlatform] over the `synk/platform` method channel.
@@ -282,6 +292,7 @@ class ChannelSynkPlatform implements SynkPlatform {
   final MethodChannel _channel;
   final _entries = StreamController<PlatformEntry>.broadcast();
   final _commands = StreamController<PlatformCommand>.broadcast();
+  final _pushTokens = StreamController<String>.broadcast();
 
   Future<Object?> _onCall(MethodCall call) async {
     switch (call.method) {
@@ -289,9 +300,15 @@ class ChannelSynkPlatform implements SynkPlatform {
         final entry = PlatformEntry.fromMap(call.arguments);
         if (entry != null) _entries.add(entry);
       case 'command':
-        if (call.arguments == 'pauseAll') {
-          _commands.add(PlatformCommand.pauseAll);
+        switch (call.arguments) {
+          case 'pauseAll':
+            _commands.add(PlatformCommand.pauseAll);
+          case 'wake':
+            _commands.add(PlatformCommand.wake);
         }
+      case 'pushToken':
+        final token = call.arguments;
+        if (token is String && token.isNotEmpty) _pushTokens.add(token);
     }
     return null;
   }
@@ -390,6 +407,15 @@ class ChannelSynkPlatform implements SynkPlatform {
     if (path is! String || bookmark is! String) return null;
     return ChosenFolder(path: path, bookmark: bookmark);
   }
+
+  @override
+  Future<String?> pushToken() async {
+    final token = await _call<String>('pushToken');
+    return token == null || token.isEmpty ? null : token;
+  }
+
+  @override
+  Stream<String> get pushTokens => _pushTokens.stream;
 }
 
 /// The app's one platform handle. Tests override it with a fake.

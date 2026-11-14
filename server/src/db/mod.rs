@@ -2,13 +2,14 @@
 //! without a database; the integration tests in `server/tests/` run every query
 //! against a real PostgreSQL.
 //!
-//! One module per table group. Later tasks add `holds`, `push_tokens` beside these.
+//! One module per table group.
 
 pub mod challenges;
 pub mod contacts;
 pub mod devices;
 pub mod holds;
 pub mod invites;
+pub mod push_tokens;
 pub mod sessions;
 
 use std::time::Duration;

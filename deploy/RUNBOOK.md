@@ -204,6 +204,36 @@ block (§6). Every variable is explained in `.env.example`; server variables mat
 and ignored if set. `.env` contains secrets: never copy it into the repository,
 chat, or tickets.
 
+### 5a. Push (FCM, optional)
+
+Without it everything works, but an Android phone learns about a held file only when
+Synk is opened (or already running). With it, the server sends one high-priority FCM
+data message `{"t":"hold"}` (no names, ids, or sizes) to a receiver that has no open
+event connection when a hold for it is ready, at most once per 30 s per device
+(`SYNK_PUSH_MIN_INTERVAL_SECS`).
+
+1. Firebase console -> Add project (free Spark plan is enough; Analytics not needed).
+2. Add an Android app with package `dev.synk.synk`; download `google-services.json`
+   and give it to whoever builds the APK (it goes to `app/android/app/`, see
+   `app/README.md`; never commit it).
+3. Project settings -> Service accounts -> Generate new private key. Copy the JSON to
+   the VM, outside the repository:
+
+       vm$ mkdir -p /opt/synk/deploy/secrets/fcm
+       vm$ mv ~/service-account.json /opt/synk/deploy/secrets/fcm/service-account.json
+       vm$ sudo chown 10001 /opt/synk/deploy/secrets/fcm/service-account.json
+       vm$ chmod 600 /opt/synk/deploy/secrets/fcm/service-account.json
+
+4. In `.env`: `SYNK_FCM_PROJECT_ID=<project id>` and
+   `SYNK_FCM_CREDENTIALS_PATH=/run/synk/fcm/service-account.json`, then
+   `docker compose up -d synk-server`. The log says `push: FCM enabled`
+   (`push: not configured` means the variables are unset).
+5. The Firebase Cloud Messaging API (V1) must be enabled for the project (Project
+   settings -> Cloud Messaging; it is on by default for new projects).
+
+To turn push off again, unset both variables and restart. Rotate the key by generating
+a new one, replacing the file, restarting, then deleting the old key in the console.
+
 ## 6. Hold storage
 
 Choose one. Held files are always encrypted end to end; the server cannot read them.

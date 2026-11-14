@@ -162,8 +162,14 @@ class EngineLifecycle {
   /// After the app returns to the foreground.
   Future<void> resync() => _store.resync();
 
-  /// Connectivity changed (platform callback).
+  /// Connectivity changed (platform callback), or the device woke (macOS
+  /// wake from sleep, an Android push for a held file): reconnect now; the
+  /// link lists held files again on reconnect.
   Future<void> networkChanged() => _backend.networkChanged();
+
+  /// The platform push token (task 18). A secret: never logged.
+  Future<void> setPushToken(String platform, String token) =>
+      _backend.setPushToken(platform, token);
 
   /// Metered (mobile data) or not. The flag is read back from the engine.
   Future<void> setMetered(bool metered) async {

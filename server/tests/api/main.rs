@@ -14,5 +14,6 @@ mod jobs;
 mod live;
 mod login;
 mod presence;
+mod push;
 mod register;
 mod relay;

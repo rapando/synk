@@ -51,7 +51,10 @@ enum FileActionsChannel {
 /// - App Nap: a `ProcessInfo.beginActivity(.userInitiated)` while sends move;
 /// - security-scoped bookmarks: for files being sent (so a send resumes after a restart,
 ///   PROTOCOL §11 R4) and for a chosen save folder;
-/// - the real `~/Downloads` (the sandbox container has only a link to it).
+/// - the real `~/Downloads` (the sandbox container has only a link to it);
+/// - wake from sleep (task 18): `NSWorkspace.didWakeNotification` → the `wake` command, so
+///   the engine reconnects at once and lists held files (the Mac has no push; it learns
+///   about held files over its own connection while it runs in the menu bar).
 final class SynkPlatformChannel: NSObject {
   static let shared = SynkPlatformChannel()
 
@@ -77,7 +80,16 @@ final class SynkPlatformChannel: NSObject {
       self?.handle(call, result: result) ?? result(FlutterMethodNotImplemented)
     }
     self.channel = channel
+    if wakeObserver == nil {
+      wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.command("wake")
+      }
+    }
   }
+
+  private var wakeObserver: NSObjectProtocol?
 
   // MARK: entries and commands
 

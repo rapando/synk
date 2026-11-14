@@ -204,10 +204,10 @@ pub struct Released {
 }
 
 /// Releases every active device whose last login is before `cutoff`, and in the same
-/// transaction deletes their sessions, deletes every contact edge from or to them (so
-/// they are no longer anyone's contact, connected or waiting), and cancels their open
-/// invites. One statement per step, each idempotent, so it is safe to run on several
-/// instances at once. Returns the devices this call released.
+/// transaction deletes their sessions and push tokens, deletes every contact edge from
+/// or to them (so they are no longer anyone's contact, connected or waiting), and
+/// cancels their open invites. One statement per step, each idempotent, so it is safe
+/// to run on several instances at once. Returns the devices this call released.
 pub async fn release_inactive(
     db: &PgPool,
     cutoff: i64,
@@ -253,6 +253,11 @@ pub async fn release_inactive(
                 .collect();
         }
         sqlx::query("DELETE FROM sessions WHERE device_id = ANY($1)")
+            .bind(&ids)
+            .execute(&mut *tx)
+            .await?;
+        // Task 18: a released device is never woken again.
+        sqlx::query("DELETE FROM push_tokens WHERE device_id = ANY($1)")
             .bind(&ids)
             .execute(&mut *tx)
             .await?;

@@ -23,8 +23,8 @@ use synk_proto::api::{
     ChallengeResponse, ContactList, CreateHoldRequest, CreateInviteResponse, HoldList, HoldStatus,
     InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest, LoginRequest,
     OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse, PublishPresenceRequest,
-    RegisterChallengeRequest, RegisterRequest, RemoveContactRequest, RotateCertRequest,
-    ServerEvent, SessionResponse, paths,
+    PushTokenRequest, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
+    RotateCertRequest, ServerEvent, SessionResponse, paths,
 };
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::{HoldId, InviteId, InviteToken, SessionToken};
@@ -584,6 +584,26 @@ impl ServerClient {
         );
         let m = reqwest::Method::GET;
         self.json::<(), _>(m, &path, None, Some(session), Repeat::Safe)
+            .await
+    }
+
+    // --- push (PROTOCOL §8.2 "Push", task 18) ---
+
+    /// `PUT /v1/push-token` → 204 (replaces the device's token; idempotent).
+    pub async fn put_push_token(
+        &self,
+        session: &SessionToken,
+        req: &PushTokenRequest,
+    ) -> Result<(), ApiCallError> {
+        let m = reqwest::Method::PUT;
+        self.no_content(m, paths::PUSH_TOKEN, Some(req), Some(session), Repeat::Safe)
+            .await
+    }
+
+    /// `DELETE /v1/push-token` → 204 (idempotent).
+    pub async fn delete_push_token(&self, session: &SessionToken) -> Result<(), ApiCallError> {
+        let m = reqwest::Method::DELETE;
+        self.no_content::<()>(m, paths::PUSH_TOKEN, None, Some(session), Repeat::Safe)
             .await
     }
 

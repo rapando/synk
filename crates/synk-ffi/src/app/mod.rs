@@ -36,6 +36,7 @@ use synk_core::{
     SignError, SoftwareDeviceSigner, TransferEvent,
 };
 use synk_proto::FromBase64;
+use synk_proto::api::PushPlatform;
 use synk_proto::ids::{InviteId, TransferId};
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -132,6 +133,9 @@ pub(crate) struct App {
     invalidated: AtomicBool,
     retrying: AtomicBool,
     stop: watch::Sender<bool>,
+    /// The platform push token (task 18; a secret, never logged), sent to the server
+    /// when set and again after a registration.
+    push_token: Mutex<Option<(PushPlatform, String)>>,
 }
 
 impl std::fmt::Debug for App {
@@ -282,6 +286,7 @@ impl App {
             invalidated: AtomicBool::new(false),
             retrying: AtomicBool::new(false),
             stop: watch::channel(false).0,
+            push_token: Mutex::new(None),
         });
         tokio::spawn(pump(app.clone(), rx));
         let opened = {
@@ -683,9 +688,59 @@ impl App {
         }
         self.invalidated.store(false, Ordering::SeqCst);
         self.refresh_identity();
+        // A push token set before registering goes to the server now (task 18).
+        self.send_push_token(&link).await;
         // Registered even if the engine cannot start yet (it retries).
         let _ = self.start_engine().await;
         Ok(self.model().identity().clone())
+    }
+
+    /// Sends the stored push token, if any (best effort; logged without the token).
+    async fn send_push_token(&self, link: &ServerLink) {
+        let token = lock(&self.push_token).clone();
+        if let Some((platform, token)) = token
+            && let Err(e) = link.set_push_token(platform, &token).await
+        {
+            tracing::warn!(error = %e, "push token not registered");
+        }
+    }
+
+    /// Task 18: the platform's push token. Stored, and registered with the server now
+    /// if this device is registered (otherwise right after it registers). The app calls
+    /// this at every start and whenever the platform rotates the token.
+    pub(crate) async fn set_push_token(
+        &self,
+        platform: String,
+        token: String,
+    ) -> Result<(), SynkError> {
+        self.check()?;
+        let platform = match platform.as_str() {
+            "android_fcm" => PushPlatform::AndroidFcm,
+            _ => {
+                return Err(SynkError::new(C::InvalidArgument, "unknown push platform"));
+            }
+        };
+        if token.is_empty() || token.len() > 4096 || !token.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(SynkError::new(C::InvalidArgument, "not a push token"));
+        }
+        *lock(&self.push_token) = Some((platform, token.clone()));
+        let Some(link) = self.link().filter(|l| l.keys().is_registered()) else {
+            return Ok(());
+        };
+        link.set_push_token(platform, &token)
+            .await
+            .map_err(|e| link_err(&e))
+    }
+
+    /// Task 18: forget the push token here and on the server (push turned off, or the
+    /// platform deleted the token).
+    pub(crate) async fn clear_push_token(&self) -> Result<(), SynkError> {
+        self.check()?;
+        *lock(&self.push_token) = None;
+        let Some(link) = self.link().filter(|l| l.keys().is_registered()) else {
+            return Ok(());
+        };
+        link.clear_push_token().await.map_err(|e| link_err(&e))
     }
 
     pub(crate) async fn login(&self) -> Result<(), SynkError> {
@@ -698,6 +753,12 @@ impl App {
     pub(crate) async fn wipe_identity(&self) -> Result<IdentityStatus, SynkError> {
         self.check()?;
         let _l = self.lifecycle.lock().await;
+        // The old device must not be woken for this phone any more (best effort, short:
+        // the server also drops the token when the new identity registers it).
+        let had_token = lock(&self.push_token).is_some();
+        if had_token && let Some(link) = self.link().filter(|l| l.keys().is_registered()) {
+            let _ = tokio::time::timeout(Duration::from_secs(5), link.clear_push_token()).await;
+        }
         self.reset_identity(false).await;
         Ok(self.model().identity().clone())
     }

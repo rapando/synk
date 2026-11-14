@@ -18,6 +18,7 @@
 //!   object storage (S3-compatible or local directory).
 //! - [`relay`], [`presence`], [`events`]: the in-process iroh relay with device-key
 //!   access, presence, and the server-event bus (task 8).
+//! - [`push`]: push tokens and the held-file wake-up (task 18).
 
 pub mod auth;
 pub mod client_ip;
@@ -30,6 +31,7 @@ pub mod events;
 pub mod holds;
 pub mod jobs;
 pub mod presence;
+pub mod push;
 pub mod rate_limit;
 pub mod relay;
 pub mod routes;

@@ -1,5 +1,4 @@
-//! HTTP routes (PROTOCOL §8.2). One module per area; later tasks add `presence`,
-//! `events`, `holds`, `push` and register them in [`router`].
+//! HTTP routes (PROTOCOL §8.2). One module per area, registered in [`router`].
 
 mod certs;
 mod contacts;
@@ -9,6 +8,7 @@ mod holds;
 mod invites;
 mod login;
 mod presence;
+mod push;
 mod register;
 
 use std::time::Instant;
@@ -57,6 +57,8 @@ pub fn router(state: AppState) -> Router {
         .route(paths::PRESENCE, put(presence::publish))
         .route(paths::CONTACT_PRESENCE, get(presence::get))
         .route(paths::EVENTS, get(events::connect))
+        // Push tokens (task 18).
+        .route(paths::PUSH_TOKEN, put(push::put).delete(push::delete))
         .route_layer(from_fn(require_protocol_header))
         .route_layer(from_fn(log_request));
     let ops = Router::new()

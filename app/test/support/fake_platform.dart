@@ -83,6 +83,22 @@ class FakeSynkPlatform implements SynkPlatform {
 
   @override
   Future<ChosenFolder?> chooseFolder() async => nextFolder;
+
+  /// What [pushToken] answers (null: push not set up, like a build without
+  /// `google-services.json`).
+  String? token;
+  final _pushTokens = StreamController<String>.broadcast();
+
+  void rotateToken(String next) {
+    token = next;
+    _pushTokens.add(next);
+  }
+
+  @override
+  Future<String?> pushToken() async => token;
+
+  @override
+  Stream<String> get pushTokens => _pushTokens.stream;
 }
 
 /// A [NetworkSource] the test drives.

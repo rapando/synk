@@ -33,6 +33,8 @@ tracing-subscriber.workspace = true
 object_store.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
+# Push (task 18): base64 for the FCM OAuth JWT and the service-account PEM.
+data-encoding.workspace = true
 rustls.workspace = true
 # object_store's HTTP client; this enables its rustls (ring) TLS.
 reqwest.workspace = true
@@ -43,7 +45,6 @@ iroh-base.workspace = true
 rcgen.workspace = true
 
 [dev-dependencies]
-data-encoding.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 # Relay, presence, and event tests (task 8): real iroh endpoints (relay-only, test

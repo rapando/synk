@@ -8,6 +8,7 @@ import 'engine/providers.dart';
 import 'l10n/app_localizations.dart';
 import 'lock/app_lock.dart';
 import 'lock/unlocker.dart';
+import 'platform/headless.dart';
 import 'platform/synk_platform.dart';
 
 void main() {
@@ -37,16 +38,22 @@ void main() {
     ),
     enabled: !useSoftwareKeys,
   );
+  final container = ProviderContainer(
+    overrides: [
+      engineStarterProvider.overrideWithValue(
+        () => startEngine(keys: keys, platform: platform),
+      ),
+      synkPlatformProvider.overrideWithValue(platform),
+    ],
+  );
+  // The engine also starts without a window (an Android push for a held
+  // file starts the process headless; see keepEngineRunning).
+  keepEngineRunning(container);
   // The first frame (the splash) comes at once; the engine starts behind it
   // (engineBootProvider) and the root switches when it is up.
   runApp(
-    ProviderScope(
-      overrides: [
-        engineStarterProvider.overrideWithValue(
-          () => startEngine(keys: keys, platform: platform),
-        ),
-        synkPlatformProvider.overrideWithValue(platform),
-      ],
+    UncontrolledProviderScope(
+      container: container,
       child: SynkApp(lock: lock),
     ),
   );

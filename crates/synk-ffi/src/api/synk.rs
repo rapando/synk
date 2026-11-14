@@ -305,6 +305,20 @@ impl SynkEngine {
         run(async move { app.network_changed().await }).await
     }
 
+    /// Task 18: the platform push token (`platform` is `"android_fcm"`). Kept, and
+    /// registered with the server now or right after registration. Call at every start
+    /// and when the platform rotates the token. The token is a secret: never logged.
+    pub async fn set_push_token(&self, platform: String, token: String) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move { app.set_push_token(platform, token).await }).await
+    }
+
+    /// Task 18: forgets the push token here and on the server.
+    pub async fn clear_push_token(&self) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move { app.clear_push_token().await }).await
+    }
+
     /// The network is metered (mobile data) or not. Back on Wi-Fi, incoming sends that
     /// waited for it start.
     pub async fn set_metered(&self, metered: bool) -> Result<(), SynkError> {

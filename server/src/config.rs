@@ -52,6 +52,8 @@ pub struct RateLimits {
     pub relay_connect_key: Limit,
     /// Relay connection attempts per client IP (only behind a trusted proxy).
     pub relay_connect_ip: Limit,
+    /// `PUT` and `DELETE /v1/push-token` per device (task 18).
+    pub push_token_device: Limit,
 }
 
 impl Default for RateLimits {
@@ -76,6 +78,7 @@ impl Default for RateLimits {
             events_connect_device: Limit::per_minute(30),
             relay_connect_key: Limit::per_minute(30),
             relay_connect_ip: Limit::per_minute(300),
+            push_token_device: Limit::per_hour(30),
         }
     }
 }
@@ -213,6 +216,35 @@ impl Default for HoldConfig {
     }
 }
 
+/// FCM HTTP v1 settings (task 18). Both variables or neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FcmConfig {
+    /// Firebase project id (`SYNK_FCM_PROJECT_ID`).
+    pub project_id: String,
+    /// Service-account JSON key file (`SYNK_FCM_CREDENTIALS_PATH`). A secret: readable
+    /// by the server user only; never in the repository.
+    pub credentials_path: std::path::PathBuf,
+}
+
+/// Push wake-up settings (task 18; `crate::push`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushConfig {
+    /// FCM; `None` (the default) disables push: nothing is sent.
+    pub fcm: Option<FcmConfig>,
+    /// At most one wake per device in this many seconds
+    /// (`SYNK_PUSH_MIN_INTERVAL_SECS`, default 30).
+    pub min_interval_secs: i64,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        Self {
+            fcm: None,
+            min_interval_secs: 30,
+        }
+    }
+}
+
 /// Log output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
@@ -260,6 +292,8 @@ pub struct Config {
     pub relay: RelaySettings,
     /// Presence and events (task 8).
     pub presence: PresenceSettings,
+    /// Push wake-up (task 18).
+    pub push: PushConfig,
     /// `tracing` filter directive.
     pub log_filter: String,
     /// Log format.
@@ -286,6 +320,7 @@ impl Config {
             holds: HoldConfig::default(),
             relay: RelaySettings::default(),
             presence: PresenceSettings::default(),
+            push: PushConfig::default(),
             log_filter: "info".into(),
             log_format: LogFormat::Text,
         }
@@ -402,6 +437,11 @@ impl Config {
             limit
         );
         set!(rl.relay_connect_ip, "SYNK_RATE_RELAY_CONNECT_PER_IP", limit);
+        set!(
+            rl.push_token_device,
+            "SYNK_RATE_PUSH_TOKEN_PER_DEVICE",
+            limit
+        );
         let r = &mut c.relay;
         set!(r.enabled, "SYNK_RELAY_ENABLED", parse_bool);
         set!(r.http_addr, "SYNK_RELAY_HTTP_ADDR", parse_from);
@@ -441,6 +481,12 @@ impl Config {
         );
         set!(p.ping_interval, "SYNK_EVENTS_PING_SECS", seconds);
         set!(p.write_timeout, "SYNK_EVENTS_WRITE_TIMEOUT_SECS", seconds);
+        c.push.fcm = fcm_config(&get)?;
+        set!(
+            c.push.min_interval_secs,
+            "SYNK_PUSH_MIN_INTERVAL_SECS",
+            positive
+        );
         set!(c.log_filter, "SYNK_LOG", |v: &str| Ok::<_, anyhow::Error>(
             v.to_owned()
         ));
@@ -532,6 +578,36 @@ fn storage_config(get: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig
     }
 }
 
+/// `SYNK_FCM_PROJECT_ID` and `SYNK_FCM_CREDENTIALS_PATH`: both (FCM on) or neither.
+fn fcm_config(get: &impl Fn(&str) -> Option<String>) -> Result<Option<FcmConfig>> {
+    let val = |k: &str| {
+        get(k)
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+    };
+    match (val("SYNK_FCM_PROJECT_ID"), val("SYNK_FCM_CREDENTIALS_PATH")) {
+        (None, None) => Ok(None),
+        (Some(project_id), Some(path)) => {
+            let ok = project_id.len() <= 64
+                && project_id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !ok {
+                return Err(anyhow!(
+                    "SYNK_FCM_PROJECT_ID: expected a Firebase project id such as synk-12345"
+                ));
+            }
+            Ok(Some(FcmConfig {
+                project_id,
+                credentials_path: path.into(),
+            }))
+        }
+        _ => Err(anyhow!(
+            "SYNK_FCM_PROJECT_ID and SYNK_FCM_CREDENTIALS_PATH must be set together"
+        )),
+    }
+}
+
 fn limit(v: &str) -> Result<Limit> {
     v.parse::<Limit>().map_err(|e| anyhow!(e))
 }
@@ -607,6 +683,46 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         move |k| map.get(k).cloned()
+    }
+
+    #[test]
+    fn push_is_off_by_default_and_needs_both_fcm_settings() {
+        let db = ("SYNK_DATABASE_URL", "postgres://x");
+        let c = Config::from_lookup(lookup(&[db])).expect("config");
+        assert_eq!(c.push, PushConfig::default());
+        assert!(
+            Config::from_lookup(lookup(&[db, ("SYNK_FCM_PROJECT_ID", "synk-1")])).is_err(),
+            "project without credentials"
+        );
+        assert!(
+            Config::from_lookup(lookup(&[db, ("SYNK_FCM_CREDENTIALS_PATH", "/x.json")])).is_err(),
+            "credentials without project"
+        );
+        assert!(
+            Config::from_lookup(lookup(&[
+                db,
+                ("SYNK_FCM_PROJECT_ID", "Bad Id"),
+                ("SYNK_FCM_CREDENTIALS_PATH", "/x.json"),
+            ]))
+            .is_err()
+        );
+        let c = Config::from_lookup(lookup(&[
+            db,
+            ("SYNK_FCM_PROJECT_ID", "synk-1"),
+            ("SYNK_FCM_CREDENTIALS_PATH", "/etc/synk/fcm.json"),
+            ("SYNK_PUSH_MIN_INTERVAL_SECS", "60"),
+        ]))
+        .expect("config");
+        assert_eq!(
+            c.push,
+            PushConfig {
+                fcm: Some(FcmConfig {
+                    project_id: "synk-1".into(),
+                    credentials_path: "/etc/synk/fcm.json".into(),
+                }),
+                min_interval_secs: 60,
+            }
+        );
     }
 
     #[test]

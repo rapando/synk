@@ -30,6 +30,10 @@ async fn main() -> Result<()> {
         Arc::new(SystemClock),
         hold_storage,
     );
+    // Push (task 18): FCM when SYNK_FCM_* are set, otherwise nothing is sent.
+    state
+        .push
+        .set_sender(synk_server::push::sender_from_config(&config.push)?);
     let jobs = jobs::spawn(state.clone());
     let hold_sweeper = synk_server::holds::spawn_sweeper(state.clone());
     // Relay (task 8): own listeners, same process; see PROTOCOL §8.2 "Relay deployment".

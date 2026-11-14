@@ -4,6 +4,14 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Held-file wake-up (task 18): FCM is configured from google-services.json, which the
+// owner downloads from the Firebase console (app/README.md "Push"). Without it the app
+// builds and runs with push off: Firebase is never initialised, no token is sent, and
+// held files are fetched when Synk next runs.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "dev.synk.synk"
     compileSdk = flutter.compileSdkVersion
@@ -53,4 +61,8 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     // registerForActivityResult (document picker, permission requests).
     implementation("androidx.activity:activity:1.8.1")
+    // Held-file wake-up (task 18): FirebaseMessagingService. Inert without
+    // google-services.json (no FirebaseApp is initialised).
+    implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
+    implementation("com.google.firebase:firebase-messaging")
 }

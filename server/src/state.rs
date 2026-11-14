@@ -37,6 +37,9 @@ pub struct Inner {
     pub events: Events,
     /// Live relay connections, closed on certificate rotation and release (task 8).
     pub relay: crate::relay::RelayLink,
+    /// Push wake-up (task 18). Off ([`crate::push::NoopPushSender`]) until a sender is
+    /// set with `push.set_sender`.
+    pub push: crate::push::Push,
 }
 
 impl AppState {
@@ -87,6 +90,7 @@ impl AppState {
             presence,
             events,
             relay: crate::relay::RelayLink::default(),
+            push: crate::push::Push::default(),
         }))
     }
 

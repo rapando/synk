@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -21,6 +22,8 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -35,7 +38,9 @@ import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The Android side of the `synk/platform` channel (lib/platform/synk_platform.dart).
@@ -52,6 +57,9 @@ import java.util.concurrent.Executors
  *   checks the copy (SHA-256 of what was read against SHA-256 of what is stored), and only
  *   then deletes the original (PROTOCOL §11 R3).
  * - Open and Share through the published URI or the FileProvider.
+ * - Held-file wake-up (task 18): the FCM token (`pushToken`, and `pushToken` calls to Dart
+ *   when it rotates) and the push itself ([onHoldPush]). All inert without
+ *   google-services.json.
  */
 object SynkPlatform : MethodChannel.MethodCallHandler {
     const val ENGINE_ID = "synk_main"
@@ -60,6 +68,8 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
     private const val ORPHAN_AGE_MS = 24L * 60 * 60 * 1000
     private const val PREFS = "synk_platform"
     private const val ASKED_NOTIFICATIONS = "asked_notifications"
+    /** How long a push keeps its FCM worker thread (and so its background-start window). */
+    private const val WAKE_WAIT_MS = 8_000L
 
     private lateinit var app: Context
     private var channel: MethodChannel? = null
@@ -125,6 +135,7 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
                 result.success(null)
             }
             "pickFiles" -> pickFiles(result)
+            "pushToken" -> pushToken(result)
             "publishDownload" -> {
                 val path = call.argument<String>("path")
                 val name = call.argument<String>("name")
@@ -502,6 +513,68 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
             true
         } catch (e: ActivityNotFoundException) {
             false
+        }
+    }
+
+    // ------------------------------------------------------------------ held-file wake-up (task 18)
+
+    /** Firebase is set up in this build (google-services.json was present). */
+    private fun pushAvailable(): Boolean = try {
+        FirebaseApp.getApps(app).isNotEmpty()
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The FCM token, or null when push is not set up or the token is unavailable. */
+    private fun pushToken(result: MethodChannel.Result) {
+        if (!pushAvailable()) {
+            result.success(null)
+            return
+        }
+        try {
+            FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                // A secret: never logged.
+                result.success(if (task.isSuccessful) task.result else null)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "push token unavailable: ${e.javaClass.simpleName}")
+            result.success(null)
+        }
+    }
+
+    /** FCM rotated the token: Dart registers it with the server. */
+    fun onPushToken(token: String) {
+        main.post { channel?.invokeMethod("pushToken", token) }
+    }
+
+    /**
+     * A push said a held file is waiting. Called on FCM's worker thread. Starts the app's
+     * engine headless if the process has none (Dart's main starts the Rust engine, whose
+     * link lists the held files), or tells a running one to reconnect now. Then keeps the
+     * worker thread, within the high-priority message's window, until the transfer service
+     * runs or [WAKE_WAIT_MS] passes, so the service may still start from the background.
+     */
+    fun onHoldPush(context: Context) {
+        val posted = CountDownLatch(1)
+        main.post {
+            try {
+                val running = FlutterEngineCache.getInstance().get(ENGINE_ID) != null
+                engine(context)
+                if (running) command("wake")
+            } catch (e: Exception) {
+                Log.w(TAG, "wake-up could not start the app: ${e.javaClass.simpleName}")
+            } finally {
+                posted.countDown()
+            }
+        }
+        posted.await(2, TimeUnit.SECONDS)
+        val deadline = SystemClock.elapsedRealtime() + WAKE_WAIT_MS
+        while (!TransferService.running && SystemClock.elapsedRealtime() < deadline) {
+            try {
+                Thread.sleep(250)
+            } catch (e: InterruptedException) {
+                return
+            }
         }
     }
 

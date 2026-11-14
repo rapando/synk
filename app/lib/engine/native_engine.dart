@@ -238,6 +238,13 @@ class NativeEngine implements EngineBackend {
   @override
   Future<void> setMetered(bool metered) =>
       _guard(() => _engine.setMetered(metered: metered));
+
+  @override
+  Future<void> setPushToken(String platform, String token) =>
+      _guard(() => _engine.setPushToken(platform: platform, token: token));
+
+  @override
+  Future<void> clearPushToken() => _guard(_engine.clearPushToken);
 }
 
 // ------------------------------------------------------------ conversions

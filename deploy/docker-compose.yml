@@ -65,6 +65,9 @@ services:
       # Used only with SYNK_HOLD_STORAGE=fs. Point it at a Vultr Block Storage mount
       # with SYNK_HOLDS_DIR (RUNBOOK.md "Hold storage").
       - ${SYNK_HOLDS_DIR:-holds}:/var/lib/synk/holds
+      # Push (task 18): the FCM service-account key, read-only. Unused (and may be
+      # empty) until SYNK_FCM_PROJECT_ID and SYNK_FCM_CREDENTIALS_PATH are set.
+      - ${SYNK_FCM_CREDENTIALS_DIR:-./secrets/fcm}:/run/synk/fcm:ro
     read_only: true
     tmpfs:
       - /tmp

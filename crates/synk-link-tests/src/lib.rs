@@ -231,6 +231,7 @@ fn relaxed_limits() -> RateLimits {
         events_connect_device: lots,
         relay_connect_key: lots,
         relay_connect_ip: lots,
+        push_token_device: lots,
     }
 }
 

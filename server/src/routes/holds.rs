@@ -400,8 +400,9 @@ pub(super) async fn complete(
     state
         .hold_notifier
         .hold_ready(done.receiver_device, &status);
-    // TASK 18 HOOK: push wake-up to the receiver (FCM data message carrying only an
-    // opaque id), e.g. push::wake(&state, done.receiver_device).
+    // Task 18: wake the receiver by push if it has no open event connection (the
+    // message carries only a wake signal; it lists its holds after waking).
+    crate::push::wake(&state, done.receiver_device);
     Ok(ApiJson(status))
 }
 

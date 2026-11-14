@@ -92,7 +92,7 @@ async fn post_empty(srv: &TestServer, path: &str, s: &SessionToken) -> Resp {
 }
 
 /// Two connected users.
-async fn pair(srv: &TestServer) -> (User, User) {
+pub(crate) async fn pair(srv: &TestServer) -> (User, User) {
     let s = User::new(srv, "sender").await;
     let r = User::new(srv, "receiver").await;
     s.add_ok(srv, "receiver").await;
@@ -105,14 +105,14 @@ fn key(u: &User) -> DeviceKey {
 }
 
 /// A file being held: its layout and the bytes the sender uploads.
-struct Held {
+pub(crate) struct Held {
     seed: u64,
     layout: LeafLayout,
     header_len: u32,
 }
 
 impl Held {
-    fn new(seed: u64, size: u64) -> Self {
+    pub(crate) fn new(seed: u64, size: u64) -> Self {
         Self {
             seed,
             layout: LeafLayout::new(size, LEAF_LOG2_V1).expect("layout"),
@@ -146,7 +146,7 @@ impl Held {
             .await
     }
 
-    async fn create_ok(&self, srv: &TestServer, from: &User, to: &User) -> HoldId {
+    pub(crate) async fn create_ok(&self, srv: &TestServer, from: &User, to: &User) -> HoldId {
         let r = self.create(srv, from, to).await;
         assert_eq!(r.status, StatusCode::CREATED);
         let st: HoldStatus = r.ok();
@@ -172,7 +172,12 @@ impl Held {
     }
 
     /// Uploads the header and every segment (in reverse order) and completes.
-    async fn upload_all(&self, srv: &TestServer, id: &HoldId, from: &User) -> HoldStatus {
+    pub(crate) async fn upload_all(
+        &self,
+        srv: &TestServer,
+        id: &HoldId,
+        from: &User,
+    ) -> HoldStatus {
         assert_eq!(
             self.put_header(srv, id, from).await.status,
             StatusCode::NO_CONTENT

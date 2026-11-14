@@ -45,6 +45,37 @@ void main() {
     expect(engine.calls, contains('networkChanged'));
   });
 
+  testWidgets('held-file wake-up: push token sent, wake reconnects', (
+    tester,
+  ) async {
+    final engine = registeredEngine();
+    final harness = await pumpApp(
+      tester,
+      engine,
+      setUp: (h) => h.platform.token = 'fcm-1',
+    );
+    await tester.pumpAndSettle();
+    expect(engine.calls, contains('setPushToken:android_fcm'));
+    expect(engine.pushToken, 'fcm-1');
+
+    harness.platform.rotateToken('fcm-2');
+    await tester.pumpAndSettle();
+    expect(engine.pushToken, 'fcm-2');
+
+    engine.calls.clear();
+    harness.platform.command(PlatformCommand.wake);
+    await tester.pumpAndSettle();
+    expect(engine.calls, contains('networkChanged'));
+    expect(engine.calls, isNot(contains('pauseAll')));
+  });
+
+  testWidgets('no push set up: no token is sent', (tester) async {
+    final engine = registeredEngine();
+    await pumpApp(tester, engine);
+    await tester.pumpAndSettle();
+    expect(engine.calls.where((c) => c.startsWith('setPushToken')), isEmpty);
+  });
+
   testWidgets('Direct · Wi-Fi in Transfer details on Wi-Fi', (tester) async {
     final harness = await pumpApp(tester, onlineConversation());
     harness.network.change(NetworkKind.wifi);

@@ -131,6 +131,11 @@ pub trait EventBus: Send + Sync + fmt::Debug + 'static {
 
     /// Closes every connection of `device` with `reason`.
     fn close_device(&self, device: i64, reason: CloseReason);
+
+    /// Whether `device` has an open connection (task 18: such a device is not woken by
+    /// push; it hears `HoldReady` over the connection). A bus spread over several
+    /// instances must answer for all of them.
+    fn is_connected(&self, device: i64) -> bool;
 }
 
 /// The bus as the rest of the server uses it. Cheap to clone.
@@ -162,6 +167,11 @@ impl Events {
     /// See [`EventBus::close_device`].
     pub fn close_device(&self, device: i64, reason: CloseReason) {
         self.0.close_device(device, reason);
+    }
+
+    /// See [`EventBus::is_connected`].
+    pub fn is_connected(&self, device: i64) -> bool {
+        self.0.is_connected(device)
     }
 
     /// `HoldReady` to the receiver: a hold for it finished uploading (task 9: call after
@@ -413,6 +423,14 @@ impl EventBus for MemoryEventBus {
             sub.close(reason);
         }
     }
+
+    fn is_connected(&self, device: i64) -> bool {
+        self.0
+            .lock()
+            .devices
+            .get(&device)
+            .is_some_and(|subs| subs.iter().any(|s| !s.tx.is_closed()))
+    }
 }
 
 #[cfg(test)]
@@ -480,6 +498,20 @@ mod tests {
         assert_eq!(a.close_reason(), Some(CloseReason::SessionEnded));
         bus.publish_to(2, ev(2));
         assert_eq!(other.recv().await.as_deref(), Some(&ev(2)));
+    }
+
+    #[tokio::test]
+    async fn is_connected_follows_open_subscriptions() {
+        let bus = MemoryEventBus::new(4, 4);
+        assert!(!bus.is_connected(1));
+        let a = bus.subscribe(1);
+        assert!(bus.is_connected(1));
+        assert!(!bus.is_connected(2));
+        drop(a);
+        assert!(!bus.is_connected(1));
+        let _b = bus.subscribe(1);
+        bus.close_device(1, CloseReason::SessionEnded);
+        assert!(!bus.is_connected(1));
     }
 
     #[test]

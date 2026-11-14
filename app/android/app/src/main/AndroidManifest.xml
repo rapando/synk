@@ -87,6 +87,25 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
 
+        <!-- Held-file wake-up (task 18): FCM data messages {"t":"hold"} start the
+             app's engine headless so the held download begins (SynkMessagingService.kt).
+             Without google-services.json Firebase is not initialised and this
+             service never runs. -->
+        <service
+            android:name=".SynkMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
+        <!-- No Firebase Analytics or advertising id in this app. -->
+        <meta-data
+            android:name="firebase_analytics_collection_deactivated"
+            android:value="true"/>
+        <meta-data
+            android:name="google_analytics_adid_collection_enabled"
+            android:value="false"/>
+
         <!-- "Open" and "Share" on received files that are not (yet) in
              MediaStore: only the Synk save folders are exposed. -->
         <provider

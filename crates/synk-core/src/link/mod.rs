@@ -42,9 +42,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use synk_proto::FromBase64;
 use synk_proto::api::{
     AddContactRequest, ApiErrorCode, ContactState, CreateInviteResponse, InvitePreview,
-    InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, RegisterChallengeRequest,
-    RegisterRequest, RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse,
-    WaitingAdd,
+    InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, PushPlatform, PushTokenRequest,
+    RegisterChallengeRequest, RegisterRequest, RemoveContactRequest, RotateCertRequest,
+    ServerEvent, SessionResponse, WaitingAdd,
 };
 use synk_proto::identity::{DeviceCert, DeviceKey, registration_proof_bytes, rotation_proof_bytes};
 use synk_proto::ids::{InviteId, InviteToken, SessionToken};
@@ -1107,6 +1107,32 @@ impl ServerLink {
         let client = &self.shared.client;
         self.shared
             .authed(|t| async move { client.create_invite(&t).await })
+            .await
+    }
+
+    /// Registers this device's push token (task 18); replaces an earlier one. The token
+    /// is a secret: never logged.
+    pub async fn set_push_token(
+        &self,
+        platform: PushPlatform,
+        token: &str,
+    ) -> Result<(), LinkError> {
+        let client = &self.shared.client;
+        let req = PushTokenRequest {
+            platform,
+            token: token.to_owned(),
+        };
+        let req = &req;
+        self.shared
+            .authed(|t| async move { client.put_push_token(&t, req).await })
+            .await
+    }
+
+    /// Removes this device's push token (task 18).
+    pub async fn clear_push_token(&self) -> Result<(), LinkError> {
+        let client = &self.shared.client;
+        self.shared
+            .authed(|t| async move { client.delete_push_token(&t).await })
             .await
     }
 

@@ -64,6 +64,9 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// Cancels an open invite.
   Future<void> cancelInvite({required String id});
 
+  /// Task 18: forgets the push token here and on the server.
+  Future<void> clearPushToken();
+
   /// The contact list as last known.
   Future<ContactList> contacts();
 
@@ -145,6 +148,11 @@ abstract class SynkEngine implements RustOpaqueInterface {
 
   /// Marks or unmarks a contact as one of the person's own devices (local flag).
   Future<void> setMyDevice({required String username, required bool mine});
+
+  /// Task 18: the platform push token (`platform` is `"android_fcm"`). Kept, and
+  /// registered with the server now or right after registration. Call at every start
+  /// and when the platform rotates the token. The token is a secret: never logged.
+  Future<void> setPushToken({required String platform, required String token});
 
   /// Stops the engine and the link (checkpointing every transfer) and releases the
   /// data directory. Running sends continue at the next `init`.

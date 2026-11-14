@@ -994,6 +994,21 @@ class FakeEngine implements EngineBackend {
   @override
   Future<void> networkChanged() async => _check('networkChanged');
 
+  /// The last push token set (null after [clearPushToken]).
+  String? pushToken;
+
+  @override
+  Future<void> setPushToken(String platform, String token) async {
+    _check('setPushToken:$platform');
+    pushToken = token;
+  }
+
+  @override
+  Future<void> clearPushToken() async {
+    _check('clearPushToken');
+    pushToken = null;
+  }
+
   @override
   Future<void> setMetered(bool metered) async {
     _check('setMetered:$metered');

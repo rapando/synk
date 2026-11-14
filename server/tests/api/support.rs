@@ -203,6 +203,7 @@ fn relaxed_limits() -> RateLimits {
         events_connect_device: lots,
         relay_connect_key: lots,
         relay_connect_ip: lots,
+        push_token_device: lots,
     }
 }
 
@@ -402,7 +403,7 @@ pub struct Resp {
 }
 
 impl Resp {
-    async fn from(r: reqwest::Response) -> Self {
+    pub(crate) async fn from(r: reqwest::Response) -> Self {
         let status = r.status();
         let headers = r.headers().clone();
         let body = r.bytes().await.expect("body").to_vec();

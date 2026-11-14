@@ -66,6 +66,14 @@ abstract interface class EngineBackend {
   // Platform hints.
   Future<void> networkChanged();
   Future<void> setMetered(bool metered);
+
+  /// Held-file wake-up (task 18): the platform push token ([platform] is
+  /// `android_fcm`), registered with the server now or right after
+  /// registration. A secret: never logged.
+  Future<void> setPushToken(String platform, String token);
+
+  /// Forgets the push token here and on the server.
+  Future<void> clearPushToken();
 }
 
 /// A full state with the event sequence number it includes.

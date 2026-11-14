@@ -23,7 +23,11 @@ import 'synk_platform.dart';
 /// - the Android transfer service / macOS menu bar and App Nap
 ///   ([BackgroundBridge]) and their "Pause all";
 /// - publishing Saved files to `Download/Synk` (Android, [PublishedFiles]);
-/// - dropping source records and copies no send needs ([SendSources]).
+/// - dropping source records and copies no send needs ([SendSources]);
+/// - held-file wake-up (task 18): the Android push token →
+///   `EngineLifecycle.setPushToken` (at start and on rotation), and
+///   [PlatformCommand.wake] (macOS wake from sleep, an Android push while the
+///   app runs) → `networkChanged`, whose reconnect lists held files again.
 final platformIntegrationProvider = Provider<void>((ref) {
   final platform = ref.watch(synkPlatformProvider);
   final macOS = ref.watch(isMacOSProvider);
@@ -38,6 +42,21 @@ final platformIntegrationProvider = Provider<void>((ref) {
     unawaited(_hint(() => lifecycle.setMetered(kind.metered)));
     if (previous?.value != null) unawaited(_hint(lifecycle.networkChanged));
   }, fireImmediately: true);
+
+  Future<void> sendToken(String? token) async {
+    if (token == null || token.isEmpty) return;
+    await _hint(() => lifecycle.setPushToken(_fcm, token));
+  }
+
+  unawaited(() async {
+    await sendToken(await platform.pushToken());
+  }());
+  final tokens = platform.pushTokens.listen((t) => unawaited(sendToken(t)));
+  ref.onDispose(() => unawaited(tokens.cancel()));
+  final wakes = platform.commands
+      .where((c) => c == PlatformCommand.wake)
+      .listen((_) => unawaited(_hint(lifecycle.networkChanged)));
+  ref.onDispose(() => unawaited(wakes.cancel()));
 
   final bridge = BackgroundBridge(
     platform: platform,
@@ -78,6 +97,9 @@ final platformIntegrationProvider = Provider<void>((ref) {
     fireImmediately: true,
   );
 });
+
+/// `synk_proto::api::PushPlatform::AndroidFcm` as the bridge takes it.
+const _fcm = 'android_fcm';
 
 Future<void> _hint(Future<void> Function() call) async {
   try {
