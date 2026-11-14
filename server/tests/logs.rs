@@ -96,6 +96,8 @@ async fn register_login_rotate_logs_nothing_secret() {
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     // A failure path too.
     let _ = dev.login(&srv).await;
+    // The rotation ended the session that made it (security review F-3).
+    let rotated: SessionResponse = dev.login(&srv).await.ok();
 
     // Contacts and invites, including refusals.
     let peer = TestDevice::new();
@@ -107,12 +109,12 @@ async fn register_login_rotate_logs_nothing_secret() {
     srv.post(
         paths::CONTACTS,
         Some(&add("logghost")),
-        Some(&login.session),
+        Some(&rotated.session),
     )
     .await
     .ok::<AddContactResponse>();
     let invite: CreateInviteResponse = srv
-        .post::<()>(paths::INVITES, None, Some(&login.session))
+        .post::<()>(paths::INVITES, None, Some(&rotated.session))
         .await
         .ok();
     let token_req = InviteTokenRequest {
@@ -126,7 +128,11 @@ async fn register_login_rotate_logs_nothing_secret() {
     .await
     .ok::<InvitePreview>();
     let _ = srv
-        .post(paths::INVITE_ACCEPT, Some(&token_req), Some(&login.session))
+        .post(
+            paths::INVITE_ACCEPT,
+            Some(&token_req),
+            Some(&rotated.session),
+        )
         .await;
     srv.post(
         paths::INVITE_ACCEPT,
@@ -149,7 +155,7 @@ async fn register_login_rotate_logs_nothing_secret() {
     // Relay, presence, and events (task 8): the peer comes online, publishes an
     // address, the other side looks it up and listens; a stranger is refused.
     let relay = live::TestRelay::start(&srv).await;
-    let (mut events, _) = live::EventClient::connect_ok(&srv, &login.session).await;
+    let (mut events, _) = live::EventClient::connect_ok(&srv, &rotated.session).await;
     let ep = relay.endpoint(peer.transport_seed()).await;
     live::wait_online(&ep).await;
     assert!(matches!(
@@ -173,7 +179,7 @@ async fn register_login_rotate_logs_nothing_secret() {
     assert_eq!(put.status(), StatusCode::NO_CONTENT);
     let presence_path =
         paths::CONTACT_PRESENCE.replace("{device_key}", &peer.device_key().to_base64());
-    let seen: PresenceResponse = srv.get(&presence_path, &login.session).await.ok();
+    let seen: PresenceResponse = srv.get(&presence_path, &rotated.session).await.ok();
     assert_eq!(seen.addr, Some(addr));
     let stranger_seed = live::stranger_seed();
     let stranger = relay.endpoint(stranger_seed).await;
@@ -215,6 +221,7 @@ async fn register_login_rotate_logs_nothing_secret() {
         ("rotate nonce", rot_ch.nonce.0.to_vec()),
         ("register session", reg.session.0.to_vec()),
         ("login session", login.session.0.to_vec()),
+        ("rotated session", rotated.session.0.to_vec()),
         ("login signature", login_req.signature.0.to_vec()),
         ("register proof", reg_req.proof.as_der().to_vec()),
         ("cert signature", reg_req.cert.signature.as_der().to_vec()),
@@ -232,6 +239,10 @@ async fn register_login_rotate_logs_nothing_secret() {
     secrets.push((
         "session hash",
         synk_server::auth::token_hash(&login.session).to_vec(),
+    ));
+    secrets.push((
+        "rotated session hash",
+        synk_server::auth::token_hash(&rotated.session).to_vec(),
     ));
     for (what, bytes) in &secrets {
         let b64 = BASE64URL_NOPAD.encode(bytes);

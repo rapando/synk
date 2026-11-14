@@ -158,9 +158,9 @@ pub async fn touch_login(
 /// Outcome of [`rotate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RotateOutcome {
-    /// Stored; this many other sessions of the device were deleted.
+    /// Stored; this many sessions of the device were deleted.
     Done {
-        /// Sessions deleted (every one but the caller's).
+        /// Sessions deleted (every one, the caller's included).
         sessions_revoked: u64,
     },
     /// The stored generation is not `new.generation - 1` (or the device is released).
@@ -172,16 +172,11 @@ pub enum RotateOutcome {
 /// Replaces the certificate of device `id` if its stored generation is exactly
 /// `new.generation - 1` (compare-and-set, so concurrent rotations cannot both win).
 ///
-/// In the same transaction every other session of the device is deleted (security
-/// review L5): a rotation is the remedy for a stolen key store, so a session opened
-/// with the old keys must not outlive it. Only `keep_session` (the hash of the session
-/// that proved the rotation with the device key) stays.
-pub async fn rotate(
-    db: &PgPool,
-    id: i64,
-    new: &DeviceCert,
-    keep_session: &[u8; 32],
-) -> Result<RotateOutcome, ApiErr> {
+/// In the same transaction every session of the device is deleted (security review L5
+/// and F-3): a rotation is the remedy for a stolen key store, so no session opened with
+/// the old keys may outlive it, not even the one that proved the rotation (the key
+/// store holds that session's token too). The client logs in again with the new key.
+pub async fn rotate(db: &PgPool, id: i64, new: &DeviceCert) -> Result<RotateOutcome, ApiErr> {
     let mut tx = db.begin().await?;
     let r = sqlx::query(
         "UPDATE devices
@@ -205,9 +200,8 @@ pub async fn rotate(
             };
         }
     }
-    let revoked = sqlx::query("DELETE FROM sessions WHERE device_id = $1 AND token_hash <> $2")
+    let revoked = sqlx::query("DELETE FROM sessions WHERE device_id = $1")
         .bind(id)
-        .bind(keep_session.as_slice())
         .execute(&mut *tx)
         .await?
         .rows_affected();

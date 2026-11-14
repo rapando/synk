@@ -1018,8 +1018,9 @@ impl ServerLink {
             }
         }
         tracing::info!(generation, "keys rotated");
-        // Security review L5: the server ended the device's other sessions; this one
-        // is dropped too, so the next call logs in again with the new transport key.
+        // Security review L5 and F-3: the server ended every session of the device,
+        // this one included (and closed the event stream, which logs in again); it is
+        // forgotten here too, so the next call logs in with the new transport key.
         // Peer sessions end with the engine restart `KeysRotated` asks for (the
         // endpoint's identity is the transport key).
         // (A failure to forget it only means one more use of a still valid session.)
