@@ -183,9 +183,15 @@ impl Events {
         );
     }
 
-    /// `HoldDelivered` to the sender: the receiver confirmed the hold.
-    pub fn hold_delivered(&self, sender_device: i64, hold_id: HoldId) {
-        self.publish_to(sender_device, ServerEvent::HoldDelivered { hold_id });
+    /// `HoldDelivered` to the sender: the receiver confirmed the hold, with its receipt.
+    pub fn hold_delivered(&self, sender_device: i64, hold_id: HoldId, receipt: &[u8]) {
+        self.publish_to(
+            sender_device,
+            ServerEvent::HoldDelivered {
+                hold_id,
+                receipt: Some(synk_proto::ByteBuf(receipt.to_vec())),
+            },
+        );
     }
 
     /// `HoldExpired` to the sender: the hold expired unclaimed or its upload was dropped.
@@ -200,8 +206,8 @@ impl HoldNotifier for Events {
         Events::hold_ready(self, receiver_device, hold);
     }
 
-    fn hold_delivered(&self, sender_device: i64, hold_id: HoldId) {
-        Events::hold_delivered(self, sender_device, hold_id);
+    fn hold_delivered(&self, sender_device: i64, hold_id: HoldId, receipt: &[u8]) {
+        Events::hold_delivered(self, sender_device, hold_id, receipt);
     }
 
     fn hold_expired(&self, sender_device: i64, hold_id: HoldId) {

@@ -100,16 +100,16 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 - Vultr checks before deploying (`deploy/RUNBOOK.md` §17): region, object storage availability, egress pricing.
 - More free disk space helps; builds regularly fill the remaining ~12 GB.
 
-## Follow-up: security fixes (task 23, from `docs/SECURITY_REVIEW.md`)
+## Follow-up: security fixes (task 23, from `docs/SECURITY_REVIEW.md`) — DONE (code complete; server/held Docker suites not yet run)
 
 | Item | Fix | Status |
 |---|---|---|
-| M1 | Held route: sender marks Delivered only on a delivery receipt signed by the receiver's transport key | in progress |
-| M2 | macOS fallback device key: Keychain access control (`.userPresence`) or `SecKey`, never a raw exportable key | in progress |
-| L1 | Received names never start with a dot after sanitising | in progress |
-| L2 | `Hello` rollback floor uses the highest cert generation known from the directory too | in progress |
-| L3 | Bound the per-session control queue | in progress |
-| L4 | Release builds refuse `http://` server URLs | in progress |
-| L5 | Sessions end on key rotation | in progress |
-| L6 | Android Auto Backup excludes engine data and keys | in progress |
-| L7 | Release APK signed with an owner keystore when `key.properties` exists (debug key only as a labelled fallback) | in progress |
+| M1 | Held route: sender marks Delivered only on a delivery receipt signed by the receiver's transport key | done (code complete) |
+| M2 | macOS fallback device key: Keychain access control (`.userPresence`) or `SecKey`, never a raw exportable key | done (code complete) |
+| L1 | Received names never start with a dot after sanitising | done (code complete) |
+| L2 | `Hello` rollback floor uses the highest cert generation known from the directory too | done (code complete) |
+| L3 | Bound the per-session control queue | done (code complete) |
+| L4 | Release builds refuse `http://` server URLs | done (code complete) |
+| L5 | Sessions end on key rotation | done (code complete) |
+| L6 | Android Auto Backup excludes engine data and keys | done (code complete) |
+| L7 | Release APK signed with an owner keystore when `key.properties` exists (debug key only as a labelled fallback) | done (code complete) |

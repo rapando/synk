@@ -568,6 +568,203 @@ async fn receiver_with_wrong_pinned_key_is_refused_by_the_sender() {
     assert!(b.saved_names().is_empty());
 }
 
+/// A contact's endpoint driven by hand: dials `target`, completes `Hello` with `id`'s
+/// certificate, and hands back the control stream (security tests that need a peer
+/// misbehaving below the engine).
+async fn raw_peer(
+    target: &Node,
+    id: &LocalIdentity,
+    transport: crate::net::TransportTuning,
+) -> (
+    crate::net::Node,
+    crate::net::Conn,
+    crate::net::SendHalf,
+    crate::net::RecvHalf,
+) {
+    use synk_proto::peer::{ControlMessage, Hello};
+    let dir = Arc::new(MemoryDirectory::new());
+    dir.insert(target.device, target.addr());
+    let net = crate::net::Node::bind(crate::net::NetConfig {
+        secret: id.transport_secret().clone(),
+        relay_url: None,
+        contacts: dir,
+        transport,
+        relay_only: false,
+        relay_wait: Duration::ZERO,
+        test: crate::net::NetTestOptions::default(),
+    })
+    .await
+    .expect("bind");
+    target.dir.insert(id.device_key(), net.addr());
+    let conn = net.dial(&target.addr()).await.expect("dial");
+    let (mut send, mut recv) = conn.open().await.expect("control stream");
+    let hello = Hello {
+        protocol_version: synk_proto::PROTOCOL_VERSION,
+        min_protocol_version: synk_proto::MIN_PROTOCOL_VERSION,
+        cert: id.cert().clone(),
+        app_version: "raw".into(),
+        features: Vec::new(),
+        instance: 1,
+        session: 1,
+        replaces: 0,
+    };
+    crate::wire::write_frame(&mut send, &ControlMessage::Hello(hello))
+        .await
+        .expect("hello");
+    match crate::wire::read_control(&mut recv).await {
+        Ok(crate::wire::Incoming::Msg(ControlMessage::Hello(_))) => {}
+        Ok(_) => panic!("expected the peer's hello"),
+        Err(e) => panic!("hello refused: {e}"),
+    }
+    (net, conn, send, recv)
+}
+
+/// Security review L3: a contact that floods control messages (each `Cancel` for an
+/// unknown transfer earns a `CancelAck`) and never reads its control stream gets its
+/// session closed once the bounded reply queue is full, instead of growing this side's
+/// memory without limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn control_flood_from_a_peer_that_never_reads_closes_the_session() {
+    use synk_proto::peer::{Cancel, CancelReason, ControlMessage};
+    let b = Node::start("b").await;
+    let (_, attacker) = identity();
+    // A small window, so the victim's writer stops after a few KiB of replies.
+    let tuning = crate::net::TransportTuning {
+        stream_receive_window: 4096,
+        ..crate::net::TransportTuning::default()
+    };
+    let (_net, conn, mut send, _recv_never_read) = raw_peer(&b, &attacker, tuning).await;
+    let mut sent = 0usize;
+    let flood = async {
+        loop {
+            let mut id = [0u8; 16];
+            id[..8].copy_from_slice(&(sent as u64).to_be_bytes());
+            let cancel = ControlMessage::Cancel(Cancel {
+                transfer_id: TransferId(id),
+                reason: CancelReason::User,
+                code: None,
+            });
+            if crate::wire::write_frame(&mut send, &cancel).await.is_err() {
+                break;
+            }
+            sent += 1;
+        }
+    };
+    tokio::time::timeout(WAIT, flood)
+        .await
+        .expect("the flooded side closes the session");
+    let closed = tokio::time::timeout(WAIT, conn.closed())
+        .await
+        .expect("closed");
+    assert_eq!(
+        closed,
+        crate::net::NetError::Closed {
+            code: crate::net::CloseCode::Normal as u64,
+            reason: session::CONTROL_QUEUE_FULL.into(),
+        }
+    );
+    assert!(sent >= session::CONTROL_QUEUE_CAP, "{sent}");
+    // Bounded: closed well before the flood could grow without limit.
+    assert!(sent < session::CONTROL_QUEUE_CAP * 4, "{sent}");
+}
+
+/// Security review L5: when a contact rotates its keys, a live session with it that
+/// still runs on the old transport key is closed; news of a certificate for the key the
+/// session already uses changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_contacts_rotation_closes_its_session_on_the_old_key() {
+    let (signer_a, id_a) = identity();
+    let mut a = Node::start_with("a", id_a.clone(), |_| {}).await;
+    let mut b = Node::start("b").await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "before.txt", 1000, "before");
+    send_and_verify(&mut a, &mut b, &[f], None).await;
+    let live = |n: &Node| session::live_session(&n.engine.inner, &a.device);
+    let s = live(&b).expect("session with a");
+    let on_a = session::live_session(&a.engine.inner, &b.device).expect("session with b");
+
+    // The same certificate again (contact list re-read): nothing happens.
+    b.engine.control().peer_cert_rotated(id_a.cert());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(s.is_open());
+    assert!(live(&b).is_some_and(|x| Arc::ptr_eq(&x, &s)));
+
+    // `a` rotated to a new transport key (generation 2).
+    let rotated = LocalIdentity::certify(
+        &signer_a,
+        TransportSecret::generate().expect("transport"),
+        &HoldSecret::generate().expect("hold"),
+        2,
+        1_763_000_100,
+    )
+    .expect("certify");
+    b.engine.control().peer_cert_rotated(rotated.cert());
+    // `a` (still on its old key) is told why.
+    let closed = tokio::time::timeout(WAIT, on_a.conn().closed())
+        .await
+        .expect("session closed");
+    assert_eq!(
+        closed,
+        crate::net::NetError::Closed {
+            code: crate::net::CloseCode::Normal as u64,
+            reason: "peer keys rotated".into(),
+        }
+    );
+}
+
+/// The contact policy knows a newer certificate for a contact than any `Hello` brought
+/// (the server's `ContactCertRotated`, kept with the pin).
+#[derive(Debug)]
+struct KnownGeneration {
+    inner: Arc<dyn crate::contacts::ContactPolicy>,
+    generation: u32,
+}
+
+impl crate::contacts::ContactPolicy for KnownGeneration {
+    fn pinned_device(&self, transport: &synk_proto::identity::TransportKey) -> Option<DeviceKey> {
+        self.inner.pinned_device(transport)
+    }
+    fn highest_generation(&self, _device: &DeviceKey) -> Option<u32> {
+        Some(self.generation)
+    }
+}
+
+/// Security review L2: the peer's old transport key passes the connection hook (here the
+/// address book still vouches for it, as a lying presence entry would), and nothing is
+/// stored in `peers/` yet, but the directory already holds generation 2 for the device.
+/// A `Hello` with the generation-1 certificate is a rollback and refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hello_floor_includes_the_directorys_newer_generation() {
+    let a = Node::start("a").await;
+    let b = Node::start_with("b", identity().1, |c| {
+        c.contacts = Arc::new(KnownGeneration {
+            inner: c.contacts.clone(),
+            generation: 2,
+        });
+    })
+    .await;
+    a.knows(&b);
+    b.knows(&a);
+    expect_refused(a, b, ErrorCode::BadCertificate).await;
+
+    // Control: with the directory at generation 1 the same peers connect.
+    let mut a = Node::start("a").await;
+    let mut b = Node::start_with("b", identity().1, |c| {
+        c.contacts = Arc::new(KnownGeneration {
+            inner: c.contacts.clone(),
+            generation: 1,
+        });
+    })
+    .await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "ok.txt", 1000, "ok");
+    send_and_verify(&mut a, &mut b, &[f], None).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cert_for_another_transport_key_is_refused() {
     let (signer, honest) = identity();

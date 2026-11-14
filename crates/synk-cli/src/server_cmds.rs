@@ -61,7 +61,8 @@ pub const USAGE: &str = "server mode (every command takes --server URL --state-d
   synk-cli hold put-header|get-header HOLD_ID FILE
   synk-cli hold put-chunk HOLD_ID INDEX FILE
   synk-cli hold get-chunk HOLD_ID INDEX FILE [--range bytes=A-B]
-  synk-cli hold status|complete|delivered|cancel HOLD_ID
+  synk-cli hold status|complete|cancel HOLD_ID
+  synk-cli hold delivered HOLD_ID RECEIPT_FILE   (the receiver's signed receipt)
   synk-cli hold list sender|receiver
       (opaque bytes from and to files; encryption is the engine's job)
   synk-cli presence publish [--seconds N]   (online on the relay, address published)
@@ -380,8 +381,12 @@ async fn hold(link: &ServerLink, sub: Option<&str>, mut rest: Vec<String>) -> Re
         }
         (Some("status"), [h]) => print_hold(&client.hold_status(&session, &id(h)?).await?),
         (Some("complete"), [h]) => print_hold(&client.complete_hold(&session, &id(h)?).await?),
-        (Some("delivered"), [h]) => {
-            client.hold_delivered(&session, &id(h)?).await?;
+        (Some("delivered"), [h, file]) => {
+            let receipt = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+            let req = synk_proto::api::HoldDeliveredRequest {
+                receipt: synk_proto::ByteBuf(receipt),
+            };
+            client.hold_delivered(&session, &id(h)?, &req).await?;
             println!("delivered");
         }
         (Some("cancel"), [h]) => {

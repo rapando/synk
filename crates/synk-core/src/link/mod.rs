@@ -53,7 +53,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 pub use client::{
     ApiCallError, EventFrame, EventStream, HoldDownload, HoldRole, RetryPolicy, ServerClient,
-    TlsRoots,
+    TlsRoots, UrlKind, check_url,
 };
 pub use directory::ServerDirectory;
 
@@ -1001,6 +1001,12 @@ impl ServerLink {
             }
         }
         tracing::info!(generation, "keys rotated");
+        // Security review L5: the server ended the device's other sessions; this one
+        // is dropped too, so the next call logs in again with the new transport key.
+        // Peer sessions end with the engine restart `KeysRotated` asks for (the
+        // endpoint's identity is the transport key).
+        // (A failure to forget it only means one more use of a still valid session.)
+        let _ = s.keys.clear_session(&token);
         s.emit(LinkEvent::KeysRotated { generation });
         Ok(cert)
     }

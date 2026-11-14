@@ -87,6 +87,8 @@ pub struct HoldRow {
     pub completed_at: Option<i64>,
     /// Unix seconds.
     pub expires_at: Option<i64>,
+    /// The receiver's signed delivery receipt (opaque; `delivered` only).
+    pub receipt: Option<Vec<u8>>,
 }
 
 impl HoldRow {
@@ -128,6 +130,11 @@ impl HoldRow {
             created_at: self.created_at,
             completed_at: self.completed_at,
             expires_at: self.expires_at,
+            receipt: self
+                .receipt
+                .clone()
+                .filter(|_| self.state == HoldState::Delivered)
+                .map(synk_proto::ByteBuf),
         }
     }
 }
@@ -180,7 +187,7 @@ const COLUMNS: &str = "h.id, h.sender_device, h.receiver_device, s.device_key AS
     r.device_key AS receiver_key,
     (s.released_at IS NULL AND r.released_at IS NULL) AS devices_active, h.size,
     h.leaf_log2, h.chunk_count, h.header_len, h.header_uploaded, h.uploaded_chunks,
-    h.state, h.created_at, h.last_activity_at, h.completed_at, h.expires_at";
+    h.state, h.created_at, h.last_activity_at, h.completed_at, h.expires_at, h.receipt";
 
 /// Joins of [`COLUMNS`] onto `h` (the table, or a CTE named `h` returning `*`).
 const JOINS: &str =
@@ -205,6 +212,7 @@ struct RawRow {
     last_activity_at: i64,
     completed_at: Option<i64>,
     expires_at: Option<i64>,
+    receipt: Option<Vec<u8>>,
 }
 
 fn decode(raw: RawRow) -> Result<HoldRow, ApiErr> {
@@ -232,6 +240,7 @@ fn decode(raw: RawRow) -> Result<HoldRow, ApiErr> {
         last_activity_at: raw.last_activity_at,
         completed_at: raw.completed_at,
         expires_at: raw.expires_at,
+        receipt: raw.receipt,
     })
 }
 
@@ -432,14 +441,17 @@ pub async fn complete(
     raw.map(decode).transpose()
 }
 
-/// `ready` → `delivered` while not past `expires_at`. `true` when this call did it.
-pub async fn deliver(db: &PgPool, id: &HoldId, now: i64) -> Result<bool, ApiErr> {
+/// `ready` → `delivered` while not past `expires_at`, keeping the receiver's receipt on
+/// the tombstone. `true` when this call did it.
+pub async fn deliver(db: &PgPool, id: &HoldId, now: i64, receipt: &[u8]) -> Result<bool, ApiErr> {
     let r = sqlx::query(
-        "UPDATE held_files SET state = 'delivered', delivered_at = $2, ended_at = $2
+        "UPDATE held_files SET state = 'delivered', delivered_at = $2, ended_at = $2,
+                receipt = $3
          WHERE id = $1 AND state = 'ready' AND expires_at > $2",
     )
     .bind(id.as_bytes().as_slice())
     .bind(now)
+    .bind(receipt)
     .execute(db)
     .await?;
     Ok(r.rows_affected() == 1)

@@ -263,6 +263,12 @@ fn api_types_round_trip_as_json() {
         created_at: 1,
         completed_at: Some(2),
         expires_at: Some(2 + 86_400),
+        receipt: None,
+    };
+    let delivered_hold = HoldStatus {
+        state: HoldState::Delivered,
+        receipt: Some(ByteBuf(vec![0xa3, 1, 2, 3])),
+        ..hold.clone()
     };
     let addr = PeerAddr {
         transport_key: cert.transport_key,
@@ -367,6 +373,11 @@ fn api_types_round_trip_as_json() {
         ServerEvent::HoldReady { hold: hold.clone() },
         ServerEvent::HoldDelivered {
             hold_id: HoldId([5; 16]),
+            receipt: Some(ByteBuf(vec![9; 300])),
+        },
+        ServerEvent::HoldDelivered {
+            hold_id: HoldId([5; 16]),
+            receipt: None,
         },
         ServerEvent::HoldExpired {
             hold_id: HoldId([5; 16]),
@@ -380,7 +391,23 @@ fn api_types_round_trip_as_json() {
         leaf_log2: 18,
         header_len: 700_000,
     });
-    json_round_trip(&HoldList { holds: vec![hold] });
+    json_round_trip(&HoldList {
+        holds: vec![hold, delivered_hold],
+    });
+    json_round_trip(&HoldDeliveredRequest {
+        receipt: ByteBuf(vec![1; 400]),
+    });
+    // An event or status from a server without receipts still decodes.
+    let old: ServerEvent =
+        serde_json::from_str(r#"{"type":"hold_delivered","hold_id":"BQUFBQUFBQUFBQUFBQUFBQ"}"#)
+            .expect("decodes");
+    assert_eq!(
+        old,
+        ServerEvent::HoldDelivered {
+            hold_id: HoldId([5; 16]),
+            receipt: None
+        }
+    );
     json_round_trip(&PushTokenRequest {
         platform: PushPlatform::AndroidFcm,
         token: "fcm-token".into(),

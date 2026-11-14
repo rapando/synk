@@ -353,9 +353,13 @@ async fn rotation_is_learned_and_transfers_continue_and_a_new_device_key_is_bloc
     })
     .await;
     let old_tk = bob.link.keys().transport_key().expect("tk");
+    let old_session = bob.link.keys().session().map(|s| s.token);
     let cert = bob.link.rotate_keys().await.expect("rotate");
     assert_eq!(cert.generation, 2);
     assert_ne!(cert.transport_key, old_tk);
+    // Security review L5: the session from before is not used again; the next call logs
+    // in with the new key.
+    assert_ne!(bob.link.keys().session().map(|s| s.token), old_session);
     bob.wait_link("rotated", |e| {
         *e == LinkEvent::KeysRotated { generation: 2 }
     })

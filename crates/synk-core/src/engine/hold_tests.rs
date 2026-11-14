@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
+use synk_proto::ByteBuf;
 use synk_proto::api::{CreateHoldRequest, HoldState, HoldStatus, ServerEvent};
 use synk_proto::chunking::{IndexSet, LEAF_LOG2_V1, LeafLayout};
 use synk_proto::identity::{DeviceCert, DeviceKey};
@@ -83,6 +84,8 @@ struct Row {
     state: HoldState,
     created_at: i64,
     expires_at: Option<i64>,
+    /// The receiver's receipt, once delivered.
+    receipt: Option<ByteBuf>,
 }
 
 impl Row {
@@ -111,6 +114,7 @@ impl Row {
             created_at: self.created_at,
             completed_at: self.expires_at.map(|e| e - DAY),
             expires_at: self.expires_at,
+            receipt: self.receipt.clone(),
         }
     }
 }
@@ -431,6 +435,7 @@ impl HoldService for View {
                     state: HoldState::Uploading,
                     created_at: s.now,
                     expires_at: None,
+                    receipt: None,
                 };
                 let status = row.status(id);
                 s.holds.insert(id, row);
@@ -657,7 +662,7 @@ impl HoldService for View {
         })
     }
 
-    fn delivered(&self, id: HoldId) -> HoldFuture<'_, ()> {
+    fn delivered(&self, id: HoldId, receipt: ByteBuf) -> HoldFuture<'_, ()> {
         Box::pin(async move {
             self.up()?;
             let sender = self.cloud.with(|s| {
@@ -671,11 +676,17 @@ impl HoldService for View {
                 row.state = HoldState::Delivered;
                 row.header = None;
                 row.segments.clear();
+                row.receipt = Some(receipt.clone());
                 Ok(Some(row.sender))
             })?;
             if let Some(sender) = sender {
-                self.cloud
-                    .notify(&sender, ServerEvent::HoldDelivered { hold_id: id });
+                self.cloud.notify(
+                    &sender,
+                    ServerEvent::HoldDelivered {
+                        hold_id: id,
+                        receipt: Some(receipt),
+                    },
+                );
             }
             Ok(())
         })
@@ -1976,6 +1987,72 @@ async fn sender_learns_of_a_delivery_at_restart() {
         "{seen:#?}"
     );
     a.store_drains().await;
+}
+
+/// Security review M1: the server says a held file was delivered, but the receiver
+/// never fetched it and no valid receipt comes with the claim (a forged one in the
+/// event, none in the status). The sender does not show Delivered, keeps the send
+/// across a restart, does not upload the file again, and delivers it direct when the
+/// receiver appears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delivery_without_the_receivers_receipt_is_not_believed() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = devices(&cloud);
+    let src = TempDir::new("src");
+    let (id, file) = hold_one(&mut a, &b, &src, SEGMENT + 5, "lie").await;
+    let (hold_id, sender) = cloud.with(|s| {
+        let (hold_id, row) = s.holds.iter_mut().next().expect("one hold");
+        row.state = HoldState::Delivered;
+        row.header = None;
+        row.segments.clear();
+        row.receipt = None;
+        (*hold_id, row.sender)
+    });
+    let is_delivered = |e: &TransferEvent| {
+        matches!(
+            e,
+            TransferEvent::State {
+                state: TransferState::Delivered,
+                ..
+            }
+        )
+    };
+    cloud.notify(
+        &sender,
+        ServerEvent::HoldDelivered {
+            hold_id,
+            receipt: Some(ByteBuf(vec![0xa1; 200])),
+        },
+    );
+    let seen = a
+        .until_state(id, |s| *s == TransferState::Paused(PauseReason::Offline))
+        .await;
+    assert!(!seen.iter().any(is_delivered), "{seen:#?}");
+    // The sender's list after a reconnect says the same, without a receipt.
+    cloud.set_down(true);
+    cloud.set_down(false);
+    let later = a.quiet(Duration::from_millis(600)).await;
+    assert!(!later.iter().any(is_delivered), "{later:#?}");
+    // Kept across a restart, and never uploaded again.
+    a.kill().await;
+    assert_eq!(a.stored().len(), 1);
+    a.start().await;
+    let later = a.quiet(Duration::from_millis(600)).await;
+    assert!(!later.iter().any(is_delivered), "{later:#?}");
+    assert_eq!(cloud.with(|s| s.holds.len()), 1, "uploaded again");
+    assert_eq!(a.stored().len(), 1);
+    // The receiver appears: the file goes direct and only then is it delivered.
+    b.start().await;
+    a.appear(&b);
+    b.appear(&a);
+    let (state, received) = b.until_terminal(id).await;
+    assert_eq!(state, TransferState::Saved, "{received:#?}");
+    let (state, sent) = a.until_terminal(id).await;
+    assert_eq!(state, TransferState::Delivered, "{sent:#?}");
+    assert_eq!(file_hash(&b.save.path().join("f.bin")), file_hash(&file));
+    assert!(lock(&b.counts.downloaded).is_empty());
+    a.store_drains().await;
+    b.store_drains().await;
 }
 
 /// A receiver that deferred the offer (its policy) does not download from the hold

@@ -17,10 +17,11 @@ use axum::response::Response;
 use bytes::Bytes;
 use synk_proto::FromBase64;
 use synk_proto::api::{
-    ApiErrorCode, CreateHoldRequest, HoldList, HoldState, HoldStatus, OCTET_STREAM,
+    ApiErrorCode, CreateHoldRequest, HoldDeliveredRequest, HoldList, HoldState, HoldStatus,
+    OCTET_STREAM,
 };
 use synk_proto::chunking::{LEAF_LOG2_V1, LeafLayout};
-use synk_proto::hold::MAX_HEADER_LEN;
+use synk_proto::hold::{MAX_HEADER_LEN, MAX_RECEIPT_LEN};
 use synk_proto::ids::HoldId;
 
 use crate::auth::Authed;
@@ -518,14 +519,21 @@ fn octet_response(status: StatusCode, body: Body, len: u64, range: Option<String
     res
 }
 
-/// `POST /v1/holds/{hold_id}/delivered` → 204. Receiver, after the whole-file check;
-/// deletes the objects at once and tells the sender. A repeat is a no-op.
+/// `POST /v1/holds/{hold_id}/delivered` `HoldDeliveredRequest` → 204. Receiver, after
+/// the whole-file check; stores its signed receipt (opaque, 1..=`MAX_RECEIPT_LEN`
+/// bytes; required, security review M1) on the tombstone, deletes the objects at once,
+/// and tells the sender with the receipt. A repeat is a no-op (the first receipt stays).
 pub(super) async fn delivered(
     State(state): State<AppState>,
     authed: Authed,
     Path(raw_id): Path<String>,
+    ApiJson(req): ApiJson<HoldDeliveredRequest>,
 ) -> Result<StatusCode, ApiErr> {
     limit(&state, &authed)?;
+    let receipt = req.receipt.0;
+    if receipt.is_empty() || receipt.len() > MAX_RECEIPT_LEN {
+        return Err(ApiErr::bad_request("receipt must be 1 to 4096 bytes"));
+    }
     let (row, role) = load(&state, &authed, &raw_id).await?;
     require(role, Role::Receiver)?;
     let d = state.hold_deadlines();
@@ -534,7 +542,7 @@ pub(super) async fn delivered(
         HoldState::Ready => {}
         s => return Err(wrong_state(s)),
     }
-    if !db::deliver(&state.db, &row.id, d.now).await? {
+    if !db::deliver(&state.db, &row.id, d.now, &receipt).await? {
         let again = db::get(&state.db, &row.id)
             .await?
             .ok_or_else(ApiErr::not_found)?;
@@ -546,7 +554,7 @@ pub(super) async fn delivered(
     tracing::info!(hold = ?row.id, "hold delivered");
     state
         .hold_notifier
-        .hold_delivered(row.sender_device, row.id);
+        .hold_delivered(row.sender_device, row.id, &receipt);
     delete_objects(&state, row.id).await;
     Ok(StatusCode::NO_CONTENT)
 }

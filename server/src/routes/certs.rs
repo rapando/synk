@@ -61,16 +61,26 @@ pub(super) async fn rotate(
         tracing::info!(reason = %e, "rotation proof rejected");
         ApiErr::unauthorized(e.to_string())
     })?;
-    match devices::rotate(&state.db, authed.device_id, &req.cert).await? {
-        RotateOutcome::Done => {
+    match devices::rotate(&state.db, authed.device_id, &req.cert, &authed.session_hash).await? {
+        RotateOutcome::Done { sessions_revoked } => {
             tracing::info!(
                 device_id = authed.device_id,
                 generation = req.cert.generation,
+                sessions_revoked,
                 "certificate rotated"
             );
             // Task 8: ContactCertRotated to connected contacts; the old key's address
             // and relay connections are dropped.
             crate::events::cert_rotated(&state, authed.device_id, &req.cert).await;
+            // Security review L5: the other sessions were deleted with the rotation;
+            // their event connections end now (the bus does not know which connection
+            // belongs to which session, so every one of the device's closes with
+            // `SESSION_ENDED`: the caller's own client logs in again and reconnects).
+            if sessions_revoked > 0 {
+                state
+                    .events
+                    .close_device(authed.device_id, crate::events::CloseReason::SessionEnded);
+            }
             Ok(StatusCode::NO_CONTENT)
         }
         RotateOutcome::StaleGeneration => Err(ApiErr::conflict(

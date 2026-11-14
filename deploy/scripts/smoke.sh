@@ -123,7 +123,9 @@ cli hold get-header --server "$API" --keys "$WORK/bob" "$HOLD" "$WORK/header.out
 cli hold get-chunk --server "$API" --keys "$WORK/bob" "$HOLD" 0 "$WORK/seg0.out"
 cmp "$WORK/header.bin" "$WORK/header.out" || fail "header differs"
 cmp "$WORK/seg0.bin" "$WORK/seg0.out" || fail "segment differs"
-cli hold delivered --server "$API" --keys "$WORK/bob" "$HOLD"
+# The receipt is opaque to the server (the engine signs a real one); any bytes do here.
+head -c 128 /dev/urandom >"$WORK/receipt.bin"
+cli hold delivered --server "$API" --keys "$WORK/bob" "$HOLD" "$WORK/receipt.bin"
 cli hold status --server "$API" --keys "$WORK/alice" "$HOLD" | tee "$WORK/status.txt"
 grep -qi 'state delivered' "$WORK/status.txt" || fail "hold not delivered"
 

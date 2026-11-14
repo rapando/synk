@@ -23,6 +23,7 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
   - The receiver sends it with `POST /v1/holds/{id}/delivered`. The server stores it and relays it in `HoldDelivered` and in the status.
   - The sender marks the file Delivered only after verifying the receipt under the receiver's pinned certificate.
   - Without a valid receipt the send stays Held (or is shown as unconfirmed) and keeps its state for a direct `Delivered`.
+- **Status: Fixed (2026-11-14, code complete).** The receiver signs a delivery receipt with its certified transport key: `HoldReceipt{version, cert, signature}` over `"synk/hold/v1/receipt\0" || hold_id || transfer_id || file_index u32 || root` (`synk_proto::hold::receipt_signing_bytes`; `engine/hold_crypto.rs::sign_receipt`) and sends it in `POST /v1/holds/{id}/delivered` (`HoldDeliveredRequest`, now required: 400 without one). The server stores it opaque on the tombstone (migration `0006_hold_receipts.sql`) and returns it in the status, the sender's list, and `HoldDelivered{hold_id, receipt}`. The sender marks the file Delivered only if `synk_proto::verify::verify_hold_receipt` accepts it (certificate under the pinned device key, generation not below the newest known, signature for this hold, transfer, file, and root). Otherwise the file is recorded `unconfirmed` (never held again, so a lying server cannot make it loop), the send is kept and shown `Paused(Offline)`, and it completes only on the receiver's own `Delivered` (or a direct pull). PROTOCOL §4.4 and §7.3 updated. Tests: `synk_proto::hold::tests::receipt_bytes_have_a_fixed_layout_and_bind_every_field`, `receipt_round_trips_through_cbor_within_its_bound`, `synk_proto::verify::tests::hold_receipt_verifies_only_for_its_hold_file_and_receiver`, `engine::hold_crypto::tests::receipts_are_signed_by_the_receiver_and_verify_only_for_their_file`, `engine::hold_tests::delivery_without_the_receivers_receipt_is_not_believed` (forged receipt in the event, none in the status, a restart, then direct delivery), the existing held-route tests (now delivered through real receipts), and server `api::holds::happy_path_out_of_order_with_repeat_then_ranged_download_and_delivery` and `ready_and_delivered_events_reach_only_the_right_device` (Docker; not run here) (missing, empty, oversized receipt → 400; receipt in status, list, and event; a repeat keeps the first).
 
 ### M2 — the macOS Keychain fallback device key is a raw software key with no Keychain-enforced unlock (CONFIRMED in code; applies only when the Secure Enclave is not used)
 - **Component:** `synk_platform_keys` (macOS).
@@ -38,6 +39,8 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
   - Read it with `kSecUseAuthenticationContext` set to the evaluated `LAContext`, so the Keychain itself demands the unlock. Better still, store it as a Keychain `SecKey` (`kSecClassKey`) with that access control and sign through `SecKeyCreateSignature`.
   - Log which path is in use (already done) and record it in SPEC §11.
 
+- **Status: Fixed (2026-11-14, code complete; not yet run in the app).** The fallback is now a P-256 `SecKey` generated inside the Keychain (`SecKeyCreateRandomKey`, `kSecAttrIsPermanent`, `kSecAttrIsExtractable = false`) and used through `SecKeyCreateSignature` with the evaluated `LAContext`; no raw key bytes exist in the process or the Keychain. Entitled builds put it in the data-protection Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` + `.userPresence` (Keychain-enforced unlock). Ad-hoc builds get errSecMissingEntitlement there and the file-based Keychain has no `SecAccessControl` (TN3137), so the key is in the login Keychain, non-extractable (an ad-hoc probe confirmed `SecKeyCopyExternalRepresentation` and `SecItemExport` both refuse, -25316), usable without a prompt only by the creating app's code signature (default ACL); user presence there is still the app's LocalAuthentication prompt. Residual risk (ad-hoc fallback only): code running as Synk, or a process the user approves in a Keychain prompt, can sign with the key while it runs but cannot copy it. An old raw fallback record reads as invalidated (re-register). SPEC §11 records this.
+
 ## Low
 
 ### L1 — a received name can still start with a dot (CONFIRMED, reproduced)
@@ -45,6 +48,7 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
 - **Scenario:** whitespace between dots survives `trim_start_matches('.')` and is trimmed afterwards. Results: `". .bashrc"` → `".bashrc"`, `". . .ssh"` → `". .ssh"`. The peer gets a hidden file in the save folder.
 - **Why it matters:** PROTOCOL §4.4 and the skill promise "leading dots (no hidden files)".
 - **Fix:** trim dots and whitespace together, e.g. `trim_start_matches(|c: char| c == '.' || c.is_whitespace())`, then test those inputs.
+- **Status: Fixed (2026-11-14, code complete).** `sanitize` trims dots and whitespace together at both ends. Test: `names::tests::whitespace_between_leading_dots_leaves_no_hidden_name` (`". .bashrc"`, `". . .ssh"`, Unicode spaces, all-dots names).
 
 ### L2 — the `Hello` rollback floor ignores the generation the directory already accepted (CONFIRMED)
 - **Where:**
@@ -58,6 +62,7 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
 - **Fix:**
   - Use the larger of the `peers/` generation and the directory's pinned certificate generation as the floor (e.g. `ContactPolicy::highest_generation`).
   - Accept a presence-reported key only when no newer certified key is pinned.
+- **Status: Fixed (2026-11-14, code complete).** `Hello` uses the larger of the `peers/` generation and `ContactPolicy::highest_generation` (the pinned certificate's generation in `ServerDirectory`) as the floor. The directory remembers the last 8 transport keys a newer certificate replaced (`StoredContact::retired`, serde default) and presence never vouches for them. Tests: `engine::tests::hello_floor_includes_the_directorys_newer_generation`, `link::directory::tests::presence_never_vouches_for_a_replaced_transport_key`.
 
 ### L3 — a misbehaving contact can grow the peer's memory without bound (CONFIRMED)
 - **Where:**
@@ -65,11 +70,13 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
   - `session.rs:526-546` and `:599-623`: a reply is queued per incoming `Resume`, `Cancel`, or malformed frame.
 - **Scenario:** a connected contact streams small control messages and never reads its control stream. `write_loop` stops at QUIC flow control while `read_loop` keeps queueing replies, until the app runs out of memory.
 - **Fix:** use a bounded channel per session and close the session when it is full, or stop reading while the outgoing queue is above a limit.
+- **Status: Fixed (2026-11-14, code complete).** The per-session control queue is bounded (`session::CONTROL_QUEUE_CAP` = 16,384 messages); on overflow the session closes with code 0, reason "control queue full", and both sides reconnect. Test: `engine::tests::control_flood_from_a_peer_that_never_reads_closes_the_session` (a raw peer with a 4 KiB receive window floods `Cancel`s and never reads).
 
 ### L4 — release builds accept an `http://` server URL (CONFIRMED)
 - **Where:** `crates/synk-core/src/link/client.rs:247-253`. The URL comes from `--dart-define=SYNK_SERVER_URL` (`app/lib/engine/engine_start.dart:16`).
 - **Scenario:** a release build made with an `http://` URL sends session, invite, and push tokens in cleartext. reqwest ignores Android's cleartext policy.
 - **Fix:** refuse `http://` unless the build is a debug build or the host is loopback.
+- **Status: Fixed (2026-11-14, code complete).** `link::client::check_url`: `https://` always; `http://` in every build only for loopback (`localhost`, `127/8`, `::1`); debug builds also for private-network IP literals (`10/8` incl. the emulator's `10.0.2.2`, `172.16/12`, `192.168/16`, `169.254/16`, `fc00::/7`, `fe80::/10`) and single-label Docker host names. Enforced by `ServerClient::new` and by the FFI `init` for the server and relay URLs (`InvalidArgument`). `synk-cli --relay` is not checked (operator tool). Tests: `link::client::tests::plain_http_is_refused_outside_loopback_in_release_builds` (both build kinds), `app::tests::plain_http_urls_outside_loopback_are_refused_before_start` (synk-ffi).
 
 ### L5 — sessions survive a key rotation (CONFIRMED; documented behaviour)
 - **Where:** `server/src/routes/certs.rs:44-80` and `db::devices::rotate`. Only relay connections are closed (PROTOCOL §8.2 "Relay access"). PROTOCOL §3.3 says "Existing sessions stay valid across a rotation".
@@ -79,6 +86,7 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
   - read contacts and presence addresses;
   - keep an event stream.
 - **Fix:** on `POST /v1/certs`, delete every other session of the device and close their event connections, keeping only the calling session.
+- **Status: Fixed (2026-11-14, code complete).** Server: `db::devices::rotate` deletes every other session of the device in the rotation's transaction, and the route then closes the device's event connections with `SESSION_ENDED` (the caller's client logs in again). Client: after its own rotation the link drops the session it rotated with, so the next call logs in with the new key; local peer sessions end with the engine restart `KeysRotated` asks for (the FFI restarts at once). A contact's `ContactCertRotated` closes a live peer session that still runs on the old transport key (`EngineControl::peer_cert_rotated`). Tests: server `api::certs::rotation_revokes_the_devices_other_sessions`, `engine::tests::a_contacts_rotation_closes_its_session_on_the_old_key`, and an assertion in `synk-link-tests` `rotation_is_learned_and_transfers_continue_and_a_new_device_key_is_blocked` (not run here: Docker suites skipped for disk space). Residual: the calling session itself stays valid until it expires (as the review recommends); the client no longer uses it.
 
 ### L6 — Android Auto Backup includes the engine's data (CONFIRMED manifest; backup contents SUSPECTED)
 - **Where:** `app/android/app/src/main/AndroidManifest.xml:18-21`. `<application>` has no `android:allowBackup`, `fullBackupContent`, or `dataExtractionRules`, so the default `true` applies.
@@ -90,10 +98,14 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
 - **Why it matters:** keys are useless elsewhere (non-exportable Keystore wrapping key; on restore they fail with `AEADBadTagException` and are deleted), but file names, notes, and the contact graph leave the device. SPEC §5 and the skill rule out backup of identity material.
 - **Fix:** set `android:allowBackup="false"`, or add `dataExtractionRules`/`fullBackupContent` that exclude the engine directory and the keys.
 
+- **Status: Fixed (2026-11-14, code complete).** `android:allowBackup="false"` plus `android:dataExtractionRules="@xml/data_extraction_rules"`, which excludes every domain (root, file, database, sharedpref, external, device_*) from both `<cloud-backup>` and `<device-transfer>`. `allowBackup="false"` alone is not enough on Android 12+ with targetSdk ≥ 31: some devices still run device-to-device transfers. Checked in the merged release manifest.
+
 ### L7 — the release APK is signed with the debug key (CONFIRMED)
 - **Where:** `app/android/app/build.gradle.kts:43-44`; `.github/workflows/build.yml:152-157` builds `--release` with it.
 - **Scenario:** every CI runner has a fresh debug keystore, so APKs from different runs cannot update each other. A tester who updates must uninstall, which deletes the Keystore device key and the identity (no recovery). The APK also carries no stable publisher identity to check a download against.
 - **Fix:** sign release builds with a release keystore from CI secrets before any distribution (platform-release skill).
+
+- **Status: Fixed (2026-11-14, code complete).** `build.gradle.kts` signs release builds from `app/android/key.properties` (git-ignored) when present; otherwise it falls back to the debug key and warns "the release APK is DEBUG-SIGNED". `build.yml` writes the keystore and `key.properties` from the optional secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (passed by `release.yml`), else stays debug-signed with a warning annotation. Key creation and secrets: `docs/RELEASING.md` "Android signing". Until the owner adds the secrets, CI APKs remain debug-signed.
 
 ## Info
 

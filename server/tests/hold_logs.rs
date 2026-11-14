@@ -140,8 +140,15 @@ async fn hold_lifecycle_logs_nothing_secret() {
         .await
         .expect("request");
     let _ = srv.get(&chunk0, &s.session).await; // forbidden
-    srv.post::<()>(&path(paths::HOLD_DELIVERED, &id), None, Some(&r.session))
-        .await;
+    let receipt = synk_proto::api::HoldDeliveredRequest {
+        receipt: synk_proto::ByteBuf(vec![0x5a; 200]),
+    };
+    srv.post(
+        &path(paths::HOLD_DELIVERED, &id),
+        Some(&receipt),
+        Some(&r.session),
+    )
+    .await;
     // A cancelled one and a sweep.
     let st: HoldStatus = srv
         .post(paths::HOLDS, Some(&req), Some(&s.session))

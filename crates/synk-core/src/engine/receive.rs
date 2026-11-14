@@ -1132,11 +1132,36 @@ impl Task {
         if todo.is_empty() {
             return;
         }
+        // Each confirmation carries this device's signed receipt (security review M1):
+        // the sender marks the file delivered only on it, never on the server's word.
+        let identity = &self.inner.cfg.identity;
+        let todo: Vec<(u32, HoldId, Option<synk_proto::ByteBuf>)> = todo
+            .into_iter()
+            .map(|(file, hold_id)| {
+                let receipt = self.record.offer.files.get(file as usize).and_then(|f| {
+                    super::hold_crypto::sign_receipt(
+                        identity.transport_secret(),
+                        identity.cert(),
+                        &hold_id,
+                        &self.t.id,
+                        file,
+                        &f.root,
+                    )
+                    .ok()
+                });
+                (file, hold_id, receipt)
+            })
+            .collect();
         self.confirming = true;
         let t = self.t.clone();
         self.inner.spawn(async move {
-            for (file, hold_id) in todo {
-                let accepted = match rt.service.delivered(hold_id).await {
+            for (file, hold_id, receipt) in todo {
+                let answer = match receipt {
+                    Some(receipt) => rt.service.delivered(hold_id, receipt).await,
+                    // Cannot sign: the sender must hear of the delivery directly.
+                    None => Err(hold::HoldError::Rejected("no receipt".into())),
+                };
+                let accepted = match answer {
                     Ok(()) => Some(true),
                     Err(e) if e.is_transient() => None,
                     // Expired, cancelled, or unknown: the server will never take it.

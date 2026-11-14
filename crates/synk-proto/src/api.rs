@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bytes::ByteBuf;
 use crate::chunking::IndexSet;
 use crate::identity::{DeviceCert, DeviceKey, EcdsaSignature, Ed25519Signature, TransportKey};
 use crate::ids::{ChallengeId, HoldId, InviteId, InviteToken, Nonce, SessionToken};
@@ -66,7 +67,8 @@ pub mod paths {
     pub const HOLD_CHUNK: &str = "/v1/holds/{hold_id}/chunks/{index}";
     /// `POST` (sender, empty) → [`super::HoldStatus`]; starts the 24 h clock.
     pub const HOLD_COMPLETE: &str = "/v1/holds/{hold_id}/complete";
-    /// `POST` (receiver, empty) → 204; deletes the stored objects at once.
+    /// `POST` (receiver, [`super::HoldDeliveredRequest`] with its signed receipt) → 204;
+    /// deletes the stored objects at once.
     pub const HOLD_DELIVERED: &str = "/v1/holds/{hold_id}/delivered";
     /// `PUT` [`super::PushTokenRequest`] → 204; `DELETE` → 204.
     pub const PUSH_TOKEN: &str = "/v1/push-token";
@@ -361,6 +363,10 @@ pub enum ServerEvent {
     HoldDelivered {
         /// The hold.
         hold_id: HoldId,
+        /// The receiver's signed receipt (CBOR [`crate::hold::HoldReceipt`]), as it
+        /// was uploaded. The sender marks the file delivered only if it verifies.
+        #[serde(default)]
+        receipt: Option<ByteBuf>,
     },
     /// A hold the caller sent expired unclaimed.
     HoldExpired {
@@ -442,6 +448,17 @@ pub struct HoldStatus {
     /// Unix seconds; `completed_at + 24 h`.
     #[serde(default)]
     pub expires_at: Option<i64>,
+    /// `delivered` only: the receiver's signed receipt (CBOR
+    /// [`crate::hold::HoldReceipt`], opaque to the server).
+    #[serde(default)]
+    pub receipt: Option<ByteBuf>,
+}
+
+/// `POST /v1/holds/{id}/delivered` body (receiver).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldDeliveredRequest {
+    /// CBOR [`crate::hold::HoldReceipt`], 1..=[`crate::hold::MAX_RECEIPT_LEN`] bytes.
+    pub receipt: ByteBuf,
 }
 
 /// Holds visible to the caller.

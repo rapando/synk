@@ -288,7 +288,7 @@ impl Ctx<'_> {
                         self.tell(UploadMsg::Ended {
                             hold_id: hold.hold_id,
                             outcome: if st.state == HoldState::Delivered {
-                                HoldOutcome::Delivered
+                                HoldOutcome::Delivered(st.receipt.clone())
                             } else {
                                 HoldOutcome::Expired
                             },

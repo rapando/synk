@@ -56,11 +56,32 @@ pub(crate) struct StoredContact {
     /// kept with the pin, so removing the contact forgets it too.
     #[serde(default)]
     pub mine: bool,
+    /// Transport keys of certificates this pin replaced with newer ones (the latest
+    /// [`MAX_RETIRED_KEYS`]). Presence never vouches for them (security review L2): a
+    /// lying server cannot make an old, possibly stolen key pass the connection hook.
+    #[serde(default)]
+    pub retired: Vec<TransportKey>,
 }
+
+/// Retired transport keys remembered per contact.
+const MAX_RETIRED_KEYS: usize = 8;
 
 impl StoredContact {
     fn usable(&self) -> bool {
         self.connected && self.presented_key.is_none()
+    }
+
+    /// Takes a newer certificate; the old transport key is retired.
+    fn replace_cert(&mut self, cert: &DeviceCert) {
+        let old = self.cert.transport_key;
+        if old != cert.transport_key && !self.retired.contains(&old) {
+            self.retired.push(old);
+            if self.retired.len() > MAX_RETIRED_KEYS {
+                self.retired.remove(0);
+            }
+        }
+        self.retired.retain(|k| *k != cert.transport_key);
+        self.cert = cert.clone();
     }
 }
 
@@ -137,7 +158,7 @@ impl DirState {
                 }
                 // Generation rollback is refused: the newest accepted certificate stays.
                 if c.cert.generation > entry.cert.generation {
-                    entry.cert = c.cert.clone();
+                    entry.replace_cert(&c.cert);
                     changed = true;
                 }
                 let applied = if was {
@@ -173,6 +194,7 @@ impl DirState {
                         connected: true,
                         presented_key: None,
                         mine: false,
+                        retired: Vec::new(),
                     },
                 );
                 (Applied::Connected, true)
@@ -284,7 +306,7 @@ impl DirState {
         if !entry.usable() || cert.generation <= entry.cert.generation {
             return false;
         }
-        entry.cert = cert.clone();
+        entry.replace_cert(cert);
         self.changed();
         true
     }
@@ -403,20 +425,30 @@ impl DirState {
         }
     }
 
+    /// The contact whose certified transport key is `transport`, or whose live presence
+    /// reports it (a rotation whose certificate has not arrived yet; `Hello` then proves
+    /// it). Presence never vouches for a key this pin already replaced (security review
+    /// L2); and `Hello` refuses any certificate older than [`DirState::highest_generation`].
     fn pinned_device(&self, transport: &TransportKey) -> Option<DeviceKey> {
         self.contacts
             .values()
             .filter(|c| c.usable())
             .find(|c| {
                 c.cert.transport_key == *transport
-                    || self.presence.get(&c.device_key).is_some_and(|p| {
-                        p.online
-                            && p.addr
-                                .as_ref()
-                                .is_some_and(|a| a.transport_key == *transport)
-                    })
+                    || (!c.retired.contains(transport)
+                        && self.presence.get(&c.device_key).is_some_and(|p| {
+                            p.online
+                                && p.addr
+                                    .as_ref()
+                                    .is_some_and(|a| a.transport_key == *transport)
+                        }))
             })
             .map(|c| c.device_key)
+    }
+
+    /// The generation of the newest certificate pinned for `device`.
+    pub(crate) fn highest_generation(&self, device: &DeviceKey) -> Option<u32> {
+        self.by_device(device).map(|c| c.cert.generation)
     }
 
     fn peer_status(&self, device: &DeviceKey) -> PeerStatus {
@@ -548,6 +580,10 @@ impl ContactPolicy for ServerDirectory {
 
     fn peer_status(&self, device: &DeviceKey) -> PeerStatus {
         lock(&self.0.dir).peer_status(device)
+    }
+
+    fn highest_generation(&self, device: &DeviceKey) -> Option<u32> {
+        lock(&self.0.dir).highest_generation(device)
     }
 
     fn cert_verified(&self, cert: &DeviceCert) {
@@ -723,6 +759,73 @@ mod tests {
         );
         assert_eq!(st.peer_status(&stranger), PeerStatus::NotContact);
         assert_eq!(st.lookup(&stranger, None), None);
+    }
+
+    /// Security review L2: once a newer certificate is pinned, presence no longer vouches
+    /// for the transport key it replaced, and the pin reports its generation as the
+    /// `Hello` floor. A key nobody has certified yet (a rotation in flight) still may.
+    #[test]
+    fn presence_never_vouches_for_a_replaced_transport_key() {
+        let mut st = DirState::default();
+        let bob = SoftwareDeviceSigner::generate().expect("signer");
+        let (c1, c2) = (cert(&bob, 1), cert(&bob, 2));
+        st.apply_contact(&contact("bob", &c1));
+        assert_eq!(st.highest_generation(&bob.device_key()), Some(1));
+        // `ContactCertRotated` to generation 2.
+        assert!(st.update_cert(&c2));
+        assert_eq!(st.highest_generation(&bob.device_key()), Some(2));
+        let reports = |st: &mut DirState, key| {
+            st.set_presence(
+                bob.device_key(),
+                Presence {
+                    online: true,
+                    addr: Some(PeerAddr {
+                        transport_key: key,
+                        relay_url: None,
+                        direct_addrs: vec![],
+                    }),
+                },
+            );
+        };
+        // A lying presence entry for the old key: refused at the hook.
+        reports(&mut st, c1.transport_key);
+        assert_eq!(st.pinned_device(&c1.transport_key), None);
+        assert_eq!(st.pinned_device(&c2.transport_key), Some(bob.device_key()));
+        // A key no certificate named yet is still let through to `Hello`.
+        let next = cert(&bob, 3).transport_key;
+        reports(&mut st, next);
+        assert_eq!(st.pinned_device(&next), Some(bob.device_key()));
+        // The same through the contact list (`apply_contact`), and kept on disk.
+        let mut st2 = DirState::default();
+        st2.apply_contact(&contact("bob", &c1));
+        st2.apply_contact(&contact("bob", &c2));
+        reports(&mut st2, c1.transport_key);
+        assert_eq!(st2.pinned_device(&c1.transport_key), None);
+        let doc: ContactsDoc = from_cbor(&to_cbor(&st2.doc()).expect("enc")).expect("dec");
+        assert_eq!(doc.contacts[0].retired, vec![c1.transport_key]);
+        // An older pins file (no `retired` field) still loads.
+        assert!(
+            from_cbor::<StoredContact>(
+                &to_cbor(&OldContact {
+                    username: Username::parse("bob").expect("name"),
+                    device_key: bob.device_key(),
+                    cert: c1.clone(),
+                    since: 1,
+                    connected: true,
+                })
+                .expect("enc")
+            )
+            .is_ok_and(|c| c.retired.is_empty())
+        );
+    }
+
+    #[derive(Serialize)]
+    struct OldContact {
+        username: Username,
+        device_key: DeviceKey,
+        cert: DeviceCert,
+        since: i64,
+        connected: bool,
     }
 
     #[test]

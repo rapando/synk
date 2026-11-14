@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
+use synk_proto::ByteBuf;
 use synk_proto::api::{CreateHoldRequest, HoldState, HoldStatus, ServerEvent};
 use synk_proto::chunking::{LEAF_LOG2_V1, LeafLayout};
 use synk_proto::hold::HeldHeader;
@@ -145,8 +146,9 @@ pub trait HoldService: Send + Sync + fmt::Debug {
         segment: u64,
         range: Range<u64>,
     ) -> HoldFuture<'_, Box<dyn HoldBody>>;
-    /// `POST /v1/holds/{id}/delivered`.
-    fn delivered(&self, id: HoldId) -> HoldFuture<'_, ()>;
+    /// `POST /v1/holds/{id}/delivered` with this device's signed receipt (CBOR
+    /// `HoldReceipt`, [`super::hold_crypto::sign_receipt`]).
+    fn delivered(&self, id: HoldId, receipt: ByteBuf) -> HoldFuture<'_, ()>;
 }
 
 /// Timing and parallelism of the held route.
@@ -181,10 +183,12 @@ impl Default for HeldTuning {
 }
 
 /// How a hold of one of this device's sends ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HoldOutcome {
-    /// The receiver confirmed the file.
-    Delivered,
+    /// The server reports the file delivered, with the receipt it relays (if any). The
+    /// send counts it as delivered only if the receipt verifies as the receiver's
+    /// (security review M1).
+    Delivered(Option<ByteBuf>),
     /// Unclaimed for 24 h (or the upload was idle that long).
     Expired,
     /// Cancelled, or unknown to the server.
@@ -477,8 +481,8 @@ async fn manager(inner: Arc<Inner>, rt: Arc<Runtime>, mut rx: mpsc::UnboundedRec
                             let (inner2, rt2) = (inner.clone(), rt.clone());
                             inner.spawn(async move { inspect(&inner2, &rt2, hold).await });
                         }
-                        ServerEvent::HoldDelivered { hold_id } => {
-                            broadcast(&inner, hold_id, HoldOutcome::Delivered);
+                        ServerEvent::HoldDelivered { hold_id, receipt } => {
+                            broadcast(&inner, hold_id, HoldOutcome::Delivered(receipt));
                         }
                         ServerEvent::HoldExpired { hold_id } => {
                             broadcast(&inner, hold_id, HoldOutcome::Expired);
@@ -500,7 +504,7 @@ async fn manager(inner: Arc<Inner>, rt: Arc<Runtime>, mut rx: mpsc::UnboundedRec
 /// Tells every send about the end of a hold; the one that owns it acts.
 fn broadcast(inner: &Inner, hold_id: HoldId, outcome: HoldOutcome) {
     for t in lock(&inner.outgoing).values() {
-        t.send(OutMsg::HoldEnded(hold_id, outcome));
+        t.send(OutMsg::HoldEnded(hold_id, outcome.clone()));
     }
 }
 
@@ -531,7 +535,11 @@ async fn sync(inner: &Arc<Inner>, rt: &Arc<Runtime>) {
     let mut orphans = Vec::new();
     for hold in holds {
         match hold.state {
-            HoldState::Delivered => broadcast(inner, hold.hold_id, HoldOutcome::Delivered),
+            HoldState::Delivered => broadcast(
+                inner,
+                hold.hold_id,
+                HoldOutcome::Delivered(hold.receipt.clone()),
+            ),
             HoldState::Expired => broadcast(inner, hold.hold_id, HoldOutcome::Expired),
             HoldState::Cancelled => broadcast(inner, hold.hold_id, HoldOutcome::Gone),
             HoldState::Uploading => {
@@ -655,10 +663,20 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
         // held copy presented again: nothing is downloaded. If the files were saved,
         // say so, so the server drops its copy and the sender learns of the delivery.
         if saved {
-            let service = rt.service.clone();
-            inner.spawn(async move {
-                let _ = service.delivered(id).await;
-            });
+            let identity = &inner.cfg.identity;
+            if let Ok(receipt) = hold_crypto::sign_receipt(
+                identity.transport_secret(),
+                identity.cert(),
+                &id,
+                &transfer,
+                attach.file_index,
+                &attach.entry.root,
+            ) {
+                let service = rt.service.clone();
+                inner.spawn(async move {
+                    let _ = service.delivered(id, receipt).await;
+                });
+            }
         }
         return Some(Seen::Rejected);
     }

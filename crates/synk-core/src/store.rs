@@ -197,6 +197,11 @@ pub struct OutgoingFileState {
     /// The file's hold on the server, while there is one (PROTOCOL §7).
     #[serde(default)]
     pub hold: Option<HoldUpload>,
+    /// The server reported a hold of this file delivered without a valid receipt from
+    /// the receiver (security review M1): not counted as delivered, and never uploaded
+    /// to the hold store again; the send waits for the receiver's own `Delivered`.
+    #[serde(default)]
+    pub unconfirmed: bool,
 }
 
 /// Sender state of one file's hold (PROTOCOL §6 "Sender", §7.3). Everything needed to
