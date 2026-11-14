@@ -8,16 +8,27 @@ enum Presence { online, offline, waiting }
 /// A 7 px presence dot. Silent to screen readers unless [announce] is set,
 /// because it normally sits next to a word that says the same thing.
 class StatusDot extends StatelessWidget {
-  const StatusDot(this.presence, {super.key, this.announce = false});
+  const StatusDot(
+    this.presence, {
+    super.key,
+    this.announce = false,
+    this.color,
+  });
 
   final Presence presence;
   final bool announce;
 
-  Color get _color => switch (presence) {
-    Presence.online => SynkColors.emerald,
-    Presence.offline => SynkColors.textMuted,
-    Presence.waiting => SynkColors.amber,
-  };
+  /// Overrides the presence colour (the conversation header's route dot:
+  /// emerald Direct, cyan Relayed).
+  final Color? color;
+
+  Color get _color =>
+      color ??
+      switch (presence) {
+        Presence.online => SynkColors.emerald,
+        Presence.offline => SynkColors.textMuted,
+        Presence.waiting => SynkColors.amber,
+      };
 
   @override
   Widget build(BuildContext context) {

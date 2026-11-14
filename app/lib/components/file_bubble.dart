@@ -11,8 +11,10 @@ import 'synk_icon.dart';
 import 'tappable.dart';
 
 /// One file in a conversation: optional media thumbnail, name, one status
-/// line, optional progress bar, optional note, and the one follow-up action
-/// for expired ("Send again") and failed ("Retry") files.
+/// line, optional progress bar, optional note, and the one follow-up action:
+/// "Send again" for expired files and the sender's failed or cancelled ones
+/// ([onSendAgain]), "Retry" for the receiver's failed ones ([onRetry]), "Download now" for files waiting for
+/// Wi-Fi ([onDownloadNow]).
 class FileBubble extends StatelessWidget {
   const FileBubble({
     super.key,
@@ -23,6 +25,8 @@ class FileBubble extends StatelessWidget {
     this.onResume,
     this.onSendAgain,
     this.onRetry,
+    this.onDownloadNow,
+    this.onMenu,
     this.widthFraction = SynkSizes.bubbleFraction,
   });
 
@@ -41,6 +45,10 @@ class FileBubble extends StatelessWidget {
   final VoidCallback? onResume;
   final VoidCallback? onSendAgain;
   final VoidCallback? onRetry;
+  final VoidCallback? onDownloadNow;
+
+  /// Long press (touch) or secondary click (mouse): the bubble's menu.
+  final VoidCallback? onMenu;
 
   /// Maximum width as a fraction of the conversation column.
   final double widthFraction;
@@ -57,6 +65,8 @@ class FileBubble extends StatelessWidget {
       FileSaved() => l10n.fileSaved,
       FileExpired() => l10n.fileExpired,
       FileFailed() => l10n.fileFailed,
+      FileCancelled() => l10n.fileCancelled,
+      FileWaitingForWifi() => l10n.fileWaitingForWifi,
     };
     final moving = state is FileSending || state is FileReceiving;
     if (moving && left != null) {
@@ -87,10 +97,17 @@ class FileBubble extends StatelessWidget {
     }
 
     Widget? action;
-    if (state is FileExpired && onSendAgain != null) {
+    // Expired: Send again. Failed or cancelled: Send again for the sender,
+    // Retry for the receiver.
+    final ended =
+        state is FileExpired ||
+        (outgoing && (state is FileFailed || state is FileCancelled));
+    if (ended && onSendAgain != null) {
       action = _action(l10n.sendAgain, onSendAgain);
     } else if (state is FileFailed && onRetry != null) {
       action = _action(l10n.retry, onRetry);
+    } else if (state is FileWaitingForWifi && onDownloadNow != null) {
+      action = _action(l10n.downloadNow, onDownloadNow);
     }
 
     final fileRow = Row(
@@ -165,11 +182,17 @@ class FileBubble extends StatelessWidget {
     );
 
     final tap = onTap;
-    if (tap != null) {
+    final menu = onMenu;
+    if (tap != null || menu != null) {
       bubble = GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: tap,
-        child: MouseRegion(cursor: SystemMouseCursors.click, child: bubble),
+        onLongPress: menu,
+        onSecondaryTap: menu,
+        child: MouseRegion(
+          cursor: tap != null ? SystemMouseCursors.click : MouseCursor.defer,
+          child: bubble,
+        ),
       );
     }
 

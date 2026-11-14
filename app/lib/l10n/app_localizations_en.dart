@@ -575,4 +575,158 @@ class AppLocalizationsEn extends AppLocalizations {
   String transfersActive(int n) {
     return '$n active';
   }
+
+  @override
+  String get fileWaitingForWifi => 'Waiting for Wi-Fi';
+
+  @override
+  String get downloadNow => 'Download now';
+
+  @override
+  String get addNote => 'Add a note';
+
+  @override
+  String noteCounter(int n, int max) {
+    return '$n/$max';
+  }
+
+  @override
+  String removeFile(String name) {
+    return 'Remove $name';
+  }
+
+  @override
+  String get dayToday => 'Today';
+
+  @override
+  String get dayYesterday => 'Yesterday';
+
+  @override
+  String mobileDataTitle(String size) {
+    return 'Send $size on mobile data?';
+  }
+
+  @override
+  String get sendNow => 'Send now';
+
+  @override
+  String get waitForWifi => 'Wait for Wi-Fi';
+
+  @override
+  String get sendsOnWifi => 'Sends when you are on Wi-Fi.';
+
+  @override
+  String get pickAgain => 'Pick the files again to resend.';
+
+  @override
+  String dropToSend(String name) {
+    return 'Drop to send to @$name';
+  }
+
+  @override
+  String get pickChat => 'Pick a chat to send files.';
+
+  @override
+  String get showInFolder => 'Show in folder';
+
+  @override
+  String get deleteFromHistory => 'Delete from history';
+
+  @override
+  String get deleteFromHistoryTitle => 'Delete from history?';
+
+  @override
+  String get deleteFromHistoryBody =>
+      'Files already saved stay where they are.';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String fromUser(String name) {
+    return 'From @$name';
+  }
+
+  @override
+  String toUser(String name) {
+    return 'To @$name';
+  }
+
+  @override
+  String get transferDetails => 'Transfer details';
+
+  @override
+  String get close => 'Close';
+
+  @override
+  String get detailsSpeed => 'Speed';
+
+  @override
+  String get detailsTimeLeft => 'Time left';
+
+  @override
+  String get detailsRoute => 'Route';
+
+  @override
+  String get detailsCompression => 'Compression';
+
+  @override
+  String get detailsVerified => 'Verified';
+
+  @override
+  String get detailsViaServer => 'Via server';
+
+  @override
+  String get routeHeld => 'Held on server';
+
+  @override
+  String compressionSmaller(int n) {
+    return '$n% smaller';
+  }
+
+  @override
+  String get notCompressed => 'Not compressed';
+
+  @override
+  String partsProgress(int done, int total) {
+    return '$done of $total parts';
+  }
+
+  @override
+  String uploadedProgress(String progress) {
+    return 'Uploaded $progress';
+  }
+
+  @override
+  String downloadedProgress(String progress) {
+    return 'Downloaded $progress';
+  }
+
+  @override
+  String heldDeleteBy(String time) {
+    return 'Deleted from the server if not received by $time';
+  }
+
+  @override
+  String savedTo(String path) {
+    return 'Saved to $path';
+  }
+
+  @override
+  String get pauseAll => 'Pause all';
+
+  @override
+  String get resumeAll => 'Resume all';
+
+  @override
+  String get sectionActive => 'Active';
+
+  @override
+  String get sectionWaiting => 'Waiting';
+
+  @override
+  String get sectionDoneToday => 'Done today';
+
+  @override
+  String get nothingMoving => 'Nothing moving.';
 }

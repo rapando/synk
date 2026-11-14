@@ -15,6 +15,11 @@ sealed class FileState {
   static const FileState saved = FileSaved();
   static const FileState expired = FileExpired();
   static const FileState failed = FileFailed();
+  static const FileState cancelled = FileCancelled();
+
+  /// Incoming, deferred by the engine until Wi-Fi ("Download now" starts it
+  /// on mobile data).
+  static const FileState waitingForWifi = FileWaitingForWifi();
   const factory FileState.held(int hoursLeft) = FileHeld;
 
   /// A progress bar shows only while a file is moving or paused.
@@ -27,9 +32,9 @@ sealed class FileState {
   SynkTone get tone => switch (this) {
     FileSending() || FileReceiving() => SynkTone.motion,
     FileDelivered() => SynkTone.done,
-    FileHeld() || FilePaused() => SynkTone.waiting,
+    FileHeld() || FilePaused() || FileWaitingForWifi() => SynkTone.waiting,
     FileFailed() => SynkTone.failed,
-    FileSaved() || FileExpired() => SynkTone.muted,
+    FileSaved() || FileExpired() || FileCancelled() => SynkTone.muted,
   };
 }
 
@@ -72,6 +77,14 @@ final class FileExpired extends FileState {
 
 final class FileFailed extends FileState {
   const FileFailed();
+}
+
+final class FileCancelled extends FileState {
+  const FileCancelled();
+}
+
+final class FileWaitingForWifi extends FileState {
+  const FileWaitingForWifi();
 }
 
 enum FileDirection { incoming, outgoing }

@@ -139,6 +139,13 @@ final transfersProvider = Provider<List<Transfer>>(
   (ref) => ref.watch(_stateProvider.select((s) => s.transfers)),
 );
 
+/// This device is on a metered network (mobile data). The app tells the
+/// engine through `EngineLifecycle.setMetered` (task 17 wires the platform's
+/// connectivity); false until then.
+final meteredProvider = Provider<bool>(
+  (ref) => ref.watch(_stateProvider.select((s) => s.metered)),
+);
+
 /// One send by id (null if unknown or deleted).
 final transferProvider = Provider.family<Transfer?, String>(
   (ref, id) => ref.watch(_stateProvider.select((s) => s.transfer(id))),

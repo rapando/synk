@@ -41,8 +41,7 @@ void main() {
     expect(fileStateOf(TransferPhase.saved), FileState.saved);
     expect(fileStateOf(TransferPhase.expired), FileState.expired);
     expect(fileStateOf(TransferPhase.failed), FileState.failed);
-    // No component state exists for Cancelled yet (tasks 15/16 decide).
-    expect(fileStateOf(TransferPhase.cancelled), isNull);
+    expect(fileStateOf(TransferPhase.cancelled), FileState.cancelled);
   });
 
   test('a send becomes one file item per file', () {
@@ -52,14 +51,17 @@ void main() {
       _file(2, TransferPhase.cancelled),
     ], note: 'hi');
     final items = t.toFileItems(timeLeft: const Duration(seconds: 3));
-    expect(items, hasLength(2));
+    expect(items, hasLength(3));
     expect(items[0].state, FileState.saved);
-    expect(items[0].note, 'hi');
+    expect(items[0].note, isNull);
     expect(items[0].timeLeft, isNull);
     expect(items[1].direction, FileDirection.incoming);
     expect(items[1].progress, closeTo(0.4, 1e-9));
     expect(items[1].timeLeft, const Duration(seconds: 3));
     expect(items[1].note, isNull);
+    // The note goes under the last file of the send.
+    expect(items[2].state, FileState.cancelled);
+    expect(items[2].note, 'hi');
   });
 
   test('generated bridge enums map onto the Dart models by name', () {

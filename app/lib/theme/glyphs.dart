@@ -18,7 +18,8 @@ enum SynkGlyph {
   phone,
   laptop,
   lock,
-  play;
+  play,
+  close;
 
   /// The glyph outline in 24-unit grid coordinates.
   Path get path {
@@ -131,6 +132,12 @@ enum SynkGlyph {
           ..lineTo(18, 12)
           ..lineTo(9, 18)
           ..close();
+      case SynkGlyph.close:
+        p
+          ..moveTo(6, 6)
+          ..lineTo(18, 18)
+          ..moveTo(18, 6)
+          ..lineTo(6, 18);
     }
     return p;
   }

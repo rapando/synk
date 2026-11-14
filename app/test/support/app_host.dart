@@ -10,6 +10,8 @@ import 'package:synk/engine/models.dart';
 import 'package:synk/engine/providers.dart';
 import 'package:synk/state/clock.dart';
 import 'package:synk/screens/navigation.dart';
+import 'package:synk/platform/file_actions.dart';
+import 'package:synk/platform/file_picker.dart';
 import 'package:synk/state/platform_info.dart';
 
 /// Fixed "now" for screens and the fake engine (Saturday 14 Nov 2026, 15:00).
@@ -26,6 +28,15 @@ class AppHarness {
 
   /// Texts handed to the share sheet.
   final List<String> shared = [];
+
+  /// What the next file-picker call returns (then it is cleared).
+  List<PickedFile> nextPick = const [];
+
+  /// How often the file picker was opened.
+  int picks = 0;
+
+  /// Open / Show in folder / Share calls on received files.
+  final RecordingFileActions files = RecordingFileActions();
 
   /// Completes the engine start (see [pumpApp] `startNow: false`).
   final Completer<StartedEngine> start = Completer();
@@ -72,6 +83,16 @@ Future<AppHarness> pumpApp(
         shareTextProvider.overrideWithValue((text) async {
           harness.shared.add(text);
         }),
+        filePickerProvider.overrideWithValue(() async {
+          harness.picks += 1;
+          final files = harness.nextPick;
+          harness.nextPick = const [];
+          return files;
+        }),
+        fileActionsProvider.overrideWith((ref) {
+          harness.files.macOS = ref.watch(isMacOSProvider);
+          return harness.files;
+        }),
       ],
       child: const SynkApp(),
     ),
@@ -99,4 +120,32 @@ void openInviteLink(WidgetTester tester, String link) {
     tester.element(find.byType(SynkApp)),
   );
   openInvite(container.read, link);
+}
+
+/// [FileActions] that records calls: `open:<path>`, `reveal:<path>`,
+/// `share:<path>`. macOS: Open and Show in folder; otherwise Share.
+class RecordingFileActions implements FileActions {
+  bool macOS = false;
+  final List<String> calls = [];
+
+  @override
+  bool get canOpen => macOS;
+
+  @override
+  bool get canReveal => macOS;
+
+  @override
+  bool get canShare => !macOS;
+
+  @override
+  Future<bool> open(String path) async {
+    calls.add('open:$path');
+    return true;
+  }
+
+  @override
+  Future<void> reveal(String path) async => calls.add('reveal:$path');
+
+  @override
+  Future<void> share(String path) async => calls.add('share:$path');
 }

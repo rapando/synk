@@ -2,18 +2,13 @@ import '../components/file_item.dart';
 import 'models.dart';
 
 /// Engine models → the shared UI component models (`FileItem`, `FileState`).
-///
-/// The component set (task 13) has no Cancelled state yet although SPEC §7
-/// lists it (muted; the sender's bubble offers Send again). A cancelled file
-/// therefore maps to `null` here; the screens (tasks 15/16) decide how to show
-/// it once the component exists.
 extension TransferFileStateUi on TransferFile {
-  /// The bubble state of this file, or null for [TransferPhase.cancelled].
-  FileState? get fileState => fileStateOf(phase, heldHoursLeft: heldHoursLeft);
+  /// The bubble state of this file.
+  FileState get fileState => fileStateOf(phase, heldHoursLeft: heldHoursLeft);
 }
 
-/// The component state for an engine phase (null for cancelled; see above).
-FileState? fileStateOf(TransferPhase phase, {int? heldHoursLeft}) =>
+/// The component state for an engine phase.
+FileState fileStateOf(TransferPhase phase, {int? heldHoursLeft}) =>
     switch (phase) {
       TransferPhase.sending => FileState.sending,
       TransferPhase.receiving => FileState.receiving,
@@ -23,7 +18,7 @@ FileState? fileStateOf(TransferPhase phase, {int? heldHoursLeft}) =>
       TransferPhase.saved => FileState.saved,
       TransferPhase.expired => FileState.expired,
       TransferPhase.failed => FileState.failed,
-      TransferPhase.cancelled => null,
+      TransferPhase.cancelled => FileState.cancelled,
     };
 
 FileDirection fileDirectionOf(TransferDirection d) => switch (d) {
@@ -32,29 +27,47 @@ FileDirection fileDirectionOf(TransferDirection d) => switch (d) {
 };
 
 extension TransferUi on Transfer {
-  /// One bubble per file, in send order. The note goes with the first file.
-  /// [timeLeft] (from Transfer details) is shown on moving files. Files whose
-  /// state has no component yet (cancelled) are left out.
-  List<FileItem> toFileItems({Duration? timeLeft}) {
-    final items = <FileItem>[];
-    for (final f in files) {
-      final state = f.fileState;
-      if (state == null) continue;
-      final moving =
-          f.phase == TransferPhase.sending ||
-          f.phase == TransferPhase.receiving;
-      items.add(
-        FileItem(
-          name: f.name,
-          direction: fileDirectionOf(direction),
-          state: state,
-          totalBytes: f.size,
-          doneBytes: f.doneBytes,
-          timeLeft: moving ? timeLeft : null,
-          note: f.index == 0 ? note : null,
-        ),
-      );
-    }
-    return items;
+  /// An incoming send the engine holds back until Wi-Fi (or until the person
+  /// answers the mobile-data question): "Waiting for Wi-Fi", "Download now".
+  bool get waitsForWifi =>
+      !isOutgoing &&
+      !status.isFinished &&
+      (status.needsDecision || status.pause == PauseKind.waitingForWifi);
+
+  /// Moving now (Sending or Receiving).
+  bool get isMoving =>
+      status.phase == TransferPhase.sending ||
+      status.phase == TransferPhase.receiving;
+
+  /// An outgoing send that ended without delivery: "Send again".
+  bool get offersSendAgain =>
+      isOutgoing &&
+      (status.phase == TransferPhase.expired ||
+          status.phase == TransferPhase.failed ||
+          status.phase == TransferPhase.cancelled);
+
+  /// The bubble for file [index]. The note goes with the last file of the
+  /// send; [timeLeft] (from Transfer details) is shown on moving files.
+  FileItem fileItem(int index, {Duration? timeLeft}) {
+    final f = files[index];
+    final state = waitsForWifi && !f.phase.isFinished
+        ? FileState.waitingForWifi
+        : f.fileState;
+    final moving =
+        f.phase == TransferPhase.sending || f.phase == TransferPhase.receiving;
+    return FileItem(
+      name: f.name,
+      direction: fileDirectionOf(direction),
+      state: state,
+      totalBytes: f.size,
+      doneBytes: f.doneBytes,
+      timeLeft: moving ? timeLeft : null,
+      note: index == files.length - 1 ? note : null,
+    );
   }
+
+  /// One bubble per file, in send order.
+  List<FileItem> toFileItems({Duration? timeLeft}) => [
+    for (var i = 0; i < files.length; i++) fileItem(i, timeLeft: timeLeft),
+  ];
 }

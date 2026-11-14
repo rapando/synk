@@ -38,6 +38,12 @@ abstract final class SynkColors {
   /// Connection-banner fill (amber at 10%).
   static const Color amberWash = Color(0x1AFBBF24);
 
+  /// Key-change banner fill (rose at 10%).
+  static const Color roseWash = Color(0x1AFB7185);
+
+  /// Desktop drop overlay fill (canvas at 85%).
+  static const Color dropScrim = Color(0xD90B0F17);
+
   /// Desktop drop-zone dashed border (cyan at 40%).
   static const Color dropBorder = Color(0x6622D3EE);
 
@@ -161,6 +167,25 @@ abstract final class SynkSizes {
 
   /// Width of the component column in the gallery.
   static const double galleryColumn = 520;
+
+  /// Transfer details as a right-hand panel on desktop.
+  static const double detailsPanel = 340;
+
+  /// Maximum width of the You pane on desktop.
+  static const double youPane = 560;
+
+  /// Dash and gap of the desktop drop overlay border.
+  static const double dropDash = 6;
+  static const double dropGap = 4;
+
+  /// Maximum height of the picked-files list in the composer tray.
+  static const double trayList = 168;
+}
+
+/// Opacities.
+abstract final class SynkOpacity {
+  /// A control that cannot be used right now.
+  static const double disabled = 0.4;
 }
 
 /// Font family names; must match `pubspec.yaml`.
@@ -171,4 +196,7 @@ abstract final class SynkFonts {
 
 abstract final class SynkDurations {
   static const Duration toggle = Duration(milliseconds: 150);
+
+  /// Scrolling a conversation to its newest file.
+  static const Duration scroll = Duration(milliseconds: 200);
 }

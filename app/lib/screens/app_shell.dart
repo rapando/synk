@@ -5,6 +5,7 @@ import '../components/components.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../state/pending_sends.dart';
 import '../state/shell.dart';
 import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
@@ -28,6 +29,8 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final shell = ref.watch(shellProvider);
     final notifier = ref.read(shellProvider.notifier);
+    // Sends waiting for Wi-Fi go out once off mobile data, whatever is open.
+    ref.listen(pendingSendsProvider, (_, _) {});
     void closePane() => notifier.showPane(const EmptyPane());
     return Scaffold(
       backgroundColor: SynkColors.canvas,
@@ -39,18 +42,37 @@ class AppShell extends ConsumerWidget {
         you: const YouScreen(),
         sidebar: const _Sidebar(),
         desktopContent: switch (shell.pane) {
-          EmptyPane() => const SizedBox.expand(),
+          EmptyPane() => const _EmptyPane(),
           ChatPane(:final username) => ConversationScreen(
             key: ValueKey(username),
             username: username,
           ),
           TransfersPane() => const TransfersScreen(),
-          YouPane() => const YouScreen(),
+          YouPane() => Align(
+            alignment: AlignmentDirectional.topStart,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: SynkSizes.youPane),
+              child: const YouScreen(),
+            ),
+          ),
           AddPersonPane() => AddPersonScreen(onBack: closePane),
         },
       ),
     );
   }
+}
+
+/// Desktop right pane before a chat is picked.
+class _EmptyPane extends StatelessWidget {
+  const _EmptyPane();
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Text(
+      AppLocalizations.of(context).pickChat,
+      style: SynkText.body.copyWith(color: SynkColors.textMuted),
+    ),
+  );
 }
 
 class _Sidebar extends ConsumerStatefulWidget {

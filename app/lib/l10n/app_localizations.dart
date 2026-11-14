@@ -1089,6 +1089,264 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{n} active'**
   String transfersActive(int n);
+
+  /// No description provided for @fileWaitingForWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Wi-Fi'**
+  String get fileWaitingForWifi;
+
+  /// No description provided for @downloadNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Download now'**
+  String get downloadNow;
+
+  /// No description provided for @addNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a note'**
+  String get addNote;
+
+  /// No description provided for @noteCounter.
+  ///
+  /// In en, this message translates to:
+  /// **'{n}/{max}'**
+  String noteCounter(int n, int max);
+
+  /// No description provided for @removeFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name}'**
+  String removeFile(String name);
+
+  /// No description provided for @dayToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Today'**
+  String get dayToday;
+
+  /// No description provided for @dayYesterday.
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday'**
+  String get dayYesterday;
+
+  /// No description provided for @mobileDataTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {size} on mobile data?'**
+  String mobileDataTitle(String size);
+
+  /// No description provided for @sendNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Send now'**
+  String get sendNow;
+
+  /// No description provided for @waitForWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Wait for Wi-Fi'**
+  String get waitForWifi;
+
+  /// No description provided for @sendsOnWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Sends when you are on Wi-Fi.'**
+  String get sendsOnWifi;
+
+  /// No description provided for @pickAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick the files again to resend.'**
+  String get pickAgain;
+
+  /// No description provided for @dropToSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Drop to send to @{name}'**
+  String dropToSend(String name);
+
+  /// No description provided for @pickChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a chat to send files.'**
+  String get pickChat;
+
+  /// No description provided for @showInFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in folder'**
+  String get showInFolder;
+
+  /// No description provided for @deleteFromHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from history'**
+  String get deleteFromHistory;
+
+  /// No description provided for @deleteFromHistoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from history?'**
+  String get deleteFromHistoryTitle;
+
+  /// No description provided for @deleteFromHistoryBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Files already saved stay where they are.'**
+  String get deleteFromHistoryBody;
+
+  /// No description provided for @delete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get delete;
+
+  /// No description provided for @fromUser.
+  ///
+  /// In en, this message translates to:
+  /// **'From @{name}'**
+  String fromUser(String name);
+
+  /// No description provided for @toUser.
+  ///
+  /// In en, this message translates to:
+  /// **'To @{name}'**
+  String toUser(String name);
+
+  /// No description provided for @transferDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer details'**
+  String get transferDetails;
+
+  /// No description provided for @close.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get close;
+
+  /// No description provided for @detailsSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed'**
+  String get detailsSpeed;
+
+  /// No description provided for @detailsTimeLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'Time left'**
+  String get detailsTimeLeft;
+
+  /// No description provided for @detailsRoute.
+  ///
+  /// In en, this message translates to:
+  /// **'Route'**
+  String get detailsRoute;
+
+  /// No description provided for @detailsCompression.
+  ///
+  /// In en, this message translates to:
+  /// **'Compression'**
+  String get detailsCompression;
+
+  /// No description provided for @detailsVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Verified'**
+  String get detailsVerified;
+
+  /// No description provided for @detailsViaServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Via server'**
+  String get detailsViaServer;
+
+  /// No description provided for @routeHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'Held on server'**
+  String get routeHeld;
+
+  /// No description provided for @compressionSmaller.
+  ///
+  /// In en, this message translates to:
+  /// **'{n}% smaller'**
+  String compressionSmaller(int n);
+
+  /// No description provided for @notCompressed.
+  ///
+  /// In en, this message translates to:
+  /// **'Not compressed'**
+  String get notCompressed;
+
+  /// No description provided for @partsProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} parts'**
+  String partsProgress(int done, int total);
+
+  /// No description provided for @uploadedProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploaded {progress}'**
+  String uploadedProgress(String progress);
+
+  /// No description provided for @downloadedProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded {progress}'**
+  String downloadedProgress(String progress);
+
+  /// No description provided for @heldDeleteBy.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted from the server if not received by {time}'**
+  String heldDeleteBy(String time);
+
+  /// No description provided for @savedTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to {path}'**
+  String savedTo(String path);
+
+  /// No description provided for @pauseAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause all'**
+  String get pauseAll;
+
+  /// No description provided for @resumeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume all'**
+  String get resumeAll;
+
+  /// No description provided for @sectionActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get sectionActive;
+
+  /// No description provided for @sectionWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting'**
+  String get sectionWaiting;
+
+  /// No description provided for @sectionDoneToday.
+  ///
+  /// In en, this message translates to:
+  /// **'Done today'**
+  String get sectionDoneToday;
+
+  /// No description provided for @nothingMoving.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing moving.'**
+  String get nothingMoving;
 }
 
 class _AppLocalizationsDelegate

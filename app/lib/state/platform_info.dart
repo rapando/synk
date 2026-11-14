@@ -33,6 +33,9 @@ final isMacOSProvider = Provider<bool>(
   (ref) => defaultTargetPlatform == TargetPlatform.macOS,
 );
 
+/// Files can be dropped onto a conversation (macOS; `desktop_drop`).
+final dropEnabledProvider = Provider<bool>((ref) => ref.watch(isMacOSProvider));
+
 /// Hands [text] to the system share sheet (Android). Overridden in tests.
 final shareTextProvider = Provider<Future<void> Function(String text)>(
   (ref) => (text) async {

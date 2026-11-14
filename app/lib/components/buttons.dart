@@ -7,6 +7,9 @@ import 'synk_icon.dart';
 import 'tappable.dart';
 
 /// The one main action on a screen: a cyan pill that fills its width.
+///
+/// With `onPressed: null` it is disabled: 40% opacity, no tap, and its
+/// semantics say so.
 class PrimaryButton extends StatelessWidget {
   const PrimaryButton({
     super.key,
@@ -62,19 +65,22 @@ class _PillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SynkTappable(
     onTap: onPressed,
-    child: Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: SynkSizes.tapTarget),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(SynkSpace.s12),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(SynkRadii.full),
-      ),
-      child: Text(
-        label,
-        textAlign: TextAlign.center,
-        style: SynkText.button.copyWith(color: foreground),
+    child: _Dimmed(
+      enabled: onPressed != null,
+      child: Container(
+        width: double.infinity,
+        constraints: const BoxConstraints(minHeight: SynkSizes.tapTarget),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(SynkSpace.s12),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.circular(SynkRadii.full),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: SynkText.button.copyWith(color: foreground),
+        ),
       ),
     ),
   );
@@ -100,18 +106,33 @@ class IconCircleButton extends StatelessWidget {
   Widget build(BuildContext context) => SynkTappable(
     onTap: onPressed,
     semanticLabel: semanticLabel,
-    child: Container(
-      width: SynkSizes.circleButton,
-      height: SynkSizes.circleButton,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: filled ? SynkColors.cyanSolid : SynkColors.surface1,
-      ),
-      child: SynkIcon(
-        glyph,
-        color: filled ? SynkColors.onCyan : SynkColors.textHigh,
+    child: _Dimmed(
+      enabled: onPressed != null,
+      child: Container(
+        width: SynkSizes.circleButton,
+        height: SynkSizes.circleButton,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: filled ? SynkColors.cyanSolid : SynkColors.surface1,
+        ),
+        child: SynkIcon(
+          glyph,
+          color: filled ? SynkColors.onCyan : SynkColors.textHigh,
+        ),
       ),
     ),
   );
+}
+
+/// [SynkOpacity.disabled] when not [enabled].
+class _Dimmed extends StatelessWidget {
+  const _Dimmed({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      enabled ? child : Opacity(opacity: SynkOpacity.disabled, child: child);
 }

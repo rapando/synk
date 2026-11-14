@@ -307,7 +307,7 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
   ];
   return (
     text: parts.join(l10n.statusSeparator),
-    tone: fileStateOf(status.phase)?.tone ?? SynkTone.muted,
+    tone: fileStateOf(status.phase).tone,
     presence: contact.isMine && contact.online ? Presence.online : null,
   );
 }

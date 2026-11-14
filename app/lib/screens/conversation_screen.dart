@@ -1,20 +1,38 @@
+import 'dart:async';
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../components/components.dart';
+import '../engine/error_text.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
+import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
+import '../platform/file_picker.dart';
+import '../state/clock.dart';
+import '../state/drafts.dart';
+import '../state/pending_sends.dart';
+import '../state/platform_info.dart';
 import '../theme/tokens.dart';
+import '../theme/tone.dart';
 import '../theme/typography.dart';
+import 'navigation.dart';
+import 'transfer_actions.dart';
+import 'transfer_details.dart';
 
-/// The conversation with one contact.
+/// The conversation with one contact (screen 3): header with the username and
+/// one word (Direct, Relayed, Offline), the connection and key-change
+/// banners, this contact's files oldest to newest with day separators, and
+/// the composer with its tray of picked files and the note.
 ///
-/// Task 15 stub: header with the username and one word (Direct, Relayed,
-/// Online, Offline) and an empty body. Task 16 adds the file bubbles, the
-/// composer (disabled when `Contact.canSend` is false: key changed), and the
-/// Transfer details sheet/panel.
-class ConversationScreen extends ConsumerWidget {
+/// Desktop: Transfer details open as a right-hand panel, files can be dropped
+/// anywhere on the pane (they go to the tray), and ⌘O opens the picker.
+class ConversationScreen extends ConsumerStatefulWidget {
   const ConversationScreen({super.key, required this.username, this.onBack});
 
   /// Without `@`.
@@ -24,50 +42,277 @@ class ConversationScreen extends ConsumerWidget {
   final VoidCallback? onBack;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ConversationScreen> createState() => _ConversationState();
+}
+
+enum _MobileDataChoice { sendNow, wait }
+
+class _ConversationState extends ConsumerState<ConversationScreen> {
+  final _scroll = ScrollController();
+  late final TextEditingController _note;
+  String? _detailsId;
+  int? _detailsFile;
+  bool _dragging = false;
+  bool _sending = false;
+
+  String get _username => widget.username;
+
+  @override
+  void initState() {
+    super.initState();
+    _note = TextEditingController(text: ref.read(draftProvider(_username)).note)
+      ..addListener(_noteChanged);
+  }
+
+  @override
+  void dispose() {
+    _note.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _noteChanged() {
+    final notifier = ref.read(draftProvider(_username).notifier);
+    if (ref.read(draftProvider(_username)).note != _note.text) {
+      notifier.setNote(_note.text);
+    }
+  }
+
+  Future<void> _pick() => pickFilesInto(ref, _username);
+
+  void _openDetails(String id, int index) {
+    if (isDesktopWidth(context)) {
+      setState(() {
+        _detailsId = id;
+        _detailsFile = index;
+      });
+    } else {
+      showTransferDetailsSheet(context, id, fileIndex: index);
+    }
+  }
+
+  Future<void> _send() async {
+    final draft = ref.read(draftProvider(_username));
+    if (draft.files.isEmpty || _sending) return;
     final l10n = AppLocalizations.of(context);
-    final contact = ref.watch(
-      contactsProvider.select((c) => c.byUsername(username)),
-    );
-    final route = ref.watch(conversationProvider(username).select(_liveRoute));
-    final online = contact?.online ?? false;
-    final word = switch (route) {
-      TransferRoute.direct => l10n.routeDirect,
-      TransferRoute.relayed => l10n.routeRelayed,
-      _ => online ? l10n.statusOnline : l10n.statusOffline,
-    };
-    return Scaffold(
-      backgroundColor: SynkColors.canvas,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    final trimmed = draft.note.trim();
+    final note = trimmed.isEmpty ? null : trimmed;
+    final paths = [for (final f in draft.files) f.path];
+    final notifier = ref.read(draftProvider(_username).notifier);
+
+    if (ref.read(meteredProvider) && draft.totalBytes > mobileDataPromptBytes) {
+      final choice = await _askMobileData(draft.totalBytes);
+      if (choice == null || !mounted) return;
+      if (choice == _MobileDataChoice.wait) {
+        await ref
+            .read(pendingSendsProvider.notifier)
+            .add(
+              PendingSend(
+                peer: _username,
+                paths: paths,
+                names: [for (final f in draft.files) f.name],
+                totalBytes: draft.totalBytes,
+                note: note,
+                queuedAt: ref.read(clockProvider)(),
+              ),
+            );
+        notifier.clear();
+        if (mounted) showSynkToast(context, l10n.sendsOnWifi);
+        return;
+      }
+    }
+
+    setState(() => _sending = true);
+    try {
+      await ref
+          .read(transfersRepositoryProvider)
+          .send(_username, paths, note: note);
+      notifier.clear();
+    } on EngineError catch (e) {
+      if (mounted) showSynkToast(context, errorSentence(e.message));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<_MobileDataChoice?> _askMobileData(int bytes) =>
+      showSynkSheet<_MobileDataChoice>(context, (sheet) {
+        final l10n = AppLocalizations.of(sheet);
+        return SynkSheet(
           children: [
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: SynkColors.line,
-                    width: SynkSizes.hairline,
-                  ),
-                ),
-              ),
-              child: SynkTopBar(
-                title: '@$username',
-                titleStyle: SynkText.titleSmall,
-                onBack: onBack,
-                subtitle: Row(
-                  children: [
-                    StatusDot(online ? Presence.online : Presence.offline),
-                    const SizedBox(width: SynkSpace.s5),
-                    Text(word, style: SynkText.status),
-                  ],
-                ),
-              ),
+            Text(
+              l10n.mobileDataTitle(formatBytes(l10n, bytes)),
+              style: SynkText.titleSmall,
             ),
-            const Expanded(child: SizedBox.shrink()),
+            PrimaryButton(
+              label: l10n.sendNow,
+              onPressed: () =>
+                  Navigator.of(sheet).pop(_MobileDataChoice.sendNow),
+            ),
+            SecondaryButton(
+              label: l10n.waitForWifi,
+              onPressed: () => Navigator.of(sheet).pop(_MobileDataChoice.wait),
+            ),
+          ],
+        );
+      });
+
+  Future<void> _dropped(DropDoneDetails details) async {
+    setState(() => _dragging = false);
+    final files = await droppedFiles(details.files);
+    if (files.isEmpty) return;
+    ref.read(draftProvider(_username).notifier).addFiles(files);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final desktop = isDesktopWidth(context);
+    final contact = ref.watch(
+      contactsProvider.select((c) => c.byUsername(_username)),
+    );
+    final linkOffline = ref.watch(
+      linkInfoProvider.select((l) => l.connection == LinkConnection.offline),
+    );
+    final route = ref.watch(conversationProvider(_username).select(_liveRoute));
+    final keyChanged = contact?.status == ContactStatus.keyChanged;
+    final canSend = contact?.canSend ?? false;
+    final draft = ref.watch(draftProvider(_username));
+    final dropEnabled = desktop && canSend && ref.watch(dropEnabledProvider);
+    final macOS = ref.watch(isMacOSProvider);
+
+    ref.listen(draftProvider(_username).select((d) => d.note), (_, note) {
+      if (_note.text != note) _note.text = note;
+    });
+
+    final online = !linkOffline && (contact?.online ?? false);
+    final (String word, Presence presence, Color? dotColor) = !online
+        ? (l10n.statusOffline, Presence.offline, null)
+        : route == TransferRoute.relayed
+        ? (l10n.routeRelayed, Presence.online, SynkColors.cyan)
+        : (l10n.routeDirect, Presence.online, null);
+
+    final header = DecoratedBox(
+      decoration: const BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: SynkColors.line, width: SynkSizes.hairline),
+        ),
+      ),
+      child: SynkTopBar(
+        title: '@$_username',
+        titleStyle: SynkText.monoLarge.copyWith(fontWeight: FontWeight.w500),
+        onBack: widget.onBack,
+        subtitle: Row(
+          children: [
+            StatusDot(presence, color: dotColor),
+            const SizedBox(width: SynkSpace.s5),
+            Text(word, style: SynkText.status),
           ],
         ),
       ),
+    );
+
+    final banners = [
+      if (linkOffline) const ConnectionBanner(),
+      if (keyChanged)
+        NoticeBanner(text: l10n.keyChanged(_username), tone: SynkTone.failed),
+    ];
+
+    final composer = Composer(
+      recipient: _username,
+      enabled: canSend,
+      onAttach: _pick,
+      onTapField: _pick,
+      onSend: draft.files.isNotEmpty && !_sending ? _send : null,
+      tray: draft.files.isEmpty
+          ? null
+          : ComposerTray(
+              files: [
+                for (final f in draft.files)
+                  TrayFile(name: f.name, size: f.size),
+              ],
+              onRemove: ref.read(draftProvider(_username).notifier).removeAt,
+              note: _note,
+            ),
+    );
+
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        for (final b in banners)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SynkSpace.gutter,
+              SynkSpace.s10,
+              SynkSpace.gutter,
+              0,
+            ),
+            child: b,
+          ),
+        Expanded(
+          child: _Messages(
+            username: _username,
+            controller: _scroll,
+            desktop: desktop,
+            onOpenDetails: _openDetails,
+          ),
+        ),
+        SafeArea(top: false, child: composer),
+      ],
+    );
+
+    final detailsId = _detailsId;
+    Widget body = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: column),
+        if (desktop && detailsId != null)
+          TransferDetailsPanel(
+            key: ValueKey(detailsId),
+            id: detailsId,
+            fileIndex: _detailsFile,
+            onClose: () => setState(() => _detailsId = null),
+          ),
+      ],
+    );
+
+    if (dropEnabled) {
+      body = DropTarget(
+        onDragEntered: (_) => setState(() => _dragging = true),
+        onDragExited: (_) => setState(() => _dragging = false),
+        onDragDone: _dropped,
+        child: Stack(
+          children: [
+            Positioned.fill(child: body),
+            if (_dragging)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DropOverlay(label: l10n.dropToSend(_username)),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (desktop && canSend) {
+      body = CallbackShortcuts(
+        bindings: {
+          SingleActivator(
+            LogicalKeyboardKey.keyO,
+            meta: macOS,
+            control: !macOS,
+          ): () =>
+              unawaited(_pick()),
+        },
+        child: Focus(autofocus: true, child: body),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: SynkColors.canvas,
+      body: SafeArea(bottom: false, child: body),
     );
   }
 
@@ -77,5 +322,208 @@ class ConversationScreen extends ConsumerWidget {
       if (t.live && !t.status.isFinished) return t.route;
     }
     return TransferRoute.unknown;
+  }
+}
+
+/// One line in the conversation: a day separator or one file of a send.
+@immutable
+sealed class _Entry {
+  const _Entry();
+}
+
+final class _DayEntry extends _Entry {
+  const _DayEntry(this.day);
+  final DateTime day;
+
+  @override
+  bool operator ==(Object other) => other is _DayEntry && other.day == day;
+
+  @override
+  int get hashCode => day.hashCode;
+}
+
+final class _FileEntry extends _Entry {
+  const _FileEntry(this.id, this.index);
+  final String id;
+  final int index;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _FileEntry && other.id == id && other.index == index;
+
+  @override
+  int get hashCode => Object.hash(id, index);
+}
+
+/// The conversation's lines, oldest first. Changes only when a send is added
+/// or removed, so progress does not rebuild the list (each bubble watches its
+/// own send).
+@immutable
+class _Lines {
+  const _Lines(this.entries);
+
+  factory _Lines.of(List<Transfer> sends) {
+    final entries = <_Entry>[];
+    DateTime? last;
+    for (final t in sends) {
+      final at = t.createdAt;
+      final day = DateTime(at.year, at.month, at.day);
+      if (day != last) {
+        entries.add(_DayEntry(day));
+        last = day;
+      }
+      for (var i = 0; i < t.files.length; i++) {
+        entries.add(_FileEntry(t.id, i));
+      }
+    }
+    return _Lines(entries);
+  }
+
+  final List<_Entry> entries;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Lines && listEquals(other.entries, entries);
+
+  @override
+  int get hashCode => Object.hashAll(entries);
+}
+
+class _Messages extends ConsumerWidget {
+  const _Messages({
+    required this.username,
+    required this.controller,
+    required this.desktop,
+    required this.onOpenDetails,
+  });
+
+  final String username;
+  final ScrollController controller;
+  final bool desktop;
+  final void Function(String id, int index) onOpenDetails;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final lines = ref.watch(conversationProvider(username).select(_Lines.of));
+    final entries = lines.entries;
+    // Newest at the bottom: a reversed list stays at the newest line as
+    // lines arrive, and keeps its place when the person has scrolled up. The
+    // shrink-wrapped list sits at the top while it is shorter than the pane.
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ListView.builder(
+        controller: controller,
+        reverse: true,
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(
+          vertical: SynkSpace.s14,
+          horizontal: SynkSpace.gutter,
+        ),
+        itemCount: entries.length,
+        itemBuilder: (context, i) {
+          final entry = entries[entries.length - 1 - i];
+          final next = i == 0 ? null : entries[entries.length - i];
+          final gap = next == null ? 0.0 : SynkSpace.s10;
+          final Widget child = switch (entry) {
+            _DayEntry(:final day) => _DaySeparator(day: day),
+            _FileEntry(:final id, :final index) => _BubbleTile(
+              key: ValueKey('$id/$index'),
+              id: id,
+              index: index,
+              desktop: desktop,
+              onOpenDetails: onOpenDetails,
+            ),
+          };
+          return Padding(
+            padding: EdgeInsets.only(bottom: gap),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// "Today", "Yesterday", "Tue 12 Nov".
+class _DaySeparator extends ConsumerWidget {
+  const _DaySeparator({required this.day});
+
+  final DateTime day;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final now = ref.watch(clockProvider)();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: SynkSpace.s4),
+      child: Center(
+        child: Text(dayLabel(l10n, day, now), style: SynkText.micro),
+      ),
+    );
+  }
+}
+
+/// A conversation day separator: "Today", "Yesterday", "Tue 12 Nov" (with the
+/// year when it is not this year).
+String dayLabel(AppLocalizations l10n, DateTime day, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final d = DateTime(day.year, day.month, day.day);
+  if (d == today) return l10n.dayToday;
+  if (d == DateTime(today.year, today.month, today.day - 1)) {
+    return l10n.dayYesterday;
+  }
+  final pattern = d.year == today.year ? 'EEE d MMM' : 'EEE d MMM y';
+  return DateFormat(pattern).format(d);
+}
+
+/// One file of one send. Watches only its send.
+class _BubbleTile extends ConsumerWidget {
+  const _BubbleTile({
+    super.key,
+    required this.id,
+    required this.index,
+    required this.desktop,
+    required this.onOpenDetails,
+  });
+
+  final String id;
+  final int index;
+  final bool desktop;
+  final void Function(String id, int index) onOpenDetails;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = ref.watch(transferProvider(id));
+    if (t == null || index >= t.files.length) return const SizedBox.shrink();
+    final moving = t.isMoving;
+    final timeLeft = moving
+        ? ref.watch(
+            transferDetailsProvider(id).select((d) => d.value?.timeLeft),
+          )
+        : null;
+    final item = t.fileItem(index, timeLeft: timeLeft);
+    final last = index == t.files.length - 1;
+    final repo = ref.read(transfersRepositoryProvider);
+    void run(Future<void> Function() call) => runTransferCall(context, call);
+    final paused = t.status.phase == TransferPhase.paused && !t.waitsForWifi;
+    return FileBubble(
+      item: item,
+      widthFraction: desktop
+          ? SynkSizes.bubbleFractionDesktop
+          : SynkSizes.bubbleFraction,
+      onTap: () => onOpenDetails(id, index),
+      onMenu: () => showTransferMenu(context, ref, t, fileIndex: index),
+      onPause: moving ? () => run(() => repo.pause(id)) : null,
+      onResume: paused ? () => run(() => repo.resume(id)) : null,
+      onSendAgain: last && t.offersSendAgain
+          ? () => sendAgainOrPick(context, ref, t)
+          : null,
+      onRetry: last && !t.isOutgoing && t.status.phase == TransferPhase.failed
+          ? () => run(() => repo.retry(id))
+          : null,
+      onDownloadNow: last && t.waitsForWifi
+          ? () => run(() => repo.accept(id))
+          : null,
+    );
   }
 }

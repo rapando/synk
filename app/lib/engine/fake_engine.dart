@@ -492,6 +492,15 @@ class FakeEngine implements EngineBackend {
     _touch(id);
   }
 
+  /// Speed and time left (Transfer details), like the engine's progress
+  /// telemetry.
+  void simulateSpeed(String id, double bytesPerSecond, {Duration? timeLeft}) {
+    final tel = _telemetry.putIfAbsent(id, _Telemetry.new);
+    tel.speed = bytesPerSecond;
+    tel.timeLeft = timeLeft;
+    _touch(id);
+  }
+
   /// The relay connection changed ([RelayConnection.refused] with the
   /// relay's reason in [detail]).
   void simulateRelay(RelayConnection relay, {String? detail}) => setLink(
@@ -941,8 +950,13 @@ class FakeEngine implements EngineBackend {
     final tel = _telemetry[id];
     final raw = tel?.rawBytes;
     final wire = tel?.wireBytes;
+    final moving =
+        t.status.phase == TransferPhase.sending ||
+        t.status.phase == TransferPhase.receiving;
     return TransferDetails(
       transfer: t,
+      speedBytesPerSecond: moving ? tel?.speed : null,
+      timeLeft: moving ? tel?.timeLeft : null,
       route: t.route,
       rawBytes: raw,
       wireBytes: wire,
@@ -953,7 +967,9 @@ class FakeEngine implements EngineBackend {
           ? tel?.heldExpiresAt
           : null,
       verifiedBytes: t.doneBytes,
-      verifiedParts: t.doneBytes ~/ leaf,
+      verifiedParts: t.doneBytes >= t.totalBytes
+          ? (t.totalBytes + leaf - 1) ~/ leaf
+          : t.doneBytes ~/ leaf,
       totalParts: (t.totalBytes + leaf - 1) ~/ leaf,
     );
   }
@@ -1005,6 +1021,8 @@ class FakeEngine implements EngineBackend {
 
 /// Transfer-details numbers the fake engine was told about.
 class _Telemetry {
+  double? speed;
+  Duration? timeLeft;
   int? rawBytes;
   int? wireBytes;
   int? holdDone;
