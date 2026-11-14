@@ -1124,6 +1124,191 @@ async fn accepting_side_that_lost_its_address_dials_and_replaces() {
     assert_delivered(&a, &b, &f, 1).await;
 }
 
+/// Waits until both transfers reached a terminal state on `p`; returns the states in
+/// the order of `ids` and the events seen on the way.
+async fn until_both_terminal(
+    p: &mut Peer,
+    ids: [TransferId; 2],
+) -> ([TransferState; 2], Vec<TransferEvent>) {
+    let mut states: [Option<TransferState>; 2] = [None, None];
+    let mut seen = Vec::new();
+    while states.iter().any(Option::is_none) {
+        let events = p.events.as_mut().expect("engine runs");
+        let ev = match tokio::time::timeout(p.patience, events.recv()).await {
+            Ok(ev) => ev.expect("event stream open"),
+            Err(_) => panic!(
+                "{}: waited {:?}; events so far: {seen:#?}",
+                p.tag, p.patience
+            ),
+        };
+        if let TransferEvent::State { id, state } = &ev
+            && state.is_terminal()
+            && let Some(i) = ids.iter().position(|x| x == id)
+        {
+            states[i] = Some(*state);
+        }
+        seen.push(ev);
+    }
+    (states.map(|s| s.expect("terminal")), seen)
+}
+
+/// Counts the writes of `peers/<key>.cbor` and holds the first of them for `hold`, so
+/// a second connection to the same device gets to the same record while the first
+/// write is still under way.
+fn peer_generation_write_counter(hold: Duration) -> (FaultHook, Arc<AtomicUsize>) {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = writes.clone();
+    let hook: FaultHook = Arc::new(move |path: &Path, at: WriteStep| {
+        let in_peers = path.parent().and_then(Path::file_name) == Some("peers".as_ref());
+        if in_peers && at == WriteStep::TempWritten && counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            std::thread::sleep(hold);
+        }
+        Ok(())
+    });
+    (hook, writes)
+}
+
+/// Both devices dial each other at the same time (the usual case when a peer comes
+/// back), so each engine establishes two connections with the same device at once and
+/// both want to record the peer's certificate generation (`peers/<key>.cbor`). Before,
+/// both writes went through the same temporary file, one rename failed with ENOENT, and
+/// a connection whose `Hello` had succeeded was dropped. The store serialises the
+/// write and the second connection finds the generation recorded: one write per device.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_dials_record_the_peer_generation_once() {
+    // `a`'s first write is slow, `b`'s is quick: `b` answers `a`'s `Hello` while `a` is
+    // still recording the generation it saw on `b`'s connection, so `a`'s dialled
+    // connection reaches the record at the same time.
+    let (hook_a, writes_a) = peer_generation_write_counter(Duration::from_millis(400));
+    let (hook_b, writes_b) = peer_generation_write_counter(Duration::ZERO);
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    a.start_with(Some(hook_a)).await;
+    b.start_with(Some(hook_b)).await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let fa = write_file(src.path(), "a-to-b.bin", LEAF + 1, "a-to-b");
+    let fb = write_file(src.path(), "b-to-a.bin", LEAF + 1, "b-to-a");
+    let id_a = a
+        .engine()
+        .send(b.device, vec![fa.clone()], None)
+        .await
+        .expect("send a");
+    let id_b = b
+        .engine()
+        .send(a.device, vec![fb.clone()], None)
+        .await
+        .expect("send b");
+    // One pass per device: a wait for one id would drop the other's events.
+    let (states_a, events_a) = until_both_terminal(&mut a, [id_a, id_b]).await;
+    assert_eq!(
+        states_a,
+        [TransferState::Delivered, TransferState::Saved],
+        "{events_a:#?}"
+    );
+    let (states_b, events_b) = until_both_terminal(&mut b, [id_b, id_a]).await;
+    assert_eq!(
+        states_b,
+        [TransferState::Delivered, TransferState::Saved],
+        "{events_b:#?}"
+    );
+    assert_eq!(file_hash(&fa), file_hash(&b.save.path().join("a-to-b.bin")));
+    assert_eq!(file_hash(&fb), file_hash(&a.save.path().join("b-to-a.bin")));
+    assert_eq!(
+        (
+            writes_a.load(Ordering::SeqCst),
+            writes_b.load(Ordering::SeqCst)
+        ),
+        (1, 1),
+        "each device records the other's generation once"
+    );
+    a.store_drains().await;
+    b.store_drains().await;
+    no_temp_files(&a);
+    no_temp_files(&b);
+}
+
+/// The receiver's store refuses the record of an offer once (disk or store trouble: a
+/// reason it may get over, PROTOCOL §4.5 `internal`). Before, the receiver answered
+/// `Decline{internal}`, the sender showed Failed and forgot the send, and nothing was
+/// delivered or cancelled: a send was lost. Now the sender shows Paused, offers again
+/// after a delay, and the file arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn store_trouble_while_accepting_does_not_lose_the_send() {
+    let tripped = Arc::new(AtomicBool::new(false));
+    let flag = tripped.clone();
+    let hook: FaultHook = Arc::new(move |path: &Path, at: WriteStep| {
+        let record = path.file_name().is_some_and(|n| n == "offer.cbor");
+        if record && at == WriteStep::TempWritten && !flag.swap(true, Ordering::SeqCst) {
+            return Err(std::io::Error::other("injected store trouble"));
+        }
+        Ok(())
+    });
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    a.start().await;
+    b.start_with(Some(hook)).await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "trouble.bin", 3 * LEAF + 5, "trouble");
+    let id = a
+        .engine()
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send accepted");
+    let (sent, sender_events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "{sender_events:#?}");
+    assert!(tripped.load(Ordering::SeqCst), "the fault was hit");
+    assert!(
+        sender_events.iter().any(|ev| matches!(
+            ev,
+            TransferEvent::State {
+                state: TransferState::Paused(PauseReason::Error(ErrorCode::Internal)),
+                ..
+            }
+        )),
+        "the sender showed Paused while the receiver could not accept: {sender_events:#?}"
+    );
+    assert_never_failed(&sender_events);
+    let (received, receiver_events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "{receiver_events:#?}");
+    assert_never_failed(&receiver_events);
+    assert_delivered(&a, &b, &f, 0).await;
+    no_temp_files(&b);
+}
+
+/// The receiver is too slow to answer `Hello` once (a stalled process), so its side
+/// gives the connection up after the `Hello` timeout. Before, it closed with code 3
+/// (bad `Hello`), which the sender took for a refused certificate (a Block code): the
+/// send ended Failed and was forgotten, the receiver's copy of it with it. A `Hello`
+/// that does not complete is a lost connection: both sides retry, and the file arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hello_that_times_out_is_retried_not_failed() {
+    let (mut a, mut b) = pair().await;
+    *lock(&b.hooks.hello_timeout) = Some(Duration::from_millis(300));
+    *lock(&b.hooks.hello_stall) = Some(Duration::from_secs(2));
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "slow-hello.bin", 2 * LEAF + 9, "slow-hello");
+    let id = a
+        .engine()
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send accepted");
+    let (sent, sender_events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "{sender_events:#?}");
+    assert_never_failed(&sender_events);
+    assert!(
+        lock(&b.hooks.hello_stall).is_none(),
+        "the stalled Hello happened"
+    );
+    let (received, receiver_events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "{receiver_events:#?}");
+    assert_never_failed(&receiver_events);
+    assert_delivered(&a, &b, &f, 0).await;
+}
+
 /// Where a leaf of the partial file is, in terms of the receiver's stored state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Region {

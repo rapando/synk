@@ -399,6 +399,10 @@ enum End {
     },
     /// Every file is saved (or failed) and acknowledged; the final state was emitted.
     Complete,
+    /// The offer could not be taken for a reason this side may get over (store or disk
+    /// trouble before anything was accepted). Nothing durable exists; the sender was
+    /// told with `Error` and offers again. Not an end of the transfer: shown as Paused.
+    NotAccepted(TransferState),
     /// The engine is going away; nothing is changed.
     Gone,
 }
@@ -599,6 +603,12 @@ impl Task {
         }
         match end {
             End::Gone => {}
+            End::NotAccepted(state) => {
+                // Not an end of the transfer (the sender offers it again), so it is
+                // not noted as ended; a directory created for the record is garbage.
+                self.inner.emit_state(id, state);
+                self.inner.forget(id).await;
+            }
             End::Complete => {
                 let saved = self
                     .sh
@@ -703,8 +713,20 @@ impl Task {
     }
 
     /// Refuses the offer because of a local failure before anything was accepted.
+    ///
+    /// A failure this side may get over (the store or the disk would not take the record
+    /// or the partial files: `internal`, `storage_full`; PROTOCOL §4.5 Pause codes) is
+    /// not a refusal. `Decline` would make the sender forget the send for good, so the
+    /// sender is told with `Error{transfer_id, code}` instead: it shows Paused and
+    /// offers again (after a delay, and on the next session). Nothing is kept here.
     fn decline(&self, e: &TransferError) -> End {
         let code = e.code().unwrap_or(ErrorCode::Internal);
+        if code.disposition() == Disposition::Pause {
+            if let Some(s) = self.open_session() {
+                s.send_error(Some(self.id()), code, "could not accept now");
+            }
+            return End::NotAccepted(TransferState::Paused(PauseReason::Error(code)));
+        }
         if let Some(s) = self.open_session() {
             s.send(ControlMessage::Decline(Decline {
                 transfer_id: self.id(),

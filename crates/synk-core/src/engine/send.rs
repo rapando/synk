@@ -484,6 +484,8 @@ async fn drive(
         hold_reported: None,
         expiry_check: None,
         upload_generation: 0,
+        reoffer_at: None,
+        reoffer_delay: inner.cfg.retry.error_min,
     };
     if stored {
         if let Some(end) = task.recover().await {
@@ -709,6 +711,12 @@ struct Task<'a> {
     expiry_check: Option<tokio::time::Instant>,
     /// Counts upload workers, so a stopped worker's last words are told apart.
     upload_generation: u64,
+    /// When to offer again, after the receiver could not take the offer for a reason it
+    /// may get over (`Error` with a Pause code before `Accept`), and the delay after
+    /// that (`Retry::error_min` doubling to `error_max`; back to the minimum on a new
+    /// session).
+    reoffer_at: Option<tokio::time::Instant>,
+    reoffer_delay: std::time::Duration,
 }
 
 /// How often the server is asked about a hold whose expiry time has passed without
@@ -1007,6 +1015,8 @@ impl Task<'_> {
         // Direct"). What is already on the server stays until the files are delivered.
         self.stop_upload();
         self.alone_since = None;
+        self.reoffer_at = None;
+        self.reoffer_delay = self.inner.cfg.retry.error_min;
         if self.st.paused {
             s.send_error(Some(self.t.id), ErrorCode::Paused, "paused by the sender");
         } else {
@@ -1158,6 +1168,9 @@ impl Task<'_> {
     /// next look at holds whose time has passed.
     fn next_deadline(&self) -> Option<tokio::time::Instant> {
         let mut next = self.expiry_check;
+        if let Some(at) = self.reoffer_at {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
         if let (Some(rt), Some(since)) = (&self.inner.hold, self.alone_since)
             && self.upload.is_none()
             && self.session.is_none()
@@ -1191,6 +1204,28 @@ impl Task<'_> {
             self.expiry_check = Some(now + EXPIRY_POLL);
             self.check_holds();
         }
+        if self.reoffer_at.is_some_and(|at| at <= now) {
+            self.reoffer_at = None;
+            if self.st.status == OutgoingStatus::Offered
+                && !self.st.paused
+                && let Some(s) = self.open_session()
+            {
+                s.send(ControlMessage::Offer(self.record.offer.clone()));
+            }
+        }
+    }
+
+    /// The receiver could not take the offer for a reason it may get over (its store or
+    /// disk refused the record; PROTOCOL §4.5 Pause codes, sent as `Error` before any
+    /// `Accept`). The send is kept and offered again after a delay; a `Decline` with
+    /// such a code (an older receiver) means the same.
+    fn receiver_cannot_accept(&mut self, code: ErrorCode) {
+        if !self.st.paused {
+            self.set_state(TransferState::Paused(PauseReason::Error(code)));
+        }
+        let max = self.inner.cfg.retry.error_max;
+        self.reoffer_at = Some(tokio::time::Instant::now() + self.reoffer_delay.min(max));
+        self.reoffer_delay = (self.reoffer_delay * 2).min(max);
     }
 
     /// Asks the server about every complete hold of this send; what ended comes back
@@ -1502,6 +1537,8 @@ impl Task<'_> {
                 if self.session.as_ref().is_some_and(|x| Arc::ptr_eq(x, &s)) {
                     self.session = None;
                     *lock(&self.t.session) = None;
+                    // The next session starts with an `Offer` anyway.
+                    self.reoffer_at = None;
                     self.show_alone();
                     self.seek_session();
                 }
@@ -1533,6 +1570,7 @@ impl Task<'_> {
                 }
             }
             OutMsg::Accept => {
+                self.reoffer_at = None;
                 self.st.status = OutgoingStatus::Accepted;
                 self.st.deferred = None;
                 if self.save_or_pause().await && !self.st.paused {
@@ -1540,14 +1578,24 @@ impl Task<'_> {
                 }
             }
             OutMsg::Defer(reason) => {
+                self.reoffer_at = None;
                 self.st.status = OutgoingStatus::Deferred;
                 self.st.deferred = Some(reason);
                 if self.save_or_pause().await && !self.st.paused {
                     self.set_state(TransferState::Paused(PauseReason::Deferred(reason)));
                 }
             }
-            OutMsg::Decline(code) => return Some(End::Done(TransferState::Failed(code))),
-            OutMsg::Resume(files) => return self.on_resume(files).await,
+            OutMsg::Decline(code) => {
+                if code.disposition() == Disposition::Pause {
+                    self.receiver_cannot_accept(code);
+                } else {
+                    return Some(End::Done(TransferState::Failed(code)));
+                }
+            }
+            OutMsg::Resume(files) => {
+                self.reoffer_at = None;
+                return self.on_resume(files).await;
+            }
             OutMsg::Progress(files) => {
                 self.note_progress(&files);
                 // Durable before it is reported (SPEC invariant 3).
@@ -1562,7 +1610,10 @@ impl Task<'_> {
             OutMsg::PeerCancel(c) => return Some(self.peer_cancel(&c)),
             OutMsg::PeerError(code) => match code.disposition() {
                 Disposition::Pause => {
-                    if !self.st.paused {
+                    if self.st.status == OutgoingStatus::Offered {
+                        // Before `Accept` the receiver may hold no record to retry from.
+                        self.receiver_cannot_accept(code);
+                    } else if !self.st.paused {
                         self.set_state(TransferState::Paused(PauseReason::Error(code)));
                     }
                 }

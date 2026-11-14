@@ -467,7 +467,9 @@ pub trait TransferStore: Send + Sync + fmt::Debug {
     /// Highest certificate generation seen for a pinned device key (rollback check,
     /// PROTOCOL §4.2 step 3).
     fn peer_generation(&self, device: &DeviceKey) -> Result<Option<u32>, StoreError>;
-    /// Records a newer certificate generation for a pinned device key.
+    /// Records a newer certificate generation for a pinned device key. Safe to call from
+    /// two tasks at once (two connections to the same device were established at the
+    /// same time), and never lowers what is stored.
     fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError>;
     /// Writes the sealed held header of file `file_index` (sender; ciphertext only).
     /// Written before the state that refers to it.
@@ -661,7 +663,10 @@ impl TransferStore for MemoryStore {
     }
 
     fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError> {
-        self.with(|s| s.generations.insert(*device, generation));
+        self.with(|s| {
+            let g = s.generations.entry(*device).or_insert(generation);
+            *g = (*g).max(generation);
+        });
         Ok(())
     }
 

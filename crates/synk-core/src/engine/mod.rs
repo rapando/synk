@@ -288,6 +288,11 @@ pub(crate) struct TestHooks {
     pub slow_link: tokio::sync::Mutex<()>,
     /// Receiver: every plan the adaptive policy applied during a pull, in order.
     pub plans: Mutex<Vec<policy::Plan>>,
+    /// `Hello` timeout other than the default (`session::HELLO_TIMEOUT`).
+    pub hello_timeout: Mutex<Option<Duration>>,
+    /// Once: the accepting side waits this long before it answers a `Hello` (a stalled
+    /// process).
+    pub hello_stall: Mutex<Option<Duration>>,
 }
 
 #[cfg(test)]
@@ -308,6 +313,8 @@ impl Default for TestHooks {
             serve_delay: Mutex::new(None),
             slow_link: tokio::sync::Mutex::new(()),
             plans: Mutex::new(Vec::new()),
+            hello_timeout: Mutex::new(None),
+            hello_stall: Mutex::new(None),
         }
     }
 }
