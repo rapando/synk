@@ -114,6 +114,15 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 | L6 | Android Auto Backup excludes engine data and keys | done (code complete) |
 | L7 | Release APK signed with an owner keystore when `key.properties` exists (debug key only as a labelled fallback) | done (code complete) |
 
+**Follow-up review (2026-11-15, `docs/SECURITY_REVIEW.md` "Follow-up review"):** all of M1, M2, and L1–L7 verified closed in code (M2 and the Docker server tests not run). L4's `--allow-plain-http` cannot be set by the app or the FFI, and release builds still refuse plain http. New findings: 0 critical, 0 high, 0 medium, 3 low, 5 info. Open:
+
+| Item | Fix | Status |
+|---|---|---|
+| F-1 (low) | A dial refused by an endpoint that is not authenticated by the pinned certificate (a key only presence vouches for, `unexpected device`, a failed `Hello`) pauses and retries instead of failing every transfer with the contact and dropping its tombstones | open |
+| F-2 (low) | Android signing secrets in a protected GitHub Environment (`main` and `v*` tags); signing in a separate job, or key files deleted right after `flutter build apk`; third-party actions pinned by SHA; dev builds not signed with the release key | open (owner decision on dev-build signing) |
+| F-3 (low) | Rotation also revokes the session that made it, and always closes the device's event connections | open |
+| F-4–F-8 (info) | Monotonic in-memory generation floor; `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, and `net-smoke.yml`; presence address and relay URL filtering; public key stored in the macOS key record (F-7 needs no change) | open |
+
 ## CI fixes (2026-11-14, first GitHub Actions runs)
 
 - **Flutter goldens:** made on the Mac; Linux rasterises text differently (0–6 % pixel diffs). Golden test files carry `@Tags(['golden'])` (`app/dart_test.yaml`). The ubuntu job runs `flutter test --exclude-tags golden`; the `goldens` job (macos-26) runs `flutter test --tags golden`, exact. Not yet seen on CI: if the runner's macOS (26) renders text differently from the developer Mac (27), set `SYNK_GOLDEN_TOLERANCE_PERCENT` in that job (`app/test/flutter_test_config.dart`, off by default; each golden passing only within it is printed) from the uploaded failure images, keeping it small (a changed avatar letter is 0.01 % of that golden). Locally: `flutter test` runs both, exact.
