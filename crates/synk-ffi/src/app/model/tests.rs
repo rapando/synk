@@ -1,0 +1,633 @@
+//! Event merging, coalescing, throttling, and state mapping, without an engine.
+
+use synk_core::link::{ContactInfo, ContactsView};
+use synk_core::{Direction, FileSummary};
+use synk_proto::api::WaitingAdd;
+
+use super::*;
+
+const PEER: DeviceKey = DeviceKey([4; 65]);
+
+fn tid(n: u8) -> TransferId {
+    TransferId([n; 16])
+}
+
+fn model() -> Model {
+    let mut m = Model::new(identity_status(Some("me".into()), false));
+    m.usernames.insert(PEER, "bob".into());
+    m
+}
+
+fn added(id: TransferId, direction: Direction, sizes: &[u64]) -> TransferEvent {
+    TransferEvent::Added {
+        id,
+        direction,
+        peer: PEER,
+        files: sizes
+            .iter()
+            .enumerate()
+            .map(|(i, s)| FileSummary {
+                name: format!("f{i}.bin"),
+                size: *s,
+            })
+            .collect(),
+        note: Some("hello".into()),
+    }
+}
+
+fn state(id: TransferId, state: TransferState) -> TransferEvent {
+    TransferEvent::State { id, state }
+}
+
+fn progress(id: TransferId, done: u64, total: u64) -> TransferEvent {
+    TransferEvent::Progress { id, done, total }
+}
+
+fn updates(events: &[AppEvent]) -> Vec<&TransferView> {
+    events
+        .iter()
+        .filter(|e| e.kind == AppEventKind::TransferUpdated)
+        .filter_map(|e| e.transfer.as_ref())
+        .collect()
+}
+
+#[test]
+fn a_new_send_is_announced_persisted_and_shown_in_ui_words() {
+    let mut m = model();
+    let t0 = Instant::now();
+    let persist = m.apply(added(tid(1), Direction::Outgoing, &[10, 20]), t0, 1000);
+    assert_eq!(persist.len(), 1);
+    assert_eq!(persist[0].outcome, HistoryOutcome::Active);
+    assert_eq!(persist[0].created_at, 1000);
+    assert!(
+        m.apply(state(tid(1), TransferState::Sending), t0, 1001)
+            .is_empty()
+    );
+    let (events, next) = m.take_events(t0);
+    assert_eq!(next, None);
+    let v = updates(&events);
+    assert_eq!(v.len(), 1, "one event for both changes");
+    assert_eq!(v[0].id, id_text(&tid(1)));
+    assert_eq!(v[0].peer.as_deref(), Some("bob"));
+    assert_eq!(v[0].status.phase, Phase::Sending);
+    assert_eq!(v[0].total_bytes, 30);
+    assert_eq!(v[0].note.as_deref(), Some("hello"));
+    assert!(v[0].live);
+    assert!(v[0].files.iter().all(|f| f.phase == Phase::Sending));
+}
+
+#[test]
+fn progress_is_coalesced_and_throttled_per_transfer() {
+    let mut m = model();
+    let t0 = Instant::now();
+    m.apply(added(tid(1), Direction::Incoming, &[1000]), t0, 0);
+    m.apply(added(tid(2), Direction::Incoming, &[1000]), t0, 0);
+    let (first, _) = m.take_events(t0);
+    assert_eq!(updates(&first).len(), 2);
+
+    // A burst of 100 progress events for one transfer within 50 ms.
+    for i in 0..100u64 {
+        m.apply(
+            progress(tid(1), i * 10, 1000),
+            t0 + Duration::from_micros(i * 500),
+            1,
+        );
+    }
+    let t1 = t0 + Duration::from_millis(50);
+    let (held, next) = m.take_events(t1);
+    assert!(updates(&held).is_empty(), "within 100 ms of the last event");
+    assert_eq!(next, Some(t0 + MIN_EMIT_INTERVAL));
+    // The other transfer is not held back by this one.
+    m.apply(progress(tid(2), 5, 1000), t1, 2);
+    let t2 = t0 + Duration::from_millis(100);
+    let (out, next) = m.take_events(t2);
+    let v = updates(&out);
+    assert_eq!(v.len(), 2);
+    let one = v.iter().find(|t| t.id == id_text(&tid(1))).expect("t1");
+    assert_eq!(one.done_bytes, 990, "only the latest progress is sent");
+    assert_eq!(next, None);
+
+    // Over one simulated second of continuous progress, at most 10 events per transfer.
+    let mut sent = 0;
+    for ms in (0..1000u64).step_by(5) {
+        let at = t2 + Duration::from_millis(ms);
+        m.apply(progress(tid(1), 1000 + ms, 5000), at, 3);
+        sent += updates(&m.take_events(at).0).len();
+    }
+    assert!(sent <= 10, "{sent} events in one second");
+    assert!(sent >= 9, "{sent} events: progress still flows");
+}
+
+#[test]
+fn memory_stays_bounded_without_a_listener() {
+    let mut m = model();
+    let t0 = Instant::now();
+    m.apply(added(tid(1), Direction::Incoming, &[10]), t0, 0);
+    for i in 0..10_000u64 {
+        m.apply(progress(tid(1), i % 10, 10), t0, 0);
+        m.notice(Notice::ContactOnline(format!("user{}", i % 3)));
+    }
+    assert_eq!(m.out.dirty.len(), 1);
+    assert!(
+        m.out.notices.len() <= 3,
+        "presence notices replace each other"
+    );
+    m.discard_events();
+    assert!(m.out.dirty.is_empty() && m.out.notices.is_empty());
+    let (events, _) = m.take_events(t0);
+    assert!(events.is_empty());
+}
+
+#[test]
+fn notice_overflow_becomes_one_resync() {
+    let mut m = model();
+    for i in 0..(MAX_NOTICES + 5) {
+        m.notice(Notice::KeyChanged(format!("user{i}")));
+    }
+    // Duplicates are dropped.
+    let (events, _) = m.take_events(Instant::now());
+    assert_eq!(events[0].kind, AppEventKind::Resync);
+    assert!(events.len() <= MAX_NOTICES + 1);
+    let seqs: Vec<i64> = events.iter().map(|e| e.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "seq increases");
+
+    let mut m = model();
+    m.notice(Notice::KeyChanged("a".into()));
+    m.notice(Notice::KeyChanged("a".into()));
+    m.notice(Notice::ContactOnline("b".into()));
+    m.notice(Notice::ContactOffline("b".into()));
+    let (events, _) = m.take_events(Instant::now());
+    let kinds: Vec<_> = events
+        .iter()
+        .map(|e| (e.kind, e.username.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (AppEventKind::KeyChanged, Some("a".into())),
+            (AppEventKind::ContactOffline, Some("b".into())),
+        ]
+    );
+}
+
+#[test]
+fn snapshot_seq_covers_every_event_sent() {
+    let mut m = model();
+    let t0 = Instant::now();
+    m.apply(added(tid(1), Direction::Outgoing, &[1]), t0, 0);
+    m.set_link_state(LinkState::Online);
+    let (events, _) = m.take_events(t0);
+    let max = events.iter().map(|e| e.seq).max().expect("events");
+    let snap = m.snapshot();
+    assert_eq!(snap.seq, max);
+    assert_eq!(snap.link.state, LinkStateKind::Online);
+    assert_eq!(snap.transfers.len(), 1);
+    // Later changes get higher numbers.
+    m.apply(
+        state(tid(1), TransferState::Delivered),
+        t0 + MIN_EMIT_INTERVAL,
+        5,
+    );
+    let (later, _) = m.take_events(t0 + MIN_EMIT_INTERVAL);
+    assert!(later.iter().all(|e| e.seq > snap.seq));
+}
+
+#[test]
+fn terminal_states_are_persisted_with_file_outcomes() {
+    let mut m = model();
+    let t0 = Instant::now();
+    m.apply(added(tid(1), Direction::Incoming, &[5, 7]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 1);
+    let p = m.apply(
+        TransferEvent::FileDone {
+            id: tid(1),
+            file_index: 0,
+            path: Some("/save/f0.bin".into()),
+        },
+        t0,
+        2,
+    );
+    assert_eq!(p[0].files[0].outcome, FileOutcome::Done);
+    m.apply(progress(tid(1), 9, 12), t0, 3);
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.files[0].phase, Phase::Saved);
+    assert_eq!(v.files[0].saved_path.as_deref(), Some("/save/f0.bin"));
+    assert_eq!(v.files[0].done_bytes, 5);
+    assert_eq!(v.files[1].phase, Phase::Receiving);
+    assert_eq!(
+        v.files[1].done_bytes, 4,
+        "the rest is attributed to the next file"
+    );
+    let p = m.apply(state(tid(1), TransferState::Saved), t0, 9);
+    assert_eq!(p[0].outcome, HistoryOutcome::Saved);
+    assert_eq!(p[0].finished_at, Some(9));
+    assert!(p[0].files.iter().all(|f| f.outcome == FileOutcome::Done));
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.status.phase, Phase::Saved);
+    assert!(v.files.iter().all(|f| f.phase == Phase::Saved));
+    assert_eq!(v.done_bytes, 12);
+}
+
+#[test]
+fn engine_states_map_to_spec_words() {
+    let t0 = Instant::now();
+    let cases = [
+        (
+            TransferState::Paused(PauseReason::Offline),
+            Phase::Paused,
+            PauseKind::Offline,
+        ),
+        (
+            TransferState::Paused(PauseReason::User),
+            Phase::Paused,
+            PauseKind::User,
+        ),
+        (
+            TransferState::Paused(PauseReason::Error(ErrorCode::Paused)),
+            Phase::Paused,
+            PauseKind::PeerPaused,
+        ),
+        (
+            TransferState::Paused(PauseReason::Error(ErrorCode::StorageFull)),
+            Phase::Paused,
+            PauseKind::Error,
+        ),
+        (
+            TransferState::Paused(PauseReason::Deferred(DeferReason::LowStorage)),
+            Phase::Paused,
+            PauseKind::LowStorage,
+        ),
+        (
+            TransferState::Failed(ErrorCode::NotContact),
+            Phase::Failed,
+            PauseKind::None,
+        ),
+        (
+            TransferState::Cancelled { by_peer: true },
+            Phase::Cancelled,
+            PauseKind::None,
+        ),
+        (TransferState::Delivered, Phase::Delivered, PauseKind::None),
+    ];
+    for (s, phase, pause) in cases {
+        let mut m = model();
+        m.apply(added(tid(1), Direction::Outgoing, &[1]), t0, 0);
+        m.apply(state(tid(1), s), t0, 1);
+        let v = m.view(&tid(1)).expect("view");
+        assert_eq!((v.status.phase, v.status.pause), (phase, pause), "{s:?}");
+        assert!(v.files.iter().all(|f| f.phase == phase), "{s:?}");
+    }
+    let mut m = model();
+    m.apply(added(tid(1), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(
+        state(tid(1), TransferState::Failed(ErrorCode::BadCertificate)),
+        t0,
+        1,
+    );
+    let v = m.view(&tid(1)).expect("view");
+    assert!(v.status.key_warning);
+    assert_eq!(v.status.error_code.as_deref(), Some("bad_certificate"));
+    m.apply(
+        state(
+            tid(1),
+            TransferState::Paused(PauseReason::Error(ErrorCode::StorageFull)),
+        ),
+        t0,
+        1,
+    );
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.status.error_code.as_deref(), Some("storage_full"));
+}
+
+#[test]
+fn the_mobile_data_question_shows_only_while_metered() {
+    let mut m = model();
+    let t0 = Instant::now();
+    m.apply(added(tid(1), Direction::Incoming, &[200_000_000]), t0, 0);
+    m.apply(
+        state(
+            tid(1),
+            TransferState::Paused(PauseReason::Deferred(DeferReason::WaitingForWifi)),
+        ),
+        t0,
+        1,
+    );
+    m.set_metered(true);
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.status.pause, PauseKind::WaitingForWifi);
+    assert!(v.status.needs_decision);
+    assert_eq!(m.waiting_for_wifi(), vec![tid(1)]);
+    m.set_metered(false);
+    assert!(!m.view(&tid(1)).expect("view").status.needs_decision);
+    // The sender of such a send only sees that it waits.
+    let mut m = model();
+    m.set_metered(true);
+    m.apply(added(tid(2), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(
+        state(
+            tid(2),
+            TransferState::Paused(PauseReason::Deferred(DeferReason::WaitingForWifi)),
+        ),
+        t0,
+        1,
+    );
+    assert!(!m.view(&tid(2)).expect("view").status.needs_decision);
+    assert!(m.waiting_for_wifi().is_empty());
+}
+
+#[test]
+fn restart_keeps_history_and_marks_lost_sends_interrupted() {
+    let t0 = Instant::now();
+    let mut before = model();
+    let mut records = Vec::new();
+    records.extend(before.apply(added(tid(1), Direction::Outgoing, &[3]), t0, 10));
+    records.extend(before.apply(added(tid(2), Direction::Incoming, &[4]), t0, 11));
+    records.extend(before.apply(added(tid(3), Direction::Outgoing, &[5]), t0, 12));
+    let done = before.apply(state(tid(3), TransferState::Delivered), t0, 13);
+    records.retain(|r| r.id != tid(3));
+    records.extend(done);
+
+    let mut m = model();
+    m.load_history(records);
+    // Before the engine runs, unfinished sends wait.
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(
+        (v.status.phase, v.status.pause),
+        (Phase::Paused, PauseKind::Offline)
+    );
+    assert!(!v.live);
+    // The engine announces only tid(1).
+    let persist = m.engine_started(
+        vec![
+            added(tid(1), Direction::Outgoing, &[3]),
+            state(tid(1), TransferState::Paused(PauseReason::Offline)),
+        ],
+        t0,
+        20,
+    );
+    let ids: Vec<TransferId> = persist.iter().map(|r| r.id).collect();
+    assert!(ids.contains(&tid(2)));
+    let one = m.view(&tid(1)).expect("view");
+    assert!(one.live);
+    assert_eq!(one.created_at, 10, "the first appearance is kept");
+    let two = m.view(&tid(2)).expect("view");
+    assert_eq!(two.status.phase, Phase::Failed);
+    assert_eq!(two.status.error_code.as_deref(), Some("interrupted"));
+    let three = m.view(&tid(3)).expect("view");
+    assert_eq!(three.status.phase, Phase::Delivered);
+    assert_eq!(three.finished_at, Some(13));
+    // Oldest first.
+    let order: Vec<String> = m.views().into_iter().map(|v| v.id).collect();
+    assert_eq!(
+        order,
+        vec![id_text(&tid(1)), id_text(&tid(2)), id_text(&tid(3))]
+    );
+
+    // An engine stop makes running sends wait again.
+    m.engine_stopped();
+    assert!(!m.view(&tid(1)).expect("view").live);
+}
+
+#[test]
+fn only_finished_sends_can_be_deleted() {
+    let t0 = Instant::now();
+    let mut m = model();
+    m.apply(added(tid(1), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(added(tid(2), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(
+        state(tid(2), TransferState::Cancelled { by_peer: false }),
+        t0,
+        1,
+    );
+    let _ = m.take_events(t0);
+    assert_eq!(m.delete(&[tid(1), tid(2), tid(9)]), vec![tid(2)]);
+    assert!(m.has(&tid(1)) && !m.has(&tid(2)));
+    let (events, _) = m.take_events(t0 + MIN_EMIT_INTERVAL);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, AppEventKind::TransferRemoved);
+    assert_eq!(events[0].transfer_id, Some(id_text(&tid(2))));
+}
+
+#[test]
+fn send_again_needs_the_sources() {
+    let t0 = Instant::now();
+    let mut m = model();
+    // Sources may be recorded before or after the engine's `Added`.
+    m.set_sources(tid(1), vec!["/a".into()]);
+    m.apply(added(tid(1), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(added(tid(2), Direction::Outgoing, &[1]), t0, 0);
+    let p = m.set_sources(tid(2), vec!["/b".into()]);
+    assert_eq!(p[0].files[0].source_path, Some("/b".into()));
+    m.apply(
+        state(tid(1), TransferState::Failed(ErrorCode::SourceChanged)),
+        t0,
+        1,
+    );
+    assert!(m.view(&tid(1)).expect("view").can_send_again);
+    assert_eq!(
+        m.send_again(&tid(1)),
+        Some(("bob".into(), vec!["/a".into()], Some("hello".into())))
+    );
+    assert!(
+        !m.view(&tid(2)).expect("view").can_send_again,
+        "still running"
+    );
+    assert_eq!(m.send_again(&tid(2)), None);
+}
+
+#[test]
+fn contacts_and_transfer_peers_follow_the_link() {
+    let t0 = Instant::now();
+    let mut m = Model::new(identity_status(None, false));
+    m.apply(added(tid(1), Direction::Incoming, &[1]), t0, 0);
+    assert_eq!(m.view(&tid(1)).expect("view").peer, None);
+    let _ = m.take_events(t0);
+    let signer = synk_core::SoftwareDeviceSigner::generate().expect("signer");
+    let cert = synk_core::LocalIdentity::certify(
+        &signer,
+        synk_core::TransportSecret::generate().expect("t"),
+        &synk_core::HoldSecret::generate().expect("h"),
+        1,
+        1,
+    )
+    .expect("cert")
+    .cert()
+    .clone();
+    let view = ContactsView {
+        contacts: vec![ContactInfo {
+            username: Username::parse("bob").expect("name"),
+            device_key: PEER,
+            cert,
+            since: 7,
+            online: true,
+            status: ContactStatus::Connected,
+            mine: true,
+        }],
+        waiting: vec![WaitingAdd {
+            username: Username::parse("carol").expect("name"),
+            since: 8,
+        }],
+    };
+    let persist = m.set_contacts(&view);
+    assert_eq!(persist.len(), 1, "the peer's name is recorded");
+    assert_eq!(m.view(&tid(1)).expect("view").peer.as_deref(), Some("bob"));
+    let c = &m.contacts().contacts[0];
+    assert!(c.online && c.is_mine);
+    assert_eq!(c.since, 7000);
+    assert_eq!(m.contacts().waiting[0].username, "carol");
+    let (events, _) = m.take_events(t0 + MIN_EMIT_INTERVAL);
+    let kinds: Vec<AppEventKind> = events.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![AppEventKind::ContactsChanged, AppEventKind::TransferUpdated]
+    );
+    // The same list again changes nothing.
+    assert!(m.set_contacts(&view).is_empty());
+    assert!(m.take_events(t0 + MIN_EMIT_INTERVAL * 3).0.is_empty());
+}
+
+#[test]
+fn details_report_speed_parts_and_compression() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let size = 4 * LEAF_BYTES + 1;
+    m.apply(added(tid(1), Direction::Incoming, &[size]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    m.apply(progress(tid(1), 0, size), t0, 0);
+    m.apply(
+        progress(tid(1), LEAF_BYTES * 2, size),
+        t0 + Duration::from_secs(1),
+        1,
+    );
+    m.apply(
+        TransferEvent::Compression {
+            id: tid(1),
+            raw_bytes: 1000,
+            wire_bytes: 400,
+        },
+        t0,
+        1,
+    );
+    m.apply(
+        TransferEvent::Route {
+            id: tid(1),
+            route: Route::Relayed,
+        },
+        t0,
+        5,
+    );
+    let d = m.details(&tid(1)).expect("details");
+    #[allow(clippy::cast_precision_loss)]
+    let expected = (LEAF_BYTES * 2) as f64;
+    assert_eq!(d.speed_bytes_per_sec, Some(expected));
+    assert_eq!(
+        d.eta_secs,
+        Some(2),
+        "2 leaves and a byte left at 2 leaves/s"
+    );
+    assert_eq!((d.verified_parts, d.total_parts), (2, 5));
+    assert_eq!(d.compression_saved_bytes, Some(600));
+    assert_eq!((d.route, d.route_since), (RouteKind::Relayed, Some(5)));
+    // No speed once paused.
+    m.apply(
+        state(tid(1), TransferState::Paused(PauseReason::Offline)),
+        t0,
+        6,
+    );
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!((d.speed_bytes_per_sec, d.eta_secs), (None, None));
+}
+
+#[test]
+fn link_and_identity_changes_are_sent_once() {
+    let mut m = model();
+    m.set_link_state(LinkState::Online);
+    m.set_link_state(LinkState::Online);
+    m.set_relay(&RelayState::Refused("not a registered device".into()));
+    m.set_identity(identity_status(None, true));
+    let (events, _) = m.take_events(Instant::now());
+    let kinds: Vec<AppEventKind> = events.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![AppEventKind::IdentityChanged, AppEventKind::LinkChanged]
+    );
+    let link = events[1].link.as_ref().expect("link");
+    assert_eq!(link.relay, RelayStateKind::Refused);
+    assert_eq!(
+        link.relay_detail.as_deref(),
+        Some("not a registered device")
+    );
+    assert_eq!(
+        events[0].identity.as_ref().map(|i| i.kind),
+        Some(IdentityKind::KeyInvalidated)
+    );
+}
+
+#[test]
+fn the_held_route_maps_to_held_and_expired() {
+    let t0 = Instant::now();
+    let mut m = model();
+    m.apply(added(tid(1), Direction::Outgoing, &[10]), t0, 0);
+    m.set_sources(tid(1), vec!["/a".into()]);
+    m.apply(
+        TransferEvent::Route {
+            id: tid(1),
+            route: Route::Held,
+        },
+        t0,
+        1,
+    );
+    m.apply(
+        TransferEvent::HoldProgress {
+            id: tid(1),
+            done: 4,
+            total: 10,
+        },
+        t0,
+        1,
+    );
+    let expires = now_ms() / 1000 + 5 * 3600 - 10;
+    let p = m.apply(
+        state(
+            tid(1),
+            TransferState::Held {
+                expires_at: expires,
+            },
+        ),
+        t0,
+        2,
+    );
+    assert!(p.is_empty(), "held is not final");
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.status.phase, Phase::Held);
+    assert_eq!(v.status.held_hours_left, Some(5));
+    assert_eq!(v.route, RouteKind::Held);
+    assert_eq!(v.files[0].phase, Phase::Held);
+    assert_eq!(v.files[0].held_hours_left, Some(5));
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!((d.hold_done_bytes, d.hold_total_bytes), (Some(4), Some(10)));
+    assert_eq!(d.held_expires_at, Some(expires * 1000));
+
+    let p = m.apply(state(tid(1), TransferState::Expired), t0, 3);
+    assert_eq!(p[0].outcome, HistoryOutcome::Expired);
+    let v = m.view(&tid(1)).expect("view");
+    assert_eq!(v.status.phase, Phase::Expired);
+    assert!(v.can_send_again, "Expired offers Send again");
+    assert!(
+        m.details(&tid(1))
+            .expect("details")
+            .held_expires_at
+            .is_none()
+    );
+
+    // A quota refusal is a plain failure with its own code.
+    m.apply(added(tid(2), Direction::Outgoing, &[1]), t0, 0);
+    m.apply(
+        state(tid(2), TransferState::Failed(ErrorCode::QuotaExceeded)),
+        t0,
+        1,
+    );
+    let v = m.view(&tid(2)).expect("view");
+    assert_eq!(v.status.error_code.as_deref(), Some("quota_exceeded"));
+    assert!(!v.status.key_warning);
+}

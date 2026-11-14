@@ -24,6 +24,12 @@ curve25519-dalek.workspace = true
 rustix.workspace = true
 # Per-leaf compression of direct and relayed transfers (engine `compress`).
 zstd.workspace = true
+# Held-file encryption (engine `hold_crypto`, PROTOCOL §7).
+hpke.workspace = true
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+# Bodies of held objects (shared with reqwest).
+bytes.workspace = true
 # Server link (task 22, src/link/): HTTPS + JSON API and the `/v1/events` WebSocket.
 # rustls with ring only (no OpenSSL, no native-tls), so Android cross-builds work.
 reqwest.workspace = true

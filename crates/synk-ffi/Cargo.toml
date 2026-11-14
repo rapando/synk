@@ -12,9 +12,17 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+# Keeps the INSECURE software device key and plain key files available in release
+# builds (development only; debug builds always have them).
+insecure-dev-keys = []
+
 [dependencies]
 synk-core.workspace = true
+synk-proto.workspace = true
 flutter_rust_bridge.workspace = true
+tokio = { workspace = true, features = ["net"] }
+tracing.workspace = true
 
 [lints]
 workspace = true

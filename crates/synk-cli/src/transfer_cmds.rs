@@ -559,9 +559,11 @@ pub(crate) fn transfers(dir: &Path) -> Result<()> {
                             })
                             .sum();
                         let status = if s.cancel.is_some() {
-                            "cancelled, peer not told yet"
+                            "cancelled, peer not told yet".to_string()
                         } else if s.paused {
-                            "paused"
+                            "paused".to_string()
+                        } else if let Some(held) = held_status(&record.offer.files, &s.files) {
+                            held
                         } else {
                             match s.status {
                                 OutgoingStatus::Offered => "offered",
@@ -569,8 +571,9 @@ pub(crate) fn transfers(dir: &Path) -> Result<()> {
                                 OutgoingStatus::Deferred => "deferred by the receiver",
                                 OutgoingStatus::Delivered => "delivered",
                             }
+                            .to_string()
                         };
-                        (done, status.to_string())
+                        (done, status)
                     }
                 };
                 println!(
@@ -622,6 +625,69 @@ pub(crate) fn transfers(dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+/// What the hold store has of a send, if it has anything: "held · N h left" once every
+/// file still to deliver is complete there, the upload's progress before, and "expired"
+/// when the time has passed (the engine confirms that with the server when it runs).
+fn held_status(
+    files: &[synk_proto::peer::FileEntry],
+    states: &[synk_core::store::OutgoingFileState],
+) -> Option<String> {
+    let waiting: Vec<_> = files
+        .iter()
+        .zip(states)
+        .filter(|(_, s)| !s.delivered && s.failed.is_none())
+        .collect();
+    if !waiting.iter().any(|(_, s)| s.hold.is_some()) {
+        return None;
+    }
+    let expiries: Option<Vec<i64>> = waiting
+        .iter()
+        .map(|(_, s)| s.hold.as_ref().and_then(|h| h.expires_at))
+        .collect();
+    match expiries.and_then(|e| e.into_iter().min()) {
+        Some(at) if at <= unix_now() => {
+            Some("expired on the server (run send to confirm; then send again)".to_string())
+        }
+        Some(at) => Some(format!(
+            "held · {} h left",
+            synk_core::events::held_hours_left(at, unix_now())
+        )),
+        None => {
+            let (mut up, mut total) = (0u64, 0u64);
+            for (f, s) in &waiting {
+                total += f.size;
+                if let (Some(h), Ok(layout)) = (&s.hold, LeafLayout::new(f.size, f.leaf_log2)) {
+                    up += if h.ready() {
+                        f.size
+                    } else {
+                        h.uploaded
+                            .ranges()
+                            .iter()
+                            .flat_map(|r| r.clone())
+                            .filter_map(|seg| layout.segment_leaves(seg))
+                            .flatten()
+                            .filter_map(|leaf| layout.leaf_len(leaf))
+                            .sum()
+                    };
+                }
+            }
+            Some(format!(
+                "uploading to the hold store ({:.1}/{:.1} MiB there)",
+                mib(up),
+                mib(total)
+            ))
+        }
+    }
 }
 
 /// Bytes of a file covered by its verified leaves.
@@ -720,7 +786,13 @@ impl Printer {
                 self.started.insert(id, (Instant::now(), total));
             }
             TransferEvent::State { state, .. } => {
-                println!("[{tag}] state {state:?}");
+                match state {
+                    TransferState::Held { expires_at } => println!(
+                        "[{tag}] state Held · {} h left (on the server until {expires_at}, Unix seconds)",
+                        synk_core::events::held_hours_left(*expires_at, unix_now())
+                    ),
+                    _ => println!("[{tag}] state {state:?}"),
+                }
                 if state.is_terminal() {
                     if let Some((t0, total)) = self.started.get(&id) {
                         let secs = t0.elapsed().as_secs_f64();
@@ -759,6 +831,9 @@ impl Printer {
                 wire_bytes,
                 ..
             } => println!("[{tag}] leaves {raw_bytes} bytes, {wire_bytes} on the wire"),
+            TransferEvent::HoldProgress { done, total, .. } => {
+                println!("[{tag}] hold store {done}/{total} bytes")
+            }
         }
         false
     }

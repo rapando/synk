@@ -184,7 +184,7 @@ Details and reasons in `docs/PROTOCOL.md` §0–§2.
 | ciborium | 0.2.2 | root `Cargo.toml` | Peer wire encoding (CBOR) |
 | serde / serde_json | 1.0.229 / 1.0.154 | root `Cargo.toml` | Wire types; server API JSON |
 | tokio | 1.54.1 | root `Cargo.toml` | Engine runtime |
-| hpke / chacha20poly1305 | 0.15.1 / 0.11.0 | not yet added (task 10) | Held-file encryption |
+| hpke / chacha20poly1305 | =0.15.1 / =0.11.0 | root `Cargo.toml` (task 10) | Held-file encryption (`synk-core` engine `hold_crypto`) |
 | iroh-blobs | 0.105.0 | not used | Rejected (`docs/PROTOCOL.md` D5) |
 
 ### Protocol findings

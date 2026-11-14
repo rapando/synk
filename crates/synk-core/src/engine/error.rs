@@ -92,6 +92,12 @@ pub enum TransferError {
     /// The transfer store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The hold store dropped the held copy (24 h passed).
+    #[error("the held copy expired")]
+    HoldExpired,
+    /// The held copy is no longer there (the sender cancelled it, or it was delivered).
+    #[error("the held copy is gone")]
+    HoldGone,
 }
 
 impl From<WireError> for TransferError {
@@ -124,6 +130,9 @@ impl TransferError {
             }
             TransferError::Store(e) if e.storage_full => Some(ErrorCode::StorageFull),
             TransferError::Io(_) | TransferError::Store(_) => Some(ErrorCode::Internal),
+            // Handled by the receiving task before they reach a state (the transfer
+            // ends Expired or waits for its sender); as a state they are a pause.
+            TransferError::HoldExpired | TransferError::HoldGone => None,
         }
     }
 
@@ -132,7 +141,11 @@ impl TransferError {
     pub fn is_local(&self) -> bool {
         !matches!(
             self,
-            TransferError::Peer(_) | TransferError::Net(_) | TransferError::Refused(_)
+            TransferError::Peer(_)
+                | TransferError::Net(_)
+                | TransferError::Refused(_)
+                | TransferError::HoldExpired
+                | TransferError::HoldGone
         )
     }
 

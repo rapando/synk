@@ -52,6 +52,10 @@ pub(crate) struct StoredContact {
     /// Another device key the server presented for this username (blocked).
     #[serde(default)]
     pub presented_key: Option<DeviceKey>,
+    /// Marked as one of the person's own devices ("my devices", SPEC §5). Local only;
+    /// kept with the pin, so removing the contact forgets it too.
+    #[serde(default)]
+    pub mine: bool,
 }
 
 impl StoredContact {
@@ -168,6 +172,7 @@ impl DirState {
                         since: c.since,
                         connected: true,
                         presented_key: None,
+                        mine: false,
                     },
                 );
                 (Applied::Connected, true)
@@ -255,6 +260,18 @@ impl DirState {
         gone
     }
 
+    /// Marks or unmarks a pinned contact as one of the person's own devices. Returns
+    /// `None` if `username` is not pinned, otherwise whether anything changed.
+    pub(crate) fn set_mine(&mut self, username: &Username, mine: bool) -> Option<bool> {
+        let entry = self.contacts.get_mut(username)?;
+        if entry.mine == mine {
+            return Some(false);
+        }
+        entry.mine = mine;
+        self.changed();
+        Some(true)
+    }
+
     /// A newer certificate for a pinned, usable contact (rotation event or `Hello`).
     /// Returns true if it was taken.
     pub(crate) fn update_cert(&mut self, cert: &DeviceCert) -> bool {
@@ -335,6 +352,15 @@ impl DirState {
         self.by_device(device).map(|c| c.username.clone())
     }
 
+    /// The newest certificate accepted under the pin of the connected, unblocked
+    /// contact with this device key (held route: the receiver's hold key, the sender's
+    /// transport key).
+    pub(crate) fn cert_of(&self, device: &DeviceKey) -> Option<DeviceCert> {
+        self.by_device(device)
+            .filter(|c| c.usable())
+            .map(|c| c.cert.clone())
+    }
+
     pub(crate) fn contact(&self, username: &Username) -> Option<ContactInfo> {
         self.contacts.get(username).map(|c| self.info(c))
     }
@@ -359,6 +385,7 @@ impl DirState {
             since: c.since,
             online: c.usable() && self.is_online(&c.device_key),
             status,
+            mine: c.mine,
         }
     }
 

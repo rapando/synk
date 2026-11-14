@@ -10,7 +10,7 @@
 //!
 //! | Side | Immutable | Mutable |
 //! |---|---|---|
-//! | Sender | [`OutgoingRecord`] (`offer.cbor` + `source.cbor`), manifests (`m<i>.cvs`) | [`OutgoingState`] (`state.cbor`) |
+//! | Sender | [`OutgoingRecord`] (`offer.cbor` + `source.cbor`), manifests (`m<i>.cvs`), sealed held headers (`h<i>.sealed`) | [`OutgoingState`] (`state.cbor`, with each file's [`HoldUpload`]) |
 //! | Receiver | [`IncomingRecord`] (`offer.cbor`, rewritten once when names are reserved), manifests | [`IncomingState`] (`state.cbor`) |
 //!
 //! The engine keeps the order that makes the state trustworthy: a receiver's
@@ -18,8 +18,11 @@
 //! is requested only after the window containing it was persisted in `reserved`.
 //!
 //! Records are CBOR maps. Adding a field needs `#[serde(default)]`; unknown fields are
-//! ignored on load, so later tasks (hold fields, task 10) extend the state without a
-//! migration.
+//! ignored on load, so the state is extended without a migration (as the held route did).
+//!
+//! Beside the transfers, two small files serve the held route (PROTOCOL §6 "Held
+//! route"): the holds this device must still delete on the server, and the incoming
+//! transfers that ended (replay check).
 
 mod file;
 
@@ -31,8 +34,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use synk_proto::chunking::{CV_LEN, IndexSet};
-use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::identity::{DeviceKey, HoldKey};
+use synk_proto::ids::{HoldId, TransferId};
 use synk_proto::peer::{CancelReason, DeferReason, ErrorCode, Offer};
 
 pub use file::{FaultHook, FileStore, WriteStep, tmp_path};
@@ -177,13 +180,68 @@ pub struct OutgoingFileState {
     /// Leaves the receiver last reported as durably verified.
     #[serde(default)]
     pub verified: IndexSet,
+    /// The file's hold on the server, while there is one (PROTOCOL §7).
+    #[serde(default)]
+    pub hold: Option<HoldUpload>,
+}
+
+/// Sender state of one file's hold (PROTOCOL §6 "Sender", §7.3). Everything needed to
+/// continue the upload after a kill; nothing in it is usable without this device's
+/// transport secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldUpload {
+    /// The hold. Recorded as soon as the server created it, before anything else.
+    pub hold_id: HoldId,
+    /// Length of the stored header object, as stated when the hold was created.
+    pub header_len: u32,
+    /// HPKE encapsulated key; empty until the header was sealed.
+    #[serde(default)]
+    pub enc: synk_proto::ByteBuf,
+    /// The content key, wrapped under a key derived from the transport secret; empty
+    /// until the header was sealed, and emptied again when the upload completed (the
+    /// key is not needed after that).
+    #[serde(default)]
+    pub wrapped_key: synk_proto::ByteBuf,
+    /// BLAKE3 of the sealed header stored beside the state (`h<i>.sealed`).
+    #[serde(default)]
+    pub sealed_digest: Option<synk_proto::Hash>,
+    /// The receiver's hold key the header was sealed to.
+    #[serde(default)]
+    pub hold_key: Option<HoldKey>,
+    /// The server confirmed the header object.
+    #[serde(default)]
+    pub header_uploaded: bool,
+    /// Segments the server confirmed.
+    #[serde(default)]
+    pub uploaded: IndexSet,
+    /// Unix seconds the hold expires; set when the upload completed.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
+}
+
+impl HoldUpload {
+    /// A hold the server just created.
+    pub fn new(hold_id: HoldId, header_len: u32) -> Self {
+        Self {
+            hold_id,
+            header_len,
+            enc: synk_proto::ByteBuf::default(),
+            wrapped_key: synk_proto::ByteBuf::default(),
+            sealed_digest: None,
+            hold_key: None,
+            header_uploaded: false,
+            uploaded: IndexSet::new(),
+            expires_at: None,
+        }
+    }
+
+    /// The upload completed: the file waits on the server until `expires_at`.
+    pub fn ready(&self) -> bool {
+        self.expires_at.is_some()
+    }
 }
 
 /// Sender `state.cbor`.
-///
-/// Room for the held route (task 10): add per-file `hold_id`, HPKE `enc`, content key,
-/// uploaded segment set, header-uploaded flag and expiry to [`OutgoingFileState`] with
-/// `#[serde(default)]`; older state files then load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutgoingState {
     /// Lifecycle.
@@ -261,6 +319,13 @@ pub struct IncomingFileState {
     /// The sender can no longer provide this file.
     #[serde(default)]
     pub failed: Option<ErrorCode>,
+    /// A hold of this file seen on the server. Its delivery is confirmed there
+    /// (`POST delivered`) once the file is saved, by whatever route it came.
+    #[serde(default)]
+    pub hold: Option<HoldId>,
+    /// The server answered the confirmation for `hold` (or can never accept it).
+    #[serde(default)]
+    pub hold_confirmed: bool,
 }
 
 /// Receiver `state.cbor`.
@@ -366,6 +431,27 @@ pub trait TransferStore: Send + Sync + fmt::Debug {
     fn peer_generation(&self, device: &DeviceKey) -> Result<Option<u32>, StoreError>;
     /// Records a newer certificate generation for a pinned device key.
     fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError>;
+    /// Writes the sealed held header of file `file_index` (sender; ciphertext only).
+    /// Written before the state that refers to it.
+    fn save_hold_sealed(
+        &self,
+        id: TransferId,
+        file_index: u32,
+        sealed: &[u8],
+    ) -> Result<(), StoreError>;
+    /// Reads a stored sealed header; `None` if there is none.
+    fn hold_sealed(&self, id: TransferId, file_index: u32) -> Result<Option<Vec<u8>>, StoreError>;
+    /// Replaces the list of holds this device must still delete on the server (sender:
+    /// cancelled, delivered direct, or abandoned). Survives the transfers they were for.
+    fn save_hold_deletes(&self, holds: &[HoldId]) -> Result<(), StoreError>;
+    /// The holds still to delete.
+    fn hold_deletes(&self) -> Result<Vec<HoldId>, StoreError>;
+    /// Records that an incoming transfer ended (`saved`: every file was saved). Kept
+    /// after the transfer is forgotten, so a held copy presented again later is
+    /// recognised (PROTOCOL §7.1 "Replay").
+    fn note_ended(&self, id: TransferId, saved: bool) -> Result<(), StoreError>;
+    /// Every incoming transfer recorded with [`TransferStore::note_ended`].
+    fn ended(&self) -> Result<Vec<(TransferId, bool)>, StoreError>;
 }
 
 #[derive(Debug, Default)]
@@ -374,6 +460,9 @@ struct MemoryState {
     incoming: HashMap<TransferId, (IncomingRecord, Option<IncomingState>)>,
     manifests: HashMap<(TransferId, u32), Arc<Vec<u8>>>,
     generations: HashMap<DeviceKey, u32>,
+    sealed: HashMap<(TransferId, u32), Vec<u8>>,
+    hold_deletes: Vec<HoldId>,
+    ended: Vec<(TransferId, bool)>,
 }
 
 /// In-memory [`TransferStore`] (lost on exit).
@@ -483,6 +572,7 @@ impl TransferStore for MemoryStore {
             s.outgoing.remove(&id);
             s.incoming.remove(&id);
             s.manifests.retain(|(t, _), _| *t != id);
+            s.sealed.retain(|(t, _), _| *t != id);
         });
         Ok(())
     }
@@ -517,5 +607,37 @@ impl TransferStore for MemoryStore {
     fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError> {
         self.with(|s| s.generations.insert(*device, generation));
         Ok(())
+    }
+
+    fn save_hold_sealed(
+        &self,
+        id: TransferId,
+        file_index: u32,
+        sealed: &[u8],
+    ) -> Result<(), StoreError> {
+        self.with(|s| s.sealed.insert((id, file_index), sealed.to_vec()));
+        Ok(())
+    }
+
+    fn hold_sealed(&self, id: TransferId, file_index: u32) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self.with(|s| s.sealed.get(&(id, file_index)).cloned()))
+    }
+
+    fn save_hold_deletes(&self, holds: &[HoldId]) -> Result<(), StoreError> {
+        self.with(|s| s.hold_deletes = holds.to_vec());
+        Ok(())
+    }
+
+    fn hold_deletes(&self) -> Result<Vec<HoldId>, StoreError> {
+        Ok(self.with(|s| s.hold_deletes.clone()))
+    }
+
+    fn note_ended(&self, id: TransferId, saved: bool) -> Result<(), StoreError> {
+        self.with(|s| s.ended.push((id, saved)));
+        Ok(())
+    }
+
+    fn ended(&self) -> Result<Vec<(TransferId, bool)>, StoreError> {
+        Ok(self.with(|s| s.ended.clone()))
     }
 }

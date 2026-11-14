@@ -8,7 +8,10 @@
 //!   lane acceptor, route) and the reconnect loop;
 //! - [`send`]: outgoing transfers (hash, offer, answer `Resume`, serve lanes, delivery);
 //! - [`receive`]: incoming transfers (validate, accept, recover, pull over lanes,
-//!   checkpoint, verify, save).
+//!   checkpoint, verify, save);
+//! - [`hold`]: the held route for an offline receiver (what the engine needs from the
+//!   server, the manager for server events, deleting holds); `hold_send` uploads,
+//!   `hold_recv` downloads, `hold_crypto` encrypts (PROTOCOL §7).
 //!
 //! Durability (`docs/PROTOCOL.md` §6): every transfer has a record in the
 //! [`TransferStore`]. [`Engine::start`] loads them all and continues each one; a lost
@@ -21,6 +24,10 @@
 mod compress;
 mod control;
 pub mod error;
+pub mod hold;
+mod hold_crypto;
+mod hold_recv;
+mod hold_send;
 mod policy;
 mod receive;
 mod send;
@@ -49,6 +56,7 @@ use crate::store::{CancelRecord, MemoryStore, StoreError, StoredTransfer, Transf
 
 pub use control::EngineControl;
 pub use error::{EngineError, TransferError};
+pub use hold::{HeldTuning, HoldBody, HoldError, HoldFuture, HoldService, HoldSide, PeerPresence};
 pub use tuning::{Tuning, TuningError};
 
 use receive::{InMsg, IncomingTransfer};
@@ -113,6 +121,15 @@ impl Default for Retry {
 pub trait TransferObserver: Send + Sync + fmt::Debug {
     /// The sender is about to put `bytes` of leaf `leaf` of file `file_index` on a lane.
     fn leaf_served(&self, id: TransferId, file_index: u32, leaf: u64, bytes: u64);
+
+    /// The server stored hold segment `segment` (`bytes` of ciphertext) of file
+    /// `file_index` (sender).
+    fn hold_segment_uploaded(&self, _id: TransferId, _file_index: u32, _segment: u64, _bytes: u64) {
+    }
+
+    /// Leaf `leaf` of file `file_index` was downloaded from the hold store, opened,
+    /// and verified (receiver).
+    fn hold_leaf_downloaded(&self, _id: TransferId, _file_index: u32, _leaf: u64, _bytes: u64) {}
 }
 
 /// What to do with an incoming offer.
@@ -173,6 +190,17 @@ pub struct EngineConfig {
     pub retry: Retry,
     /// Optional measurements.
     pub observer: Option<Arc<dyn TransferObserver>>,
+    /// The hold store and contact certificates for the held route (PROTOCOL §7).
+    /// `None`: no held route (sends to an offline receiver wait for it).
+    /// [`crate::ServerLink::engine_config`] sets it.
+    pub hold: Option<Arc<dyn HoldService>>,
+    /// Timing and parallelism of the held route.
+    pub held: HeldTuning,
+    /// How long [`Engine::start`] waits for the relay to accept this device, so that
+    /// the first address it reports includes the relay. Starting never fails for the
+    /// relay: when the time is up (server away) or the relay refuses the device, the
+    /// engine runs without it, keeps trying, and reports [`crate::RelayState`].
+    pub relay_wait: Duration,
     /// Test-only fault injection.
     #[cfg(test)]
     pub(crate) hooks: Arc<TestHooks>,
@@ -201,6 +229,9 @@ impl EngineConfig {
             checkpoint: Checkpointing::default(),
             retry: Retry::default(),
             observer: None,
+            hold: None,
+            held: HeldTuning::default(),
+            relay_wait: Duration::from_secs(10),
             #[cfg(test)]
             hooks: Arc::new(TestHooks::default()),
             #[cfg(test)]
@@ -343,6 +374,8 @@ pub(crate) struct Inner {
     /// Serialises "pick free names, record them, create the partial files".
     names_lock: tokio::sync::Mutex<()>,
     active: Arc<Active>,
+    /// The held route, when a hold service is configured.
+    hold: Option<Arc<hold::Runtime>>,
 }
 
 impl Inner {
@@ -363,6 +396,24 @@ impl Inner {
                 () = fut => {}
             }
         });
+    }
+
+    /// Like [`Inner::spawn`], for a task its owner may stop early.
+    pub(crate) fn spawn_abortable<F>(self: &Arc<Self>, fut: F) -> tokio::task::AbortHandle
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let mut stop = self.stop.subscribe();
+        let guard = self.active.enter();
+        tokio::spawn(async move {
+            let _guard = guard;
+            tokio::select! {
+                biased;
+                _ = stop.wait_for(|s| *s) => {}
+                () = fut => {}
+            }
+        })
+        .abort_handle()
     }
 
     /// Runs a blocking file operation on the blocking pool.
@@ -520,10 +571,18 @@ impl Engine {
             relay_only: cfg.relay_only,
             contacts: cfg.contacts.clone(),
             transport: cfg.tuning.transport,
+            relay_wait: cfg.relay_wait,
             #[cfg(test)]
             test: cfg.net_test.clone(),
         })
         .await?;
+        let (hold, hold_inbox) = match cfg.hold.clone() {
+            Some(service) => {
+                let (rt, inbox) = hold::Runtime::new(service, cfg.held);
+                (Some(rt), Some(inbox))
+            }
+            None => (None, None),
+        };
         // `LocalIdentity` guarantees the certificate is for this transport key.
         let (events, rx) = mpsc::unbounded_channel();
         let (stop, _) = watch::channel(false);
@@ -545,6 +604,7 @@ impl Engine {
             peer_nudges: Mutex::new(HashMap::new()),
             names_lock: tokio::sync::Mutex::new(()),
             active: Arc::new(Active::default()),
+            hold,
         });
         // Recovery comes before the first connection is accepted, so a peer's `Resume`
         // or re-sent `Offer` always finds the transfer it is about.
@@ -564,6 +624,11 @@ impl Engine {
                     receive::restore(&inner, id, record, state);
                 }
             }
+        }
+        if let Some(inbox) = hold_inbox {
+            // After the stored transfers exist, so a hold found on the server meets
+            // the transfer it belongs to.
+            hold::start(&inner, inbox).await;
         }
         let accept = inner.clone();
         inner.spawn(async move { session::accept_loop(accept).await });
@@ -790,6 +855,8 @@ impl Drop for Engine {
     }
 }
 
+#[cfg(test)]
+mod hold_tests;
 #[cfg(test)]
 mod resume_tests;
 #[cfg(test)]

@@ -4,6 +4,8 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api/engine.dart';
+import 'api/synk.dart';
+import 'api/types.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -69,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -978248511;
+  int get rustContentHash => -1641881318;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -81,9 +83,172 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<void> crateApiSynkSynkEngineAccept({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<ContactView> crateApiSynkSynkEngineAcceptInvite({
+    required SynkEngine that,
+    required String link,
+  });
+
+  Future<AddContactResult> crateApiSynkSynkEngineAddContact({
+    required SynkEngine that,
+    required String username,
+  });
+
+  Future<void> crateApiSynkSynkEngineCancel({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<void> crateApiSynkSynkEngineCancelInvite({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<ContactList> crateApiSynkSynkEngineContacts({
+    required SynkEngine that,
+  });
+
+  Future<InviteView> crateApiSynkSynkEngineCreateInvite({
+    required SynkEngine that,
+  });
+
+  Future<void> crateApiSynkSynkEngineDecline({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<int> crateApiSynkSynkEngineDeleteHistory({
+    required SynkEngine that,
+    required List<String> ids,
+  });
+
+  Stream<AppEvent> crateApiSynkSynkEngineEvents({required SynkEngine that});
+
+  Future<IdentityStatus> crateApiSynkSynkEngineIdentityStatus({
+    required SynkEngine that,
+  });
+
+  EngineInfo crateApiSynkSynkEngineInfo({required SynkEngine that});
+
+  Future<List<InviteSummaryView>> crateApiSynkSynkEngineInvites({
+    required SynkEngine that,
+  });
+
+  Future<void> crateApiSynkSynkEngineLogin({required SynkEngine that});
+
+  Future<void> crateApiSynkSynkEngineNetworkChanged({required SynkEngine that});
+
+  Future<void> crateApiSynkSynkEnginePause({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<void> crateApiSynkSynkEnginePauseAll({required SynkEngine that});
+
+  Future<InvitePreviewView> crateApiSynkSynkEnginePreviewInvite({
+    required SynkEngine that,
+    required String link,
+  });
+
+  Future<ContactList> crateApiSynkSynkEngineRefreshContacts({
+    required SynkEngine that,
+  });
+
+  Future<IdentityStatus> crateApiSynkSynkEngineRegister({
+    required SynkEngine that,
+    required String username,
+  });
+
+  Future<void> crateApiSynkSynkEngineRemoveContact({
+    required SynkEngine that,
+    required String username,
+  });
+
+  Future<void> crateApiSynkSynkEngineResume({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<void> crateApiSynkSynkEngineResumeAll({required SynkEngine that});
+
+  Future<void> crateApiSynkSynkEngineRetry({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<String> crateApiSynkSynkEngineSend({
+    required SynkEngine that,
+    required String peer,
+    required List<String> paths,
+    String? note,
+  });
+
+  Future<String> crateApiSynkSynkEngineSendAgain({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<void> crateApiSynkSynkEngineSetMetered({
+    required SynkEngine that,
+    required bool metered,
+  });
+
+  Future<void> crateApiSynkSynkEngineSetMyDevice({
+    required SynkEngine that,
+    required String username,
+    required bool mine,
+  });
+
+  Future<void> crateApiSynkSynkEngineShutdown({required SynkEngine that});
+
+  Future<AppSnapshot> crateApiSynkSynkEngineSnapshot({
+    required SynkEngine that,
+  });
+
+  Future<TransferDetails> crateApiSynkSynkEngineTransferDetails({
+    required SynkEngine that,
+    required String id,
+  });
+
+  Future<List<TransferView>> crateApiSynkSynkEngineTransfers({
+    required SynkEngine that,
+  });
+
+  Future<IdentityStatus> crateApiSynkSynkEngineWipeIdentity({
+    required SynkEngine that,
+  });
+
+  Future<ContactList> crateApiTypesContactListDefault();
+
   String crateApiEngineEngineVersion();
 
   Future<void> crateApiEngineInitApp();
+
+  Future<SynkEngine> crateApiSynkInitEnginePlatformKeys({
+    required SynkConfig config,
+    required FutureOr<DeviceKeyAnswer> Function(bool) deviceKey,
+    required FutureOr<SignAnswer> Function(SignRequest) sign,
+    required FutureOr<SecretAnswer> Function(Uint8List) wrap,
+    required FutureOr<SecretAnswer> Function(Uint8List) unwrap,
+  });
+
+  Future<SynkEngine> crateApiSynkInitEngineSoftwareKeys({
+    required SynkConfig config,
+  });
+
+  UsernameCheck crateApiSynkValidateUsername({required String input});
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_SynkEngine;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_SynkEngine;
+
+  CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_SynkEnginePtr;
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -95,12 +260,1238 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<void> crateApiSynkSynkEngineAccept({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineAcceptConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineAcceptConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_accept",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<ContactView> crateApiSynkSynkEngineAcceptInvite({
+    required SynkEngine that,
+    required String link,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(link, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_contact_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineAcceptInviteConstMeta,
+        argValues: [that, link],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineAcceptInviteConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_accept_invite",
+        argNames: ["that", "link"],
+      );
+
+  @override
+  Future<AddContactResult> crateApiSynkSynkEngineAddContact({
+    required SynkEngine that,
+    required String username,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(username, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_add_contact_result,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineAddContactConstMeta,
+        argValues: [that, username],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineAddContactConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_add_contact",
+        argNames: ["that", "username"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineCancel({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineCancelConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineCancelConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_cancel",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineCancelInvite({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineCancelInviteConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineCancelInviteConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_cancel_invite",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<ContactList> crateApiSynkSynkEngineContacts({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_contact_list,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineContactsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineContactsConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_contacts", argNames: ["that"]);
+
+  @override
+  Future<InviteView> crateApiSynkSynkEngineCreateInvite({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_invite_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineCreateInviteConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineCreateInviteConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_create_invite",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineDecline({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineDeclineConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineDeclineConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_decline",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<int> crateApiSynkSynkEngineDeleteHistory({
+    required SynkEngine that,
+    required List<String> ids,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(ids, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_32,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineDeleteHistoryConstMeta,
+        argValues: [that, ids],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineDeleteHistoryConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_delete_history",
+        argNames: ["that", "ids"],
+      );
+
+  @override
+  Stream<AppEvent> crateApiSynkSynkEngineEvents({required SynkEngine that}) {
+    final sink = RustStreamSink<AppEvent>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_app_event_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 10,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_synk_error,
+          ),
+          constMeta: kCrateApiSynkSynkEngineEventsConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineEventsConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_events",
+        argNames: ["that", "sink"],
+      );
+
+  @override
+  Future<IdentityStatus> crateApiSynkSynkEngineIdentityStatus({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_identity_status,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineIdentityStatusConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineIdentityStatusConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_identity_status",
+        argNames: ["that"],
+      );
+
+  @override
+  EngineInfo crateApiSynkSynkEngineInfo({required SynkEngine that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_engine_info,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynkSynkEngineInfoConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineInfoConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_info", argNames: ["that"]);
+
+  @override
+  Future<List<InviteSummaryView>> crateApiSynkSynkEngineInvites({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_invite_summary_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineInvitesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineInvitesConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_invites", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiSynkSynkEngineLogin({required SynkEngine that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineLoginConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineLoginConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_login", argNames: ["that"]);
+
+  @override
+  Future<void> crateApiSynkSynkEngineNetworkChanged({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineNetworkChangedConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineNetworkChangedConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_network_changed",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEnginePause({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEnginePauseConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEnginePauseConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_pause",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEnginePauseAll({required SynkEngine that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEnginePauseAllConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEnginePauseAllConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_pause_all",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<InvitePreviewView> crateApiSynkSynkEnginePreviewInvite({
+    required SynkEngine that,
+    required String link,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(link, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_invite_preview_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEnginePreviewInviteConstMeta,
+        argValues: [that, link],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEnginePreviewInviteConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_preview_invite",
+        argNames: ["that", "link"],
+      );
+
+  @override
+  Future<ContactList> crateApiSynkSynkEngineRefreshContacts({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_contact_list,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineRefreshContactsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineRefreshContactsConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_refresh_contacts",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<IdentityStatus> crateApiSynkSynkEngineRegister({
+    required SynkEngine that,
+    required String username,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(username, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_identity_status,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineRegisterConstMeta,
+        argValues: [that, username],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineRegisterConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_register",
+        argNames: ["that", "username"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineRemoveContact({
+    required SynkEngine that,
+    required String username,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(username, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineRemoveContactConstMeta,
+        argValues: [that, username],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineRemoveContactConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_remove_contact",
+        argNames: ["that", "username"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineResume({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineResumeConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineResumeConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_resume",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineResumeAll({required SynkEngine that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineResumeAllConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineResumeAllConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_resume_all",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineRetry({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineRetryConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineRetryConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_retry",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<String> crateApiSynkSynkEngineSend({
+    required SynkEngine that,
+    required String peer,
+    required List<String> paths,
+    String? note,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(peer, serializer);
+          sse_encode_list_String(paths, serializer);
+          sse_encode_opt_String(note, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSendConstMeta,
+        argValues: [that, peer, paths, note],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSendConstMeta => const TaskConstMeta(
+    debugName: "SynkEngine_send",
+    argNames: ["that", "peer", "paths", "note"],
+  );
+
+  @override
+  Future<String> crateApiSynkSynkEngineSendAgain({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSendAgainConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSendAgainConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_send_again",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineSetMetered({
+    required SynkEngine that,
+    required bool metered,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_bool(metered, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSetMeteredConstMeta,
+        argValues: [that, metered],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSetMeteredConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_set_metered",
+        argNames: ["that", "metered"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineSetMyDevice({
+    required SynkEngine that,
+    required String username,
+    required bool mine,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(username, serializer);
+          sse_encode_bool(mine, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSetMyDeviceConstMeta,
+        argValues: [that, username, mine],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSetMyDeviceConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_set_my_device",
+        argNames: ["that", "username", "mine"],
+      );
+
+  @override
+  Future<void> crateApiSynkSynkEngineShutdown({required SynkEngine that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineShutdownConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineShutdownConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_shutdown", argNames: ["that"]);
+
+  @override
+  Future<AppSnapshot> crateApiSynkSynkEngineSnapshot({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_app_snapshot,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSnapshotConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSnapshotConstMeta =>
+      const TaskConstMeta(debugName: "SynkEngine_snapshot", argNames: ["that"]);
+
+  @override
+  Future<TransferDetails> crateApiSynkSynkEngineTransferDetails({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_details,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineTransferDetailsConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineTransferDetailsConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_transfer_details",
+        argNames: ["that", "id"],
+      );
+
+  @override
+  Future<List<TransferView>> crateApiSynkSynkEngineTransfers({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_transfer_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineTransfersConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineTransfersConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_transfers",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<IdentityStatus> crateApiSynkSynkEngineWipeIdentity({
+    required SynkEngine that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_identity_status,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineWipeIdentityConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineWipeIdentityConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_wipe_identity",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<ContactList> crateApiTypesContactListDefault() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_contact_list,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTypesContactListDefaultConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesContactListDefaultConstMeta =>
+      const TaskConstMeta(debugName: "contact_list_default", argNames: []);
+
+  @override
   String crateApiEngineEngineVersion() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 1)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -125,7 +1516,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 36,
             port: port_,
           );
         },
@@ -143,6 +1534,302 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineInitAppConstMeta =>
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
+  @override
+  Future<SynkEngine> crateApiSynkInitEnginePlatformKeys({
+    required SynkConfig config,
+    required FutureOr<DeviceKeyAnswer> Function(bool) deviceKey,
+    required FutureOr<SignAnswer> Function(SignRequest) sign,
+    required FutureOr<SecretAnswer> Function(Uint8List) wrap,
+    required FutureOr<SecretAnswer> Function(Uint8List) unwrap,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_synk_config(config, serializer);
+          sse_encode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+            deviceKey,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+            sign,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+            wrap,
+            serializer,
+          );
+          sse_encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+            unwrap,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 37,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkInitEnginePlatformKeysConstMeta,
+        argValues: [config, deviceKey, sign, wrap, unwrap],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkInitEnginePlatformKeysConstMeta =>
+      const TaskConstMeta(
+        debugName: "init_engine_platform_keys",
+        argNames: ["config", "deviceKey", "sign", "wrap", "unwrap"],
+      );
+
+  @override
+  Future<SynkEngine> crateApiSynkInitEngineSoftwareKeys({
+    required SynkConfig config,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_synk_config(config, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkInitEngineSoftwareKeysConstMeta,
+        argValues: [config],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkInitEngineSoftwareKeysConstMeta =>
+      const TaskConstMeta(
+        debugName: "init_engine_software_keys",
+        argNames: ["config"],
+      );
+
+  @override
+  UsernameCheck crateApiSynkValidateUsername({required String input}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(input, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_username_check,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiSynkValidateUsernameConstMeta,
+        argValues: [input],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkValidateUsernameConstMeta =>
+      const TaskConstMeta(debugName: "validate_username", argNames: ["input"]);
+
+  Future<void> Function(int, dynamic)
+  encode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+    FutureOr<DeviceKeyAnswer> Function(bool) raw,
+  ) {
+    return (callId, rawArg0) async {
+      final arg0 = dco_decode_bool(rawArg0);
+
+      Box<DeviceKeyAnswer>? rawOutput;
+      Box<AnyhowException>? rawError;
+      try {
+        rawOutput = Box(await raw(arg0));
+      } catch (e, s) {
+        rawError = Box(AnyhowException("$e\n\n$s"));
+      }
+
+      final serializer = SseSerializer(generalizedFrbRustBinding);
+      assert((rawOutput != null) ^ (rawError != null));
+      if (rawOutput != null) {
+        serializer.buffer.putUint8(0);
+        sse_encode_device_key_answer(rawOutput.value, serializer);
+      } else {
+        serializer.buffer.putUint8(1);
+        sse_encode_AnyhowException(rawError!.value, serializer);
+      }
+      final output = serializer.intoRaw();
+
+      generalizedFrbRustBinding.dartFnDeliverOutput(
+        callId: callId,
+        ptr: output.ptr,
+        rustVecLen: output.rustVecLen,
+        dataLen: output.dataLen,
+      );
+    };
+  }
+
+  Future<void> Function(int, dynamic)
+  encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+    FutureOr<SecretAnswer> Function(Uint8List) raw,
+  ) {
+    return (callId, rawArg0) async {
+      final arg0 = dco_decode_list_prim_u_8_strict(rawArg0);
+
+      Box<SecretAnswer>? rawOutput;
+      Box<AnyhowException>? rawError;
+      try {
+        rawOutput = Box(await raw(arg0));
+      } catch (e, s) {
+        rawError = Box(AnyhowException("$e\n\n$s"));
+      }
+
+      final serializer = SseSerializer(generalizedFrbRustBinding);
+      assert((rawOutput != null) ^ (rawError != null));
+      if (rawOutput != null) {
+        serializer.buffer.putUint8(0);
+        sse_encode_secret_answer(rawOutput.value, serializer);
+      } else {
+        serializer.buffer.putUint8(1);
+        sse_encode_AnyhowException(rawError!.value, serializer);
+      }
+      final output = serializer.intoRaw();
+
+      generalizedFrbRustBinding.dartFnDeliverOutput(
+        callId: callId,
+        ptr: output.ptr,
+        rustVecLen: output.rustVecLen,
+        dataLen: output.dataLen,
+      );
+    };
+  }
+
+  Future<void> Function(int, dynamic)
+  encode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+    FutureOr<SignAnswer> Function(SignRequest) raw,
+  ) {
+    return (callId, rawArg0) async {
+      final arg0 = dco_decode_sign_request(rawArg0);
+
+      Box<SignAnswer>? rawOutput;
+      Box<AnyhowException>? rawError;
+      try {
+        rawOutput = Box(await raw(arg0));
+      } catch (e, s) {
+        rawError = Box(AnyhowException("$e\n\n$s"));
+      }
+
+      final serializer = SseSerializer(generalizedFrbRustBinding);
+      assert((rawOutput != null) ^ (rawError != null));
+      if (rawOutput != null) {
+        serializer.buffer.putUint8(0);
+        sse_encode_sign_answer(rawOutput.value, serializer);
+      } else {
+        serializer.buffer.putUint8(1);
+        sse_encode_AnyhowException(rawError!.value, serializer);
+      }
+      final output = serializer.intoRaw();
+
+      generalizedFrbRustBinding.dartFnDeliverOutput(
+        callId: callId,
+        ptr: output.ptr,
+        rustVecLen: output.rustVecLen,
+        dataLen: output.dataLen,
+      );
+    };
+  }
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_SynkEngine => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_SynkEngine => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine;
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  SynkEngine
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  SynkEngine
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  FutureOr<DeviceKeyAnswer> Function(bool)
+  dco_decode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError('');
+  }
+
+  @protected
+  FutureOr<SecretAnswer> Function(Uint8List)
+  dco_decode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError('');
+  }
+
+  @protected
+  FutureOr<SignAnswer> Function(SignRequest)
+  dco_decode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError('');
+  }
+
+  @protected
+  Object dco_decode_DartOpaque(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return decodeDartOpaque(raw, generalizedFrbRustBinding);
+  }
+
+  @protected
+  SynkEngine
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  RustStreamSink<AppEvent> dco_decode_StreamSink_app_event_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -150,9 +1837,627 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AddContactResult dco_decode_add_contact_result(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return AddContactResult(
+      connected: dco_decode_bool(arr[0]),
+      contact: dco_decode_opt_box_autoadd_contact_view(arr[1]),
+    );
+  }
+
+  @protected
+  AppEvent dco_decode_app_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return AppEvent(
+      kind: dco_decode_app_event_kind(arr[0]),
+      seq: dco_decode_i_64(arr[1]),
+      transfer: dco_decode_opt_box_autoadd_transfer_view(arr[2]),
+      transferId: dco_decode_opt_String(arr[3]),
+      contacts: dco_decode_opt_box_autoadd_contact_list(arr[4]),
+      username: dco_decode_opt_String(arr[5]),
+      link: dco_decode_opt_box_autoadd_link_status(arr[6]),
+      identity: dco_decode_opt_box_autoadd_identity_status(arr[7]),
+    );
+  }
+
+  @protected
+  AppEventKind dco_decode_app_event_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AppEventKind.values[raw as int];
+  }
+
+  @protected
+  AppSnapshot dco_decode_app_snapshot(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return AppSnapshot(
+      seq: dco_decode_i_64(arr[0]),
+      identity: dco_decode_identity_status(arr[1]),
+      link: dco_decode_link_status(arr[2]),
+      contacts: dco_decode_contact_list(arr[3]),
+      transfers: dco_decode_list_transfer_view(arr[4]),
+      metered: dco_decode_bool(arr[5]),
+    );
+  }
+
+  @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  ContactList dco_decode_box_autoadd_contact_list(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_contact_list(raw);
+  }
+
+  @protected
+  ContactView dco_decode_box_autoadd_contact_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_contact_view(raw);
+  }
+
+  @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_i_64(raw);
+  }
+
+  @protected
+  IdentityStatus dco_decode_box_autoadd_identity_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_identity_status(raw);
+  }
+
+  @protected
+  LinkStatus dco_decode_box_autoadd_link_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_link_status(raw);
+  }
+
+  @protected
+  SynkConfig dco_decode_box_autoadd_synk_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_synk_config(raw);
+  }
+
+  @protected
+  SynkError dco_decode_box_autoadd_synk_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_synk_error(raw);
+  }
+
+  @protected
+  TransferView dco_decode_box_autoadd_transfer_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_transfer_view(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  UsernameProblem dco_decode_box_autoadd_username_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_username_problem(raw);
+  }
+
+  @protected
+  ContactList dco_decode_contact_list(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ContactList(
+      contacts: dco_decode_list_contact_view(arr[0]),
+      waiting: dco_decode_list_waiting_view(arr[1]),
+    );
+  }
+
+  @protected
+  ContactStatusKind dco_decode_contact_status_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ContactStatusKind.values[raw as int];
+  }
+
+  @protected
+  ContactView dco_decode_contact_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ContactView(
+      username: dco_decode_String(arr[0]),
+      online: dco_decode_bool(arr[1]),
+      isMine: dco_decode_bool(arr[2]),
+      status: dco_decode_contact_status_kind(arr[3]),
+      since: dco_decode_i_64(arr[4]),
+    );
+  }
+
+  @protected
+  DeviceKeyAnswer dco_decode_device_key_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DeviceKeyAnswer(
+      state: dco_decode_device_key_state(arr[0]),
+      publicKey: dco_decode_opt_list_prim_u_8_strict(arr[1]),
+      detail: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  DeviceKeyState dco_decode_device_key_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return DeviceKeyState.values[raw as int];
+  }
+
+  @protected
+  EngineInfo dco_decode_engine_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return EngineInfo(
+      reattached: dco_decode_bool(arr[0]),
+      insecureSoftwareKeys: dco_decode_bool(arr[1]),
+      engineVersion: dco_decode_String(arr[2]),
+      appVersion: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  double dco_decode_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  FileView dco_decode_file_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return FileView(
+      index: dco_decode_u_32(arr[0]),
+      name: dco_decode_String(arr[1]),
+      size: dco_decode_i_64(arr[2]),
+      phase: dco_decode_phase(arr[3]),
+      heldHoursLeft: dco_decode_opt_box_autoadd_u_32(arr[4]),
+      errorCode: dco_decode_opt_String(arr[5]),
+      doneBytes: dco_decode_i_64(arr[6]),
+      savedPath: dco_decode_opt_String(arr[7]),
+    );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  IdentityKind dco_decode_identity_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return IdentityKind.values[raw as int];
+  }
+
+  @protected
+  IdentityStatus dco_decode_identity_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return IdentityStatus(
+      kind: dco_decode_identity_kind(arr[0]),
+      username: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  InvitePreviewView dco_decode_invite_preview_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return InvitePreviewView(
+      username: dco_decode_String(arr[0]),
+      alreadyConnected: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
+  InviteSummaryView dco_decode_invite_summary_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return InviteSummaryView(
+      id: dco_decode_String(arr[0]),
+      createdAt: dco_decode_i_64(arr[1]),
+      expiresAt: dco_decode_i_64(arr[2]),
+    );
+  }
+
+  @protected
+  InviteView dco_decode_invite_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return InviteView(
+      id: dco_decode_String(arr[0]),
+      link: dco_decode_opt_String(arr[1]),
+      appLink: dco_decode_String(arr[2]),
+      expiresAt: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  PlatformInt64 dco_decode_isize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  LinkStateKind dco_decode_link_state_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return LinkStateKind.values[raw as int];
+  }
+
+  @protected
+  LinkStatus dco_decode_link_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return LinkStatus(
+      state: dco_decode_link_state_kind(arr[0]),
+      relay: dco_decode_relay_state_kind(arr[1]),
+      relayDetail: dco_decode_opt_String(arr[2]),
+      engineRunning: dco_decode_bool(arr[3]),
+      engineError: dco_decode_opt_box_autoadd_synk_error(arr[4]),
+    );
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<ContactView> dco_decode_list_contact_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_contact_view).toList();
+  }
+
+  @protected
+  List<FileView> dco_decode_list_file_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_file_view).toList();
+  }
+
+  @protected
+  List<InviteSummaryView> dco_decode_list_invite_summary_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_invite_summary_view).toList();
+  }
+
+  @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_list_prim_u_8_strict).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<TransferView> dco_decode_list_transfer_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_transfer_view).toList();
+  }
+
+  @protected
+  List<WaitingView> dco_decode_list_waiting_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_waiting_view).toList();
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  ContactList? dco_decode_opt_box_autoadd_contact_list(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_contact_list(raw);
+  }
+
+  @protected
+  ContactView? dco_decode_opt_box_autoadd_contact_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_contact_view(raw);
+  }
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_f_64(raw);
+  }
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  IdentityStatus? dco_decode_opt_box_autoadd_identity_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_identity_status(raw);
+  }
+
+  @protected
+  LinkStatus? dco_decode_opt_box_autoadd_link_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_link_status(raw);
+  }
+
+  @protected
+  SynkError? dco_decode_opt_box_autoadd_synk_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_synk_error(raw);
+  }
+
+  @protected
+  TransferView? dco_decode_opt_box_autoadd_transfer_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_transfer_view(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  UsernameProblem? dco_decode_opt_box_autoadd_username_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_username_problem(raw);
+  }
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_prim_u_8_strict(raw);
+  }
+
+  @protected
+  PauseKind dco_decode_pause_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PauseKind.values[raw as int];
+  }
+
+  @protected
+  Phase dco_decode_phase(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return Phase.values[raw as int];
+  }
+
+  @protected
+  RelayStateKind dco_decode_relay_state_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RelayStateKind.values[raw as int];
+  }
+
+  @protected
+  RouteKind dco_decode_route_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RouteKind.values[raw as int];
+  }
+
+  @protected
+  SecretAnswer dco_decode_secret_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SecretAnswer(
+      outcome: dco_decode_secret_outcome(arr[0]),
+      bytes: dco_decode_opt_list_prim_u_8_strict(arr[1]),
+      detail: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  SecretOutcome dco_decode_secret_outcome(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SecretOutcome.values[raw as int];
+  }
+
+  @protected
+  SignAnswer dco_decode_sign_answer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SignAnswer(
+      outcome: dco_decode_sign_outcome(arr[0]),
+      signatures: dco_decode_list_list_prim_u_8_strict(arr[1]),
+      detail: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  SignOutcome dco_decode_sign_outcome(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SignOutcome.values[raw as int];
+  }
+
+  @protected
+  SignPurposeKind dco_decode_sign_purpose_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SignPurposeKind.values[raw as int];
+  }
+
+  @protected
+  SignRequest dco_decode_sign_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SignRequest(
+      purpose: dco_decode_sign_purpose_kind(arr[0]),
+      messages: dco_decode_list_list_prim_u_8_strict(arr[1]),
+    );
+  }
+
+  @protected
+  SynkConfig dco_decode_synk_config(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return SynkConfig(
+      serverUrl: dco_decode_String(arr[0]),
+      relayUrl: dco_decode_opt_String(arr[1]),
+      publicDomain: dco_decode_opt_String(arr[2]),
+      dataDir: dco_decode_String(arr[3]),
+      saveDir: dco_decode_String(arr[4]),
+      appVersion: dco_decode_String(arr[5]),
+      useSystemTlsRoots: dco_decode_bool(arr[6]),
+      meteredPromptBytes: dco_decode_opt_box_autoadd_i_64(arr[7]),
+    );
+  }
+
+  @protected
+  SynkError dco_decode_synk_error(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return SynkError(
+      code: dco_decode_synk_error_code(arr[0]),
+      message: dco_decode_String(arr[1]),
+      retryAfterSecs: dco_decode_opt_box_autoadd_u_32(arr[2]),
+    );
+  }
+
+  @protected
+  SynkErrorCode dco_decode_synk_error_code(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SynkErrorCode.values[raw as int];
+  }
+
+  @protected
+  TransferDetails dco_decode_transfer_details(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return TransferDetails(
+      transfer: dco_decode_transfer_view(arr[0]),
+      speedBytesPerSec: dco_decode_opt_box_autoadd_f_64(arr[1]),
+      etaSecs: dco_decode_opt_box_autoadd_i_64(arr[2]),
+      route: dco_decode_route_kind(arr[3]),
+      routeSince: dco_decode_opt_box_autoadd_i_64(arr[4]),
+      rawBytes: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      wireBytes: dco_decode_opt_box_autoadd_i_64(arr[6]),
+      compressionSavedBytes: dco_decode_opt_box_autoadd_i_64(arr[7]),
+      holdDoneBytes: dco_decode_opt_box_autoadd_i_64(arr[8]),
+      holdTotalBytes: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      heldExpiresAt: dco_decode_opt_box_autoadd_i_64(arr[10]),
+      verifiedBytes: dco_decode_i_64(arr[11]),
+      verifiedParts: dco_decode_i_64(arr[12]),
+      totalParts: dco_decode_i_64(arr[13]),
+    );
+  }
+
+  @protected
+  TransferDirection dco_decode_transfer_direction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferDirection.values[raw as int];
+  }
+
+  @protected
+  TransferStatus dco_decode_transfer_status(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return TransferStatus(
+      phase: dco_decode_phase(arr[0]),
+      pause: dco_decode_pause_kind(arr[1]),
+      errorCode: dco_decode_opt_String(arr[2]),
+      byPeer: dco_decode_bool(arr[3]),
+      heldHoursLeft: dco_decode_opt_box_autoadd_u_32(arr[4]),
+      needsDecision: dco_decode_bool(arr[5]),
+      keyWarning: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
+  TransferView dco_decode_transfer_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    return TransferView(
+      id: dco_decode_String(arr[0]),
+      peer: dco_decode_opt_String(arr[1]),
+      direction: dco_decode_transfer_direction(arr[2]),
+      status: dco_decode_transfer_status(arr[3]),
+      files: dco_decode_list_file_view(arr[4]),
+      note: dco_decode_opt_String(arr[5]),
+      route: dco_decode_route_kind(arr[6]),
+      doneBytes: dco_decode_i_64(arr[7]),
+      totalBytes: dco_decode_i_64(arr[8]),
+      createdAt: dco_decode_i_64(arr[9]),
+      updatedAt: dco_decode_i_64(arr[10]),
+      finishedAt: dco_decode_opt_box_autoadd_i_64(arr[11]),
+      live: dco_decode_bool(arr[12]),
+      canSendAgain: dco_decode_bool(arr[13]),
+    );
+  }
+
+  @protected
+  int dco_decode_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -168,6 +2473,101 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UsernameCheck dco_decode_username_check(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return UsernameCheck(
+      valid: dco_decode_bool(arr[0]),
+      normalized: dco_decode_opt_String(arr[1]),
+      problem: dco_decode_opt_box_autoadd_username_problem(arr[2]),
+    );
+  }
+
+  @protected
+  UsernameProblem dco_decode_username_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return UsernameProblem.values[raw as int];
+  }
+
+  @protected
+  BigInt dco_decode_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
+  }
+
+  @protected
+  WaitingView dco_decode_waiting_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return WaitingView(
+      username: dco_decode_String(arr[0]),
+      since: dco_decode_i_64(arr[1]),
+    );
+  }
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
+  SynkEngine
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  SynkEngine
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  Object sse_decode_DartOpaque(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_isize(deserializer);
+    return decodeDartOpaque(inner, generalizedFrbRustBinding);
+  }
+
+  @protected
+  SynkEngine
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return SynkEngineImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  RustStreamSink<AppEvent> sse_decode_StreamSink_app_event_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
@@ -175,10 +2575,817 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AddContactResult sse_decode_add_contact_result(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_connected = sse_decode_bool(deserializer);
+    var var_contact = sse_decode_opt_box_autoadd_contact_view(deserializer);
+    return AddContactResult(connected: var_connected, contact: var_contact);
+  }
+
+  @protected
+  AppEvent sse_decode_app_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_app_event_kind(deserializer);
+    var var_seq = sse_decode_i_64(deserializer);
+    var var_transfer = sse_decode_opt_box_autoadd_transfer_view(deserializer);
+    var var_transferId = sse_decode_opt_String(deserializer);
+    var var_contacts = sse_decode_opt_box_autoadd_contact_list(deserializer);
+    var var_username = sse_decode_opt_String(deserializer);
+    var var_link = sse_decode_opt_box_autoadd_link_status(deserializer);
+    var var_identity = sse_decode_opt_box_autoadd_identity_status(deserializer);
+    return AppEvent(
+      kind: var_kind,
+      seq: var_seq,
+      transfer: var_transfer,
+      transferId: var_transferId,
+      contacts: var_contacts,
+      username: var_username,
+      link: var_link,
+      identity: var_identity,
+    );
+  }
+
+  @protected
+  AppEventKind sse_decode_app_event_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return AppEventKind.values[inner];
+  }
+
+  @protected
+  AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_seq = sse_decode_i_64(deserializer);
+    var var_identity = sse_decode_identity_status(deserializer);
+    var var_link = sse_decode_link_status(deserializer);
+    var var_contacts = sse_decode_contact_list(deserializer);
+    var var_transfers = sse_decode_list_transfer_view(deserializer);
+    var var_metered = sse_decode_bool(deserializer);
+    return AppSnapshot(
+      seq: var_seq,
+      identity: var_identity,
+      link: var_link,
+      contacts: var_contacts,
+      transfers: var_transfers,
+      metered: var_metered,
+    );
+  }
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  ContactList sse_decode_box_autoadd_contact_list(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_contact_list(deserializer));
+  }
+
+  @protected
+  ContactView sse_decode_box_autoadd_contact_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_contact_view(deserializer));
+  }
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_f_64(deserializer));
+  }
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_i_64(deserializer));
+  }
+
+  @protected
+  IdentityStatus sse_decode_box_autoadd_identity_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_identity_status(deserializer));
+  }
+
+  @protected
+  LinkStatus sse_decode_box_autoadd_link_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_link_status(deserializer));
+  }
+
+  @protected
+  SynkConfig sse_decode_box_autoadd_synk_config(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_synk_config(deserializer));
+  }
+
+  @protected
+  SynkError sse_decode_box_autoadd_synk_error(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_synk_error(deserializer));
+  }
+
+  @protected
+  TransferView sse_decode_box_autoadd_transfer_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_transfer_view(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  UsernameProblem sse_decode_box_autoadd_username_problem(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_username_problem(deserializer));
+  }
+
+  @protected
+  ContactList sse_decode_contact_list(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_contacts = sse_decode_list_contact_view(deserializer);
+    var var_waiting = sse_decode_list_waiting_view(deserializer);
+    return ContactList(contacts: var_contacts, waiting: var_waiting);
+  }
+
+  @protected
+  ContactStatusKind sse_decode_contact_status_kind(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ContactStatusKind.values[inner];
+  }
+
+  @protected
+  ContactView sse_decode_contact_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_username = sse_decode_String(deserializer);
+    var var_online = sse_decode_bool(deserializer);
+    var var_isMine = sse_decode_bool(deserializer);
+    var var_status = sse_decode_contact_status_kind(deserializer);
+    var var_since = sse_decode_i_64(deserializer);
+    return ContactView(
+      username: var_username,
+      online: var_online,
+      isMine: var_isMine,
+      status: var_status,
+      since: var_since,
+    );
+  }
+
+  @protected
+  DeviceKeyAnswer sse_decode_device_key_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_device_key_state(deserializer);
+    var var_publicKey = sse_decode_opt_list_prim_u_8_strict(deserializer);
+    var var_detail = sse_decode_opt_String(deserializer);
+    return DeviceKeyAnswer(
+      state: var_state,
+      publicKey: var_publicKey,
+      detail: var_detail,
+    );
+  }
+
+  @protected
+  DeviceKeyState sse_decode_device_key_state(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return DeviceKeyState.values[inner];
+  }
+
+  @protected
+  EngineInfo sse_decode_engine_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reattached = sse_decode_bool(deserializer);
+    var var_insecureSoftwareKeys = sse_decode_bool(deserializer);
+    var var_engineVersion = sse_decode_String(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    return EngineInfo(
+      reattached: var_reattached,
+      insecureSoftwareKeys: var_insecureSoftwareKeys,
+      engineVersion: var_engineVersion,
+      appVersion: var_appVersion,
+    );
+  }
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  FileView sse_decode_file_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_index = sse_decode_u_32(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_size = sse_decode_i_64(deserializer);
+    var var_phase = sse_decode_phase(deserializer);
+    var var_heldHoursLeft = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_doneBytes = sse_decode_i_64(deserializer);
+    var var_savedPath = sse_decode_opt_String(deserializer);
+    return FileView(
+      index: var_index,
+      name: var_name,
+      size: var_size,
+      phase: var_phase,
+      heldHoursLeft: var_heldHoursLeft,
+      errorCode: var_errorCode,
+      doneBytes: var_doneBytes,
+      savedPath: var_savedPath,
+    );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  IdentityKind sse_decode_identity_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return IdentityKind.values[inner];
+  }
+
+  @protected
+  IdentityStatus sse_decode_identity_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_identity_kind(deserializer);
+    var var_username = sse_decode_opt_String(deserializer);
+    return IdentityStatus(kind: var_kind, username: var_username);
+  }
+
+  @protected
+  InvitePreviewView sse_decode_invite_preview_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_username = sse_decode_String(deserializer);
+    var var_alreadyConnected = sse_decode_bool(deserializer);
+    return InvitePreviewView(
+      username: var_username,
+      alreadyConnected: var_alreadyConnected,
+    );
+  }
+
+  @protected
+  InviteSummaryView sse_decode_invite_summary_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_expiresAt = sse_decode_i_64(deserializer);
+    return InviteSummaryView(
+      id: var_id,
+      createdAt: var_createdAt,
+      expiresAt: var_expiresAt,
+    );
+  }
+
+  @protected
+  InviteView sse_decode_invite_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_link = sse_decode_opt_String(deserializer);
+    var var_appLink = sse_decode_String(deserializer);
+    var var_expiresAt = sse_decode_i_64(deserializer);
+    return InviteView(
+      id: var_id,
+      link: var_link,
+      appLink: var_appLink,
+      expiresAt: var_expiresAt,
+    );
+  }
+
+  @protected
+  PlatformInt64 sse_decode_isize(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  LinkStateKind sse_decode_link_state_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return LinkStateKind.values[inner];
+  }
+
+  @protected
+  LinkStatus sse_decode_link_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_link_state_kind(deserializer);
+    var var_relay = sse_decode_relay_state_kind(deserializer);
+    var var_relayDetail = sse_decode_opt_String(deserializer);
+    var var_engineRunning = sse_decode_bool(deserializer);
+    var var_engineError = sse_decode_opt_box_autoadd_synk_error(deserializer);
+    return LinkStatus(
+      state: var_state,
+      relay: var_relay,
+      relayDetail: var_relayDetail,
+      engineRunning: var_engineRunning,
+      engineError: var_engineError,
+    );
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<ContactView> sse_decode_list_contact_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ContactView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_contact_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FileView> sse_decode_list_file_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FileView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_file_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<InviteSummaryView> sse_decode_list_invite_summary_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <InviteSummaryView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_invite_summary_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <Uint8List>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_list_prim_u_8_strict(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<TransferView> sse_decode_list_transfer_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TransferView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_transfer_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WaitingView> sse_decode_list_waiting_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WaitingView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_waiting_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ContactList? sse_decode_opt_box_autoadd_contact_list(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_contact_list(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ContactView? sse_decode_opt_box_autoadd_contact_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_contact_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_f_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  IdentityStatus? sse_decode_opt_box_autoadd_identity_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_identity_status(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LinkStatus? sse_decode_opt_box_autoadd_link_status(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_link_status(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  SynkError? sse_decode_opt_box_autoadd_synk_error(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_synk_error(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  TransferView? sse_decode_opt_box_autoadd_transfer_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_transfer_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  UsernameProblem? sse_decode_opt_box_autoadd_username_problem(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_username_problem(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_prim_u_8_strict(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PauseKind sse_decode_pause_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PauseKind.values[inner];
+  }
+
+  @protected
+  Phase sse_decode_phase(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return Phase.values[inner];
+  }
+
+  @protected
+  RelayStateKind sse_decode_relay_state_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RelayStateKind.values[inner];
+  }
+
+  @protected
+  RouteKind sse_decode_route_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RouteKind.values[inner];
+  }
+
+  @protected
+  SecretAnswer sse_decode_secret_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_outcome = sse_decode_secret_outcome(deserializer);
+    var var_bytes = sse_decode_opt_list_prim_u_8_strict(deserializer);
+    var var_detail = sse_decode_opt_String(deserializer);
+    return SecretAnswer(
+      outcome: var_outcome,
+      bytes: var_bytes,
+      detail: var_detail,
+    );
+  }
+
+  @protected
+  SecretOutcome sse_decode_secret_outcome(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SecretOutcome.values[inner];
+  }
+
+  @protected
+  SignAnswer sse_decode_sign_answer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_outcome = sse_decode_sign_outcome(deserializer);
+    var var_signatures = sse_decode_list_list_prim_u_8_strict(deserializer);
+    var var_detail = sse_decode_opt_String(deserializer);
+    return SignAnswer(
+      outcome: var_outcome,
+      signatures: var_signatures,
+      detail: var_detail,
+    );
+  }
+
+  @protected
+  SignOutcome sse_decode_sign_outcome(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SignOutcome.values[inner];
+  }
+
+  @protected
+  SignPurposeKind sse_decode_sign_purpose_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SignPurposeKind.values[inner];
+  }
+
+  @protected
+  SignRequest sse_decode_sign_request(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_purpose = sse_decode_sign_purpose_kind(deserializer);
+    var var_messages = sse_decode_list_list_prim_u_8_strict(deserializer);
+    return SignRequest(purpose: var_purpose, messages: var_messages);
+  }
+
+  @protected
+  SynkConfig sse_decode_synk_config(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_serverUrl = sse_decode_String(deserializer);
+    var var_relayUrl = sse_decode_opt_String(deserializer);
+    var var_publicDomain = sse_decode_opt_String(deserializer);
+    var var_dataDir = sse_decode_String(deserializer);
+    var var_saveDir = sse_decode_String(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_useSystemTlsRoots = sse_decode_bool(deserializer);
+    var var_meteredPromptBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    return SynkConfig(
+      serverUrl: var_serverUrl,
+      relayUrl: var_relayUrl,
+      publicDomain: var_publicDomain,
+      dataDir: var_dataDir,
+      saveDir: var_saveDir,
+      appVersion: var_appVersion,
+      useSystemTlsRoots: var_useSystemTlsRoots,
+      meteredPromptBytes: var_meteredPromptBytes,
+    );
+  }
+
+  @protected
+  SynkError sse_decode_synk_error(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_code = sse_decode_synk_error_code(deserializer);
+    var var_message = sse_decode_String(deserializer);
+    var var_retryAfterSecs = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return SynkError(
+      code: var_code,
+      message: var_message,
+      retryAfterSecs: var_retryAfterSecs,
+    );
+  }
+
+  @protected
+  SynkErrorCode sse_decode_synk_error_code(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SynkErrorCode.values[inner];
+  }
+
+  @protected
+  TransferDetails sse_decode_transfer_details(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_transfer = sse_decode_transfer_view(deserializer);
+    var var_speedBytesPerSec = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_etaSecs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_route = sse_decode_route_kind(deserializer);
+    var var_routeSince = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_rawBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_wireBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_compressionSavedBytes = sse_decode_opt_box_autoadd_i_64(
+      deserializer,
+    );
+    var var_holdDoneBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_holdTotalBytes = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_heldExpiresAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_verifiedBytes = sse_decode_i_64(deserializer);
+    var var_verifiedParts = sse_decode_i_64(deserializer);
+    var var_totalParts = sse_decode_i_64(deserializer);
+    return TransferDetails(
+      transfer: var_transfer,
+      speedBytesPerSec: var_speedBytesPerSec,
+      etaSecs: var_etaSecs,
+      route: var_route,
+      routeSince: var_routeSince,
+      rawBytes: var_rawBytes,
+      wireBytes: var_wireBytes,
+      compressionSavedBytes: var_compressionSavedBytes,
+      holdDoneBytes: var_holdDoneBytes,
+      holdTotalBytes: var_holdTotalBytes,
+      heldExpiresAt: var_heldExpiresAt,
+      verifiedBytes: var_verifiedBytes,
+      verifiedParts: var_verifiedParts,
+      totalParts: var_totalParts,
+    );
+  }
+
+  @protected
+  TransferDirection sse_decode_transfer_direction(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return TransferDirection.values[inner];
+  }
+
+  @protected
+  TransferStatus sse_decode_transfer_status(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_phase = sse_decode_phase(deserializer);
+    var var_pause = sse_decode_pause_kind(deserializer);
+    var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_byPeer = sse_decode_bool(deserializer);
+    var var_heldHoursLeft = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_needsDecision = sse_decode_bool(deserializer);
+    var var_keyWarning = sse_decode_bool(deserializer);
+    return TransferStatus(
+      phase: var_phase,
+      pause: var_pause,
+      errorCode: var_errorCode,
+      byPeer: var_byPeer,
+      heldHoursLeft: var_heldHoursLeft,
+      needsDecision: var_needsDecision,
+      keyWarning: var_keyWarning,
+    );
+  }
+
+  @protected
+  TransferView sse_decode_transfer_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_peer = sse_decode_opt_String(deserializer);
+    var var_direction = sse_decode_transfer_direction(deserializer);
+    var var_status = sse_decode_transfer_status(deserializer);
+    var var_files = sse_decode_list_file_view(deserializer);
+    var var_note = sse_decode_opt_String(deserializer);
+    var var_route = sse_decode_route_kind(deserializer);
+    var var_doneBytes = sse_decode_i_64(deserializer);
+    var var_totalBytes = sse_decode_i_64(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    var var_updatedAt = sse_decode_i_64(deserializer);
+    var var_finishedAt = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_live = sse_decode_bool(deserializer);
+    var var_canSendAgain = sse_decode_bool(deserializer);
+    return TransferView(
+      id: var_id,
+      peer: var_peer,
+      direction: var_direction,
+      status: var_status,
+      files: var_files,
+      note: var_note,
+      route: var_route,
+      doneBytes: var_doneBytes,
+      totalBytes: var_totalBytes,
+      createdAt: var_createdAt,
+      updatedAt: var_updatedAt,
+      finishedAt: var_finishedAt,
+      live: var_live,
+      canSendAgain: var_canSendAgain,
+    );
+  }
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint32();
   }
 
   @protected
@@ -193,21 +3400,517 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  UsernameCheck sse_decode_username_check(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    var var_valid = sse_decode_bool(deserializer);
+    var var_normalized = sse_decode_opt_String(deserializer);
+    var var_problem = sse_decode_opt_box_autoadd_username_problem(deserializer);
+    return UsernameCheck(
+      valid: var_valid,
+      normalized: var_normalized,
+      problem: var_problem,
+    );
   }
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
+  UsernameProblem sse_decode_username_problem(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
+    var inner = sse_decode_i_32(deserializer);
+    return UsernameProblem.values[inner];
+  }
+
+  @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
+  WaitingView sse_decode_waiting_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_username = sse_decode_String(deserializer);
+    var var_since = sse_decode_i_64(deserializer);
+    return WaitingView(username: var_username, since: var_since);
+  }
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as SynkEngineImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as SynkEngineImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+    FutureOr<DeviceKeyAnswer> Function(bool) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartOpaque(
+      encode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(self),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+    FutureOr<SecretAnswer> Function(Uint8List) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartOpaque(
+      encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+        self,
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+    FutureOr<SignAnswer> Function(SignRequest) self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_DartOpaque(
+      encode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+        self,
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_DartOpaque(Object self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_isize(
+      PlatformPointerUtil.ptrToPlatformInt64(
+        encodeDartOpaque(
+          self,
+          portManager.dartHandlerPort,
+          generalizedFrbRustBinding,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as SynkEngineImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_app_event_Sse(
+    RustStreamSink<AppEvent> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_app_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
   }
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_add_contact_result(
+    AddContactResult self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.connected, serializer);
+    sse_encode_opt_box_autoadd_contact_view(self.contact, serializer);
+  }
+
+  @protected
+  void sse_encode_app_event(AppEvent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_app_event_kind(self.kind, serializer);
+    sse_encode_i_64(self.seq, serializer);
+    sse_encode_opt_box_autoadd_transfer_view(self.transfer, serializer);
+    sse_encode_opt_String(self.transferId, serializer);
+    sse_encode_opt_box_autoadd_contact_list(self.contacts, serializer);
+    sse_encode_opt_String(self.username, serializer);
+    sse_encode_opt_box_autoadd_link_status(self.link, serializer);
+    sse_encode_opt_box_autoadd_identity_status(self.identity, serializer);
+  }
+
+  @protected
+  void sse_encode_app_event_kind(AppEventKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.seq, serializer);
+    sse_encode_identity_status(self.identity, serializer);
+    sse_encode_link_status(self.link, serializer);
+    sse_encode_contact_list(self.contacts, serializer);
+    sse_encode_list_transfer_view(self.transfers, serializer);
+    sse_encode_bool(self.metered, serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_contact_list(
+    ContactList self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_contact_list(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_contact_view(
+    ContactView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_contact_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_f_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_identity_status(
+    IdentityStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_identity_status(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_link_status(
+    LinkStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_link_status(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_synk_config(
+    SynkConfig self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_synk_config(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_synk_error(
+    SynkError self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_synk_error(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_transfer_view(
+    TransferView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_transfer_view(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_username_problem(
+    UsernameProblem self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_username_problem(self, serializer);
+  }
+
+  @protected
+  void sse_encode_contact_list(ContactList self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_contact_view(self.contacts, serializer);
+    sse_encode_list_waiting_view(self.waiting, serializer);
+  }
+
+  @protected
+  void sse_encode_contact_status_kind(
+    ContactStatusKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_contact_view(ContactView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.username, serializer);
+    sse_encode_bool(self.online, serializer);
+    sse_encode_bool(self.isMine, serializer);
+    sse_encode_contact_status_kind(self.status, serializer);
+    sse_encode_i_64(self.since, serializer);
+  }
+
+  @protected
+  void sse_encode_device_key_answer(
+    DeviceKeyAnswer self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_device_key_state(self.state, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.publicKey, serializer);
+    sse_encode_opt_String(self.detail, serializer);
+  }
+
+  @protected
+  void sse_encode_device_key_state(
+    DeviceKeyState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_engine_info(EngineInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.reattached, serializer);
+    sse_encode_bool(self.insecureSoftwareKeys, serializer);
+    sse_encode_String(self.engineVersion, serializer);
+    sse_encode_String(self.appVersion, serializer);
+  }
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_file_view(FileView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.index, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_i_64(self.size, serializer);
+    sse_encode_phase(self.phase, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.heldHoursLeft, serializer);
+    sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_i_64(self.doneBytes, serializer);
+    sse_encode_opt_String(self.savedPath, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_identity_kind(IdentityKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_identity_status(
+    IdentityStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_identity_kind(self.kind, serializer);
+    sse_encode_opt_String(self.username, serializer);
+  }
+
+  @protected
+  void sse_encode_invite_preview_view(
+    InvitePreviewView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.username, serializer);
+    sse_encode_bool(self.alreadyConnected, serializer);
+  }
+
+  @protected
+  void sse_encode_invite_summary_view(
+    InviteSummaryView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_i_64(self.expiresAt, serializer);
+  }
+
+  @protected
+  void sse_encode_invite_view(InviteView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_opt_String(self.link, serializer);
+    sse_encode_String(self.appLink, serializer);
+    sse_encode_i_64(self.expiresAt, serializer);
+  }
+
+  @protected
+  void sse_encode_isize(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_link_state_kind(
+    LinkStateKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_link_status(LinkStatus self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_link_state_kind(self.state, serializer);
+    sse_encode_relay_state_kind(self.relay, serializer);
+    sse_encode_opt_String(self.relayDetail, serializer);
+    sse_encode_bool(self.engineRunning, serializer);
+    sse_encode_opt_box_autoadd_synk_error(self.engineError, serializer);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_contact_view(
+    List<ContactView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_contact_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_file_view(
+    List<FileView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_file_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_invite_summary_view(
+    List<InviteSummaryView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_invite_summary_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_list_prim_u_8_strict(item, serializer);
+    }
   }
 
   @protected
@@ -218,6 +3921,349 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_transfer_view(
+    List<TransferView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_transfer_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_waiting_view(
+    List<WaitingView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_waiting_view(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_contact_list(
+    ContactList? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_contact_list(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_contact_view(
+    ContactView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_contact_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_f_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_identity_status(
+    IdentityStatus? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_identity_status(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_link_status(
+    LinkStatus? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_link_status(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_synk_error(
+    SynkError? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_synk_error(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_transfer_view(
+    TransferView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_transfer_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_username_problem(
+    UsernameProblem? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_username_problem(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_prim_u_8_strict(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_pause_kind(PauseKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_phase(Phase self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_relay_state_kind(
+    RelayStateKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_route_kind(RouteKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_secret_answer(SecretAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_secret_outcome(self.outcome, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.bytes, serializer);
+    sse_encode_opt_String(self.detail, serializer);
+  }
+
+  @protected
+  void sse_encode_secret_outcome(SecretOutcome self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sign_answer(SignAnswer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sign_outcome(self.outcome, serializer);
+    sse_encode_list_list_prim_u_8_strict(self.signatures, serializer);
+    sse_encode_opt_String(self.detail, serializer);
+  }
+
+  @protected
+  void sse_encode_sign_outcome(SignOutcome self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sign_purpose_kind(
+    SignPurposeKind self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_sign_request(SignRequest self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_sign_purpose_kind(self.purpose, serializer);
+    sse_encode_list_list_prim_u_8_strict(self.messages, serializer);
+  }
+
+  @protected
+  void sse_encode_synk_config(SynkConfig self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.serverUrl, serializer);
+    sse_encode_opt_String(self.relayUrl, serializer);
+    sse_encode_opt_String(self.publicDomain, serializer);
+    sse_encode_String(self.dataDir, serializer);
+    sse_encode_String(self.saveDir, serializer);
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_bool(self.useSystemTlsRoots, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.meteredPromptBytes, serializer);
+  }
+
+  @protected
+  void sse_encode_synk_error(SynkError self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_synk_error_code(self.code, serializer);
+    sse_encode_String(self.message, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.retryAfterSecs, serializer);
+  }
+
+  @protected
+  void sse_encode_synk_error_code(
+    SynkErrorCode self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_details(
+    TransferDetails self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_transfer_view(self.transfer, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.speedBytesPerSec, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.etaSecs, serializer);
+    sse_encode_route_kind(self.route, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.routeSince, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.rawBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.wireBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.compressionSavedBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.holdDoneBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.holdTotalBytes, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.heldExpiresAt, serializer);
+    sse_encode_i_64(self.verifiedBytes, serializer);
+    sse_encode_i_64(self.verifiedParts, serializer);
+    sse_encode_i_64(self.totalParts, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_direction(
+    TransferDirection self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_status(
+    TransferStatus self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_phase(self.phase, serializer);
+    sse_encode_pause_kind(self.pause, serializer);
+    sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_bool(self.byPeer, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.heldHoursLeft, serializer);
+    sse_encode_bool(self.needsDecision, serializer);
+    sse_encode_bool(self.keyWarning, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_view(TransferView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_opt_String(self.peer, serializer);
+    sse_encode_transfer_direction(self.direction, serializer);
+    sse_encode_transfer_status(self.status, serializer);
+    sse_encode_list_file_view(self.files, serializer);
+    sse_encode_opt_String(self.note, serializer);
+    sse_encode_route_kind(self.route, serializer);
+    sse_encode_i_64(self.doneBytes, serializer);
+    sse_encode_i_64(self.totalBytes, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+    sse_encode_i_64(self.updatedAt, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.finishedAt, serializer);
+    sse_encode_bool(self.live, serializer);
+    sse_encode_bool(self.canSendAgain, serializer);
+  }
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint32(self);
   }
 
   @protected
@@ -232,14 +4278,212 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
+  void sse_encode_username_check(UsernameCheck self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
+    sse_encode_bool(self.valid, serializer);
+    sse_encode_opt_String(self.normalized, serializer);
+    sse_encode_opt_box_autoadd_username_problem(self.problem, serializer);
   }
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
+  void sse_encode_username_problem(
+    UsernameProblem self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
+    sse_encode_i_32(self.index, serializer);
   }
+
+  @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
+  }
+
+  @protected
+  void sse_encode_waiting_view(WaitingView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.username, serializer);
+    sse_encode_i_64(self.since, serializer);
+  }
+}
+
+@sealed
+class SynkEngineImpl extends RustOpaque implements SynkEngine {
+  // Not to be used by end users
+  SynkEngineImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  SynkEngineImpl.frbInternalSseDecode(BigInt ptr, int externalSizeOnNative)
+    : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount:
+        RustLib.instance.api.rust_arc_increment_strong_count_SynkEngine,
+    rustArcDecrementStrongCount:
+        RustLib.instance.api.rust_arc_decrement_strong_count_SynkEngine,
+    rustArcDecrementStrongCountPtr:
+        RustLib.instance.api.rust_arc_decrement_strong_count_SynkEnginePtr,
+  );
+
+  /// Starts an incoming send that waits for the mobile-data answer ("Send now").
+  Future<void> accept({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineAccept(that: this, id: id);
+
+  /// Accepts an invite: both sides are connected at once.
+  Future<ContactView> acceptInvite({required String link}) => RustLib
+      .instance
+      .api
+      .crateApiSynkSynkEngineAcceptInvite(that: this, link: link);
+
+  /// Adds by username: connected at once if they added this device too, else waiting.
+  Future<AddContactResult> addContact({required String username}) => RustLib
+      .instance
+      .api
+      .crateApiSynkSynkEngineAddContact(that: this, username: username);
+
+  /// Cancels a send in either direction.
+  Future<void> cancel({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineCancel(that: this, id: id);
+
+  /// Cancels an open invite.
+  Future<void> cancelInvite({required String id}) => RustLib.instance.api
+      .crateApiSynkSynkEngineCancelInvite(that: this, id: id);
+
+  /// The contact list as last known.
+  Future<ContactList> contacts() =>
+      RustLib.instance.api.crateApiSynkSynkEngineContacts(that: this);
+
+  /// Creates an invite link (single use, 7 days).
+  Future<InviteView> createInvite() =>
+      RustLib.instance.api.crateApiSynkSynkEngineCreateInvite(that: this);
+
+  /// Refuses an incoming send (it is cancelled on both sides).
+  Future<void> decline({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineDecline(that: this, id: id);
+
+  /// Deletes finished sends from the history; running ones are left alone. Returns
+  /// how many were deleted.
+  Future<int> deleteHistory({required List<String> ids}) => RustLib.instance.api
+      .crateApiSynkSynkEngineDeleteHistory(that: this, ids: ids);
+
+  /// The one event stream. A new call replaces the previous listener (re-attach).
+  Stream<AppEvent> events() =>
+      RustLib.instance.api.crateApiSynkSynkEngineEvents(that: this);
+
+  /// Unregistered, registered, or key invalidated.
+  Future<IdentityStatus> identityStatus() =>
+      RustLib.instance.api.crateApiSynkSynkEngineIdentityStatus(that: this);
+
+  /// About this handle.
+  EngineInfo info() =>
+      RustLib.instance.api.crateApiSynkSynkEngineInfo(that: this);
+
+  /// Open invites.
+  Future<List<InviteSummaryView>> invites() =>
+      RustLib.instance.api.crateApiSynkSynkEngineInvites(that: this);
+
+  /// Logs in now (no prompt; also done automatically when needed).
+  Future<void> login() =>
+      RustLib.instance.api.crateApiSynkSynkEngineLogin(that: this);
+
+  /// The platform saw a network change: re-check paths and reconnect now.
+  Future<void> networkChanged() =>
+      RustLib.instance.api.crateApiSynkSynkEngineNetworkChanged(that: this);
+
+  /// Pauses a send (durable until resumed).
+  Future<void> pause({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEnginePause(that: this, id: id);
+
+  /// Pauses every running send.
+  Future<void> pauseAll() =>
+      RustLib.instance.api.crateApiSynkSynkEnginePauseAll(that: this);
+
+  /// Who an invite (link or token) connects to; uses nothing up.
+  Future<InvitePreviewView> previewInvite({required String link}) => RustLib
+      .instance
+      .api
+      .crateApiSynkSynkEnginePreviewInvite(that: this, link: link);
+
+  /// Re-reads the contact list from the server.
+  Future<ContactList> refreshContacts() =>
+      RustLib.instance.api.crateApiSynkSynkEngineRefreshContacts(that: this);
+
+  /// Registers `username` (one unlock prompt signs the certificate and the proof).
+  /// `UsernameTaken` if someone has it. Starts the engine afterwards.
+  Future<IdentityStatus> register({required String username}) => RustLib
+      .instance
+      .api
+      .crateApiSynkSynkEngineRegister(that: this, username: username);
+
+  /// Removes a contact (both sides) or withdraws a waiting add.
+  Future<void> removeContact({required String username}) => RustLib.instance.api
+      .crateApiSynkSynkEngineRemoveContact(that: this, username: username);
+
+  /// Resumes a paused send from the last verified part.
+  Future<void> resume({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineResume(that: this, id: id);
+
+  /// Resumes every paused send.
+  Future<void> resumeAll() =>
+      RustLib.instance.api.crateApiSynkSynkEngineResumeAll(that: this);
+
+  /// Tries to reach the other device now instead of waiting for the next attempt.
+  Future<void> retry({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineRetry(that: this, id: id);
+
+  /// Sends files (paths) and an optional note (≤ 500 characters) to a contact.
+  /// Returns the transfer id at once; the rest arrives as events.
+  Future<String> send({
+    required String peer,
+    required List<String> paths,
+    String? note,
+  }) => RustLib.instance.api.crateApiSynkSynkEngineSend(
+    that: this,
+    peer: peer,
+    paths: paths,
+    note: note,
+  );
+
+  /// "Send again": a new send with the same files, note, and contact. Returns its id.
+  Future<String> sendAgain({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineSendAgain(that: this, id: id);
+
+  /// The network is metered (mobile data) or not. Back on Wi-Fi, incoming sends that
+  /// waited for it start.
+  Future<void> setMetered({required bool metered}) => RustLib.instance.api
+      .crateApiSynkSynkEngineSetMetered(that: this, metered: metered);
+
+  /// Marks or unmarks a contact as one of the person's own devices (local flag).
+  Future<void> setMyDevice({required String username, required bool mine}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineSetMyDevice(
+        that: this,
+        username: username,
+        mine: mine,
+      );
+
+  /// Stops the engine and the link (checkpointing every transfer) and releases the
+  /// data directory. Running sends continue at the next `init`.
+  Future<void> shutdown() =>
+      RustLib.instance.api.crateApiSynkSynkEngineShutdown(that: this);
+
+  /// Everything at once; take it after subscribing to `events`.
+  Future<AppSnapshot> snapshot() =>
+      RustLib.instance.api.crateApiSynkSynkEngineSnapshot(that: this);
+
+  /// Telemetry for Transfer details.
+  Future<TransferDetails> transferDetails({required String id}) => RustLib
+      .instance
+      .api
+      .crateApiSynkSynkEngineTransferDetails(that: this, id: id);
+
+  /// Every send (running and history), oldest first.
+  Future<List<TransferView>> transfers() =>
+      RustLib.instance.api.crateApiSynkSynkEngineTransfers(that: this);
+
+  /// Resets this device: deletes the keys and contact pins (history stays). With
+  /// platform keys, delete the hardware device key natively too.
+  Future<IdentityStatus> wipeIdentity() =>
+      RustLib.instance.api.crateApiSynkSynkEngineWipeIdentity(that: this);
 }

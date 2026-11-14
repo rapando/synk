@@ -662,22 +662,87 @@ impl ServerClient {
     }
 
     /// `PUT` an opaque hold object: the header (`segment: None`) or one segment
-    /// (idempotent on the server).
+    /// (idempotent on the server). The time allowed grows with the body, so a segment
+    /// also gets through a slow link.
     pub async fn put_hold_object(
         &self,
         session: &SessionToken,
         id: &HoldId,
         segment: Option<u64>,
-        body: Vec<u8>,
+        body: impl Into<bytes::Bytes>,
     ) -> Result<(), ApiCallError> {
         let path = hold_object_path(id, segment);
+        let body: bytes::Bytes = body.into();
+        let timeout = self.object_timeout(body.len() as u64);
         self.with_retry(Repeat::Safe, || {
             self.request(reqwest::Method::PUT, &path, Some(session))
                 .header(reqwest::header::CONTENT_TYPE, OCTET_STREAM)
+                .timeout(timeout)
                 .body(body.clone())
         })
         .await
         .map(|_| ())
+    }
+
+    /// Time allowed for moving an object of `len` bytes: the usual request time plus
+    /// what `len` takes at 8 KiB/s (slower than the worst network profile).
+    fn object_timeout(&self, len: u64) -> Duration {
+        self.retry.request_timeout + Duration::from_secs(len / (8 * 1024))
+    }
+
+    /// Starts `GET` of a hold object (the header with `segment: None`), optionally one
+    /// byte range, and returns the answer for reading piece by piece. One attempt; the
+    /// caller retries. The body is expected to be `expect` bytes (a larger or smaller
+    /// stated length is refused before anything is read).
+    pub async fn open_hold_object(
+        &self,
+        session: &SessionToken,
+        id: &HoldId,
+        segment: Option<u64>,
+        range: Option<std::ops::Range<u64>>,
+        expect: Option<u64>,
+    ) -> Result<HoldDownload, ApiCallError> {
+        let path = hold_object_path(id, segment);
+        let mut req = self
+            .request(reqwest::Method::GET, &path, Some(session))
+            .timeout(self.object_timeout(expect.unwrap_or(8 << 20)));
+        if let Some(r) = &range {
+            req = req.header(
+                reqwest::header::RANGE,
+                format!("bytes={}-{}", r.start, r.end.saturating_sub(1)),
+            );
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|e| ApiCallError::Network(e.without_url().to_string()))?;
+        let status = res.status().as_u16();
+        if !(200..300).contains(&status) {
+            let bytes = res
+                .bytes()
+                .await
+                .map_err(|e| ApiCallError::Network(e.without_url().to_string()))?;
+            return Err(match serde_json::from_slice::<ApiError>(&bytes) {
+                Ok(e) => ApiCallError::from_api(status, e),
+                Err(_) => ApiCallError::from_bare_status(status),
+            });
+        }
+        if range.is_some() && status != 206 {
+            return Err(ApiCallError::Protocol(
+                "the server ignored the byte range".into(),
+            ));
+        }
+        if let (Some(expect), Some(stated)) = (expect, res.content_length())
+            && stated != expect
+        {
+            return Err(ApiCallError::Protocol(
+                "the object has an unexpected length".into(),
+            ));
+        }
+        Ok(HoldDownload {
+            res,
+            idle: self.retry.request_timeout,
+        })
     }
 
     /// `GET` an opaque hold object, optionally one `Range` (`bytes=a-b` at sealed-leaf
@@ -745,6 +810,30 @@ impl ServerClient {
                 )
             }
             Ok(Err(e)) => Err(ApiCallError::Network(e.to_string())),
+        }
+    }
+}
+
+/// A hold object being downloaded ([`ServerClient::open_hold_object`]).
+pub struct HoldDownload {
+    res: reqwest::Response,
+    idle: Duration,
+}
+
+impl fmt::Debug for HoldDownload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HoldDownload")
+    }
+}
+
+impl HoldDownload {
+    /// The next piece of the body; `None` at its end. A download that delivers nothing
+    /// for the time of one request counts as broken.
+    pub async fn chunk(&mut self) -> Result<Option<bytes::Bytes>, ApiCallError> {
+        match tokio::time::timeout(self.idle, self.res.chunk()).await {
+            Ok(Ok(piece)) => Ok(piece),
+            Ok(Err(e)) => Err(ApiCallError::Network(e.without_url().to_string())),
+            Err(_) => Err(ApiCallError::Network("the download stalled".into())),
         }
     }
 }

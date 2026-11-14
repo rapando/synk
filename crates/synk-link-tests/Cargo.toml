@@ -1,6 +1,6 @@
 [package]
 name = "synk-link-tests"
-description = "Engine ↔ server integration tests (task 22): real server, real PostgreSQL (Docker), engines over the server's relay."
+description = "Engine ↔ server integration tests (tasks 22 and 10): real server, real PostgreSQL (Docker), engines over the server's relay, the held route over the server's hold store."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,10 @@ data-encoding.workspace = true
 rustls.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# The hold-storage wrapper of the held-route tests (faults, delays, a log of calls).
+bytes.workspace = true
+futures-util.workspace = true
+blake3.workspace = true
 
 [lints]
 workspace = true

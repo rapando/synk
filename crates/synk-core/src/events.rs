@@ -28,14 +28,17 @@ pub enum Direction {
     Incoming,
 }
 
-/// How the bytes travel right now. `Held` arrives with the held route (tasks 9–10);
-/// no connection is reported as [`TransferState::Paused`] with [`PauseReason::Offline`].
+/// How the bytes travel right now. No connection and no hold is reported as
+/// [`TransferState::Paused`] with [`PauseReason::Offline`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     /// A direct UDP path (same network or hole punched).
     Direct,
     /// Through the Synk relay.
     Relayed,
+    /// Through the server's hold store, end-to-end encrypted: the sender is uploading
+    /// for an offline receiver, or the receiver is downloading what was held for it.
+    Held,
 }
 
 /// Why a transfer is paused.
@@ -63,6 +66,15 @@ pub enum TransferState {
     Receiving,
     /// Not moving; resumes later from the last verified leaf.
     Paused(PauseReason),
+    /// Outgoing: every file still to deliver waits, encrypted, on the server for the
+    /// offline receiver until `expires_at` (Unix seconds; the earliest of its files).
+    /// Shown as "Held · N h left" ([`held_hours_left`]). Followed by `Delivered` when the
+    /// receiver fetched it, `Sending` when the receiver comes online and pulls direct,
+    /// or `Expired`.
+    Held {
+        /// When the server drops the first held file.
+        expires_at: i64,
+    },
     /// Outgoing: every file verified and saved by the receiver. Terminal.
     Delivered,
     /// Incoming: every file verified and saved. Terminal.
@@ -70,6 +82,11 @@ pub enum TransferState {
     /// Stopped by an error (`Disposition::Fail`, or `Block` for certificate and contact
     /// errors: see [`ErrorCode::disposition`]). Terminal; partial data removed.
     Failed(ErrorCode),
+    /// The held copy expired on the server. Terminal. Outgoing: unclaimed for 24 h; the
+    /// send is forgotten, and sending again means issuing the send anew. Incoming: the
+    /// copy expired while it was being fetched and the sender is not connected; partial
+    /// data removed.
+    Expired,
     /// Cancelled by a person on either side. Terminal; partial data removed.
     Cancelled {
         /// The peer cancelled (rather than this device).
@@ -85,9 +102,17 @@ impl TransferState {
             TransferState::Delivered
                 | TransferState::Saved
                 | TransferState::Failed(_)
+                | TransferState::Expired
                 | TransferState::Cancelled { .. }
         )
     }
+}
+
+/// Whole hours left until `expires_at`, rounded up, for "Held · N h left" (0 once the
+/// time has passed). Both in Unix seconds.
+pub fn held_hours_left(expires_at: i64, now: i64) -> u32 {
+    let left = expires_at.saturating_sub(now).max(0);
+    u32::try_from((left + 3599) / 3600).unwrap_or(u32::MAX)
 }
 
 /// One file of a transfer, as shown in the UI.
@@ -109,7 +134,8 @@ impl TransferEvent {
             | TransferEvent::FileDone { id, .. }
             | TransferEvent::FileFailed { id, .. }
             | TransferEvent::Route { id, .. }
-            | TransferEvent::Compression { id, .. } => *id,
+            | TransferEvent::Compression { id, .. }
+            | TransferEvent::HoldProgress { id, .. } => *id,
         }
     }
 }
@@ -185,4 +211,35 @@ pub enum TransferEvent {
         /// The same leaves as sent on the network (payloads, without frame headers).
         wire_bytes: u64,
     },
+    /// Bytes that went through the hold store, for Transfer details. Outgoing: file
+    /// bytes the server has stored, of the files that have a hold (durable: what the
+    /// server confirmed). Incoming: file bytes fetched from the hold store and verified
+    /// since the transfer was started or loaded in this process, of the transfer's
+    /// total. Sent when changed, with progress.
+    HoldProgress {
+        /// The send.
+        id: TransferId,
+        /// Bytes through the hold store so far.
+        done: u64,
+        /// Bytes of the files concerned.
+        total: u64,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hours_left_round_up_and_stop_at_zero() {
+        assert_eq!(held_hours_left(86_400, 0), 24);
+        assert_eq!(held_hours_left(86_400, 1), 24);
+        assert_eq!(held_hours_left(3_601, 0), 2);
+        assert_eq!(held_hours_left(3_600, 0), 1);
+        assert_eq!(held_hours_left(1, 0), 1);
+        assert_eq!(held_hours_left(0, 0), 0);
+        assert_eq!(held_hours_left(0, 50), 0);
+        assert!(TransferState::Expired.is_terminal());
+        assert!(!TransferState::Held { expires_at: 5 }.is_terminal());
+    }
 }

@@ -1,0 +1,158 @@
+import 'dart:async';
+
+import 'engine_backend.dart';
+import 'engine_store.dart';
+import 'models.dart';
+
+/// Identity: username checks, registration, login, reset.
+class IdentityRepository {
+  IdentityRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  Identity get current => _store.state.identity;
+
+  Stream<Identity> watch() => _store.watch().map((s) => s.identity).distinct();
+
+  /// Instant local check while typing (SPEC §5 rules).
+  UsernameCheck validate(String input) => _backend.validateUsername(input);
+
+  /// Registers [username]; one unlock prompt. Throws [EngineError] with
+  /// `usernameTaken`, `unlockCancelled`, `keyInvalidated`, ….
+  Future<Identity> register(String username) => _backend.register(username);
+
+  Future<void> login() => _backend.login();
+
+  /// "Reset this device": forgets the keys and contacts (history stays).
+  Future<Identity> reset() => _backend.wipeIdentity();
+}
+
+/// Contacts, saved devices, and invites.
+class ContactsRepository {
+  ContactsRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  ContactsState get current => _store.state.contacts;
+
+  Stream<ContactsState> watch() =>
+      _store.watch().map((s) => s.contacts).distinct();
+
+  Future<ContactsState> refresh() => _backend.refreshContacts();
+
+  Future<AddContactResult> add(String username) =>
+      _backend.addContact(username);
+
+  Future<void> remove(String username) => _backend.removeContact(username);
+
+  Future<void> setMyDevice(String username, {required bool mine}) =>
+      _backend.setMyDevice(username, mine: mine);
+
+  Future<Invite> createInvite() => _backend.createInvite();
+
+  Future<List<InviteSummary>> invites() => _backend.invites();
+
+  Future<void> cancelInvite(String id) => _backend.cancelInvite(id);
+
+  /// Who an invite link (or bare token) connects to; uses nothing up.
+  Future<InvitePreview> previewInvite(String link) =>
+      _backend.previewInvite(link);
+
+  Future<Contact> acceptInvite(String link) => _backend.acceptInvite(link);
+}
+
+/// Sends, their state, history, and Transfer details.
+class TransfersRepository {
+  TransfersRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  /// Every send (running and history), oldest first.
+  List<Transfer> get current => _store.state.transfers;
+
+  Stream<List<Transfer>> watch() =>
+      _store.watch().map((s) => s.transfers).distinct();
+
+  /// One send as it changes (null once deleted).
+  Stream<Transfer?> watchOne(String id) =>
+      _store.watch().map((s) => s.transfer(id)).distinct();
+
+  /// The conversation with [username], oldest first.
+  Stream<List<Transfer>> watchConversation(String username) =>
+      _store.watch().map((s) => s.withPeer(username)).distinct(_sameList);
+
+  /// Sends [paths] (and an optional note, ≤ 500 characters) to [peer].
+  /// Returns the transfer id; progress arrives through [watch].
+  Future<String> send(String peer, List<String> paths, {String? note}) =>
+      _backend.send(peer, paths, note: note);
+
+  /// "Send now" for an incoming send waiting on mobile data.
+  Future<void> accept(String id) => _backend.accept(id);
+
+  Future<void> decline(String id) => _backend.decline(id);
+  Future<void> pause(String id) => _backend.pause(id);
+  Future<void> resume(String id) => _backend.resume(id);
+  Future<void> cancel(String id) => _backend.cancel(id);
+
+  /// Try to reach the other device now.
+  Future<void> retry(String id) => _backend.retry(id);
+
+  /// "Send again"; returns the new transfer id.
+  Future<String> sendAgain(String id) => _backend.sendAgain(id);
+  Future<void> pauseAll() => _backend.pauseAll();
+  Future<void> resumeAll() => _backend.resumeAll();
+
+  Future<TransferDetails> details(String id) => _backend.transferDetails(id);
+
+  /// Deletes finished sends from the history; returns how many.
+  Future<int> deleteHistory(List<String> ids) => _backend.deleteHistory(ids);
+
+  static bool _sameList(List<Transfer> a, List<Transfer> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// Engine lifetime and platform hints: start/attach, connection state,
+/// notices, network changes, shutdown.
+class EngineLifecycle {
+  EngineLifecycle(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  bool get reattached => _backend.reattached;
+  bool get insecureSoftwareKeys => _backend.insecureSoftwareKeys;
+
+  /// Loads the first snapshot and follows the event stream.
+  Future<void> attach() => _store.start();
+
+  bool get ready => _store.ready;
+
+  LinkInfo get link => _store.state.link;
+
+  Stream<LinkInfo> watchLink() => _store.watch().map((s) => s.link).distinct();
+
+  /// Online/offline, key change, identity invalidated.
+  Stream<EngineNotice> get notices => _store.notices;
+
+  /// After the app returns to the foreground.
+  Future<void> resync() => _store.resync();
+
+  /// Connectivity changed (platform callback).
+  Future<void> networkChanged() => _backend.networkChanged();
+
+  /// Metered (mobile data) or not. The flag is read back from the engine.
+  Future<void> setMetered(bool metered) async {
+    await _backend.setMetered(metered);
+    await _store.resync();
+  }
+
+  Future<void> shutdown() => _backend.shutdown();
+}

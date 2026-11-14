@@ -190,6 +190,11 @@ async fn run_stream(s: &Arc<Shared>, mut stream: super::client::EventStream) -> 
                     if let Some(h) = s.hooks() {
                         h.connected();
                     }
+                    // Hold events are not replayed either: the engine re-reads its
+                    // holds and continues what waited for the server.
+                    if let Some(engine) = s.engine() {
+                        engine.link_connected();
+                    }
                     // The server may have restarted (presence is in memory there).
                     s.republish.notify_one();
                 }
@@ -241,6 +246,10 @@ async fn on_event(s: &Arc<Shared>, ev: ServerEvent) {
                     device_key,
                 });
             }
+            // Sends waiting for this contact go to the hold store now.
+            if let Some(engine) = s.engine() {
+                engine.peer_presence(&device_key, false);
+            }
         }
         ServerEvent::ContactConnected { contact } => {
             // Errors (key change, invalid certificate) are reported by `take_contact`.
@@ -272,6 +281,9 @@ async fn on_event(s: &Arc<Shared>, ev: ServerEvent) {
         | ServerEvent::HoldExpired { .. }) => {
             if let Some(h) = s.hooks() {
                 h.hold_event(&ev);
+            }
+            if let Some(engine) = s.engine() {
+                engine.hold_event(&ev);
             }
         }
         ServerEvent::Unknown => {}

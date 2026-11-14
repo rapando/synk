@@ -45,7 +45,7 @@ use synk_proto::Hash;
 use synk_proto::chunking::{CV_LEN, IndexSet, LEAF_LOG2_V1, LeafLayout};
 use synk_proto::codec::from_cbor;
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{HoldId, TransferId};
 use synk_proto::peer::{
     Accept, Cancel, CancelAck, CancelReason, ControlMessage, Decline, Defer, DeferReason,
     Delivered, Disposition, Encoding, ErrorCode, FileProgress, FrameHeader, FrameKind, LaneRequest,
@@ -57,11 +57,13 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use super::compress::{LeafDecoder, max_wire_len};
+use super::hold::{self, HoldAttach};
+use super::hold_recv::{self, Source};
 use super::policy::{Plan, Policy, Sample};
 use super::send::verified_bytes;
 use super::session::{self, Session};
 use super::{AcceptDecision, Checkpointing, Inner, TransferError, lock};
-use crate::events::{Direction, FileSummary, PauseReason, TransferEvent, TransferState};
+use crate::events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
 use crate::files::{self, WriteQuota};
 use crate::names::{sanitize, unique_name};
 use crate::net::{Conn, PathSample, RecvHalf};
@@ -104,6 +106,19 @@ pub(crate) enum InMsg {
     DialFailed(ErrorCode),
     /// The engine shuts down: checkpoint, then answer.
     Shutdown(oneshot::Sender<()>),
+    /// A verified, opened hold of one of this transfer's files is on the server.
+    Hold(Box<HoldAttach>),
+    /// The server link (re)connected: the hold store can be reached again.
+    LinkUp,
+    /// The server answered (or refused for good) the confirmation of a saved file's
+    /// hold; `None`: it could not be reached.
+    HoldConfirmed {
+        file: u32,
+        hold_id: HoldId,
+        accepted: Option<bool>,
+    },
+    /// The confirmations that were under way are through.
+    ConfirmDone,
 }
 
 /// Live state of one incoming transfer.
@@ -197,6 +212,17 @@ pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, offer: Offer) {
         }
         return;
     }
+    if inner.hold.as_ref().and_then(|rt| rt.ended(&id)) == Some(true) {
+        // Every file of this send was saved here and the hold store took the
+        // confirmation in the sender's place (PROTOCOL §4.4 "Held route, receiver"), so
+        // this device has forgotten the transfer while the sender may not have heard
+        // yet. Nothing is fetched again: the sender is told.
+        s.send(ControlMessage::Delivered(Delivered {
+            transfer_id: id,
+            files: (0..offer.files.len() as u32).collect(),
+        }));
+        return;
+    }
     let total = match validate(&offer) {
         Ok(total) => total,
         Err(code) => return decline(code),
@@ -228,9 +254,70 @@ pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, offer: Offer) {
         names: Vec::new(),
         deferred: None,
     };
+    if let Some(rt) = &inner.hold {
+        // Holds of this send that were seen before the send itself was known.
+        for attach in rt.take_pending(&id, &s.peer) {
+            t.send(InMsg::Hold(Box::new(attach)));
+        }
+    }
     let mut task = Task::new(inner.clone(), t, rx, record);
     task.bind(s);
     inner.spawn(async move { task.run(Start::Offer(decision)).await });
+}
+
+/// A send this device learns of from the hold store alone (the sender is not
+/// connected): `offer` was put together from the sealed headers of all its files, each
+/// verified against the sender's certificate. It is checked and decided exactly like an
+/// offer on a connection; `false` when it is refused.
+pub(crate) fn on_held(
+    inner: &Arc<Inner>,
+    peer: DeviceKey,
+    offer: Offer,
+    attaches: Vec<HoldAttach>,
+) -> bool {
+    let id = offer.transfer_id;
+    if inner.outgoing(&id).is_some()
+        || inner.incoming(&id).is_some()
+        || inner.tombstone(&id).is_some()
+    {
+        return false;
+    }
+    let Ok(total) = validate(&offer) else {
+        return false;
+    };
+    let mut decision = inner.cfg.accept_policy.decide(&peer, &offer);
+    if decision == AcceptDecision::Accept {
+        let free = files::available_space(&inner.cfg.save_dir).unwrap_or(0);
+        if free < total {
+            decision = AcceptDecision::Defer(DeferReason::LowStorage);
+        }
+    }
+    if let AcceptDecision::Decline(_) = decision {
+        return false;
+    }
+    let (tx, rx) = mpsc::unbounded_channel();
+    let t = Arc::new(IncomingTransfer {
+        id,
+        peer,
+        tx,
+        session: Mutex::new(None),
+        wants: AtomicBool::new(false),
+    });
+    lock(&inner.incoming).insert(id, t.clone());
+    inner.emit(added_event(id, peer, &offer, &[]));
+    for attach in attaches {
+        t.send(InMsg::Hold(Box::new(attach)));
+    }
+    let record = IncomingRecord {
+        offer,
+        peer,
+        save_dir: inner.cfg.save_dir.clone(),
+        names: Vec::new(),
+        deferred: None,
+    };
+    let mut task = Task::new(inner.clone(), t, rx, record);
+    inner.spawn(async move { task.run(Start::Held(decision)).await });
+    true
 }
 
 /// Continues a stored incoming transfer after a restart (PROTOCOL §6 "Recovery").
@@ -287,8 +374,19 @@ fn remove_parts(dir: &Path, names: &[String]) {
 enum Start {
     /// A new offer and what the policy decided.
     Offer(AcceptDecision),
+    /// A send found in the hold store (no connection to its sender) and what the policy
+    /// decided.
+    Held(AcceptDecision),
     /// A transfer found in the store, with its last state if it has one.
     Stored(Option<IncomingState>),
+}
+
+/// How the next bytes can be fetched.
+enum Via {
+    /// A connection to the sender.
+    Session(Arc<Session>),
+    /// The hold store.
+    Hold,
 }
 
 /// How an incoming transfer's task ends.
@@ -387,6 +485,13 @@ struct Task {
     last_ack: Option<ResumeAck>,
     /// The sender reported a retryable error for this transfer.
     peer_error: Option<ErrorCode>,
+    /// Holds this transfer can fetch files from, by file. In memory only: after a
+    /// restart the manager finds and opens them again.
+    holds: HashMap<u32, Arc<Source>>,
+    /// Holds that arrived before the offer was accepted.
+    early_holds: Vec<HoldAttach>,
+    /// Confirmations of saved files to the hold store are under way.
+    confirming: bool,
 }
 
 impl Task {
@@ -408,6 +513,9 @@ impl Task {
             acked: HashSet::new(),
             last_ack: None,
             peer_error: None,
+            holds: HashMap::new(),
+            early_holds: Vec::new(),
+            confirming: false,
         }
     }
 
@@ -491,8 +599,18 @@ impl Task {
         }
         match end {
             End::Gone => {}
-            End::Complete => self.inner.forget(id).await,
-            End::Stopped { state, tombstone } => self.stop(state, tombstone).await,
+            End::Complete => {
+                let saved = self
+                    .sh
+                    .as_ref()
+                    .is_some_and(|sh| sh.first_failure().is_none());
+                hold::note_ended(&self.inner, id, saved).await;
+                self.inner.forget(id).await;
+            }
+            End::Stopped { state, tombstone } => {
+                hold::note_ended(&self.inner, id, false).await;
+                self.stop(state, tombstone).await;
+            }
         }
     }
 
@@ -540,7 +658,10 @@ impl Task {
 
     async fn drive(&mut self, start: Start) -> End {
         let fresh = match start {
-            Start::Offer(decision) => {
+            Start::Offer(decision) | Start::Held(decision) => {
+                // A send found in the hold store states what it has when its sender
+                // connects (`Resume`); one offered on a connection just accepts.
+                let offered = matches!(start, Start::Offer(_));
                 if let AcceptDecision::Defer(reason) = decision {
                     self.record.deferred = Some(reason);
                     let (id, record) = (self.id(), self.record.clone());
@@ -558,7 +679,7 @@ impl Task {
                 if let Some(end) = self.accept().await {
                     return end;
                 }
-                true
+                offered
             }
             Start::Stored(state) => {
                 if self.record.accepted() {
@@ -783,6 +904,23 @@ impl Task {
                 Flow::Wake
             }
             InMsg::UserAccept => Flow::Ignore,
+            InMsg::Hold(attach) => {
+                self.attach_hold(*attach).await;
+                Flow::Wake
+            }
+            InMsg::LinkUp => Flow::Wake,
+            InMsg::HoldConfirmed {
+                file,
+                hold_id,
+                accepted,
+            } => {
+                self.on_confirmed(file, hold_id, accepted).await;
+                Flow::Wake
+            }
+            InMsg::ConfirmDone => {
+                self.confirming = false;
+                Flow::Ignore
+            }
             InMsg::Shutdown(done) => {
                 if let Some(sh) = self.sh.clone() {
                     let _ = persist(&self.inner, &self.t, &sh, true).await;
@@ -833,20 +971,25 @@ impl Task {
         None
     }
 
-    /// Waits for a session with the peer. `Ok(None)` when every file got saved while
-    /// waiting (complete files are saved without a connection) or the user paused.
-    async fn wait_session(&mut self, sh: &Arc<Shared>) -> Result<Option<Arc<Session>>, End> {
+    /// Waits for a way to fetch what is missing: a session with the peer, or a hold of
+    /// an unfinished file. A session is preferred; without one the hold store is used
+    /// while the peer is still being dialled. `Ok(None)` when every file got saved
+    /// while waiting (complete files are saved without a connection) or the user paused.
+    async fn wait_route(&mut self, sh: &Arc<Shared>) -> Result<Option<Via>, End> {
         self.set_wants(true);
         if let Some(s) = self.open_session() {
-            return Ok(Some(s));
+            return Ok(Some(Via::Session(s)));
         }
         if let Some(s) = session::live_session(&self.inner, &self.t.peer)
             && self.bind(&s)
         {
-            return Ok(Some(s));
+            return Ok(Some(Via::Session(s)));
+        }
+        session::want_session(&self.inner, self.t.peer);
+        if !self.hold_sources(sh).is_empty() {
+            return Ok(Some(Via::Hold));
         }
         self.set_state(TransferState::Paused(PauseReason::Offline));
-        session::want_session(&self.inner, self.t.peer);
         loop {
             tokio::select! {
                 msg = self.rx.recv() => {
@@ -860,7 +1003,10 @@ impl Task {
                         return Ok(None);
                     }
                     if let Some(s) = self.open_session() {
-                        return Ok(Some(s));
+                        return Ok(Some(Via::Session(s)));
+                    }
+                    if !self.hold_sources(sh).is_empty() {
+                        return Ok(Some(Via::Hold));
                     }
                     session::want_session(&self.inner, self.t.peer);
                 }
@@ -871,6 +1017,169 @@ impl Task {
                 }
             }
         }
+    }
+
+    /// The holds unfinished files can be fetched from right now.
+    fn hold_sources(&self, sh: &Shared) -> HashMap<u32, Arc<Source>> {
+        if self.inner.hold.is_none() || self.holds.is_empty() {
+            return HashMap::new();
+        }
+        let s = lock(&sh.sched);
+        self.holds
+            .iter()
+            .filter(|(fi, _)| {
+                let i = **fi as usize;
+                s.files
+                    .get(i)
+                    .is_some_and(|f| !f.settled() && !f.finalizing)
+                    && (!sh.files[i].needs_manifest() || sh.files[i].manifest().is_some())
+            })
+            .map(|(fi, source)| (*fi, source.clone()))
+            .collect()
+    }
+
+    /// Takes a hold the manager verified and opened for one of this transfer's files:
+    /// it must describe exactly the offered file. Its manifest (already checked against
+    /// the root) is stored if the file has none yet; the hold is remembered so that its
+    /// delivery is confirmed to the server once the file is saved.
+    async fn attach_hold(&mut self, a: HoldAttach) {
+        let fi = a.file_index as usize;
+        let matches = self.record.offer.files.get(fi).is_some_and(|f| {
+            f.root == a.entry.root && f.size == a.entry.size && f.leaf_log2 == a.entry.leaf_log2
+        });
+        if !matches {
+            if let Some(rt) = &self.inner.hold {
+                rt.reject(&[a.hold_id]);
+            }
+            return;
+        }
+        let Some(sh) = self.sh.clone() else {
+            // Not accepted yet (deferred): kept for when it is.
+            self.early_holds.push(a);
+            return;
+        };
+        let settled = lock(&sh.sched).files[fi].settled();
+        if !settled && sh.files[fi].needs_manifest() && sh.files[fi].manifest().is_none() {
+            let (id, index, cvs) = (self.id(), a.file_index, a.manifest);
+            let stored = self
+                .inner
+                .store_op(move |s| {
+                    s.save_manifest(id, index, &cvs)?;
+                    s.manifest(id, index)
+                })
+                .await;
+            if let Ok(m) = stored {
+                *lock(&sh.files[fi].manifest) = m;
+            }
+        }
+        {
+            let mut s = lock(&sh.sched);
+            let f = &mut s.files[fi];
+            if f.hold != Some(a.hold_id) {
+                f.hold = Some(a.hold_id);
+                f.hold_confirmed = false;
+                s.changed = true;
+            }
+        }
+        self.holds.insert(
+            a.file_index,
+            Arc::new(Source {
+                hold_id: a.hold_id,
+                cipher: a.key.cipher(),
+            }),
+        );
+    }
+
+    /// Stops using the hold store for this transfer's unfinished files (what it served
+    /// did not verify, or the holds are gone). The transfer waits for its sender.
+    fn drop_holds(&mut self, sh: &Shared, distrust: bool) {
+        let ids: Vec<HoldId> = self.holds.values().map(|h| h.hold_id).collect();
+        self.holds.clear();
+        if let Some(rt) = &self.inner.hold {
+            rt.reject(&ids);
+        }
+        let mut s = lock(&sh.sched);
+        if distrust {
+            // The sender gets a fresh count of attempts per leaf.
+            s.attempts.clear();
+        }
+        for f in s.files.iter_mut() {
+            if f.saved.is_none() && f.hold.is_some() {
+                f.hold = None;
+                f.hold_confirmed = false;
+            }
+        }
+        s.changed = true;
+    }
+
+    /// Tells the hold store about saved files it has a copy of (`POST delivered`, which
+    /// deletes the copy and tells the sender), in the background; the answers come back
+    /// as messages. Repeated until each is answered (PROTOCOL §7.3).
+    fn confirm_holds(&mut self, sh: &Shared) {
+        let Some(rt) = self.inner.hold.clone() else {
+            return;
+        };
+        if self.confirming {
+            return;
+        }
+        let todo: Vec<(u32, HoldId)> = lock(&sh.sched)
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.saved.is_some() && !f.hold_confirmed)
+            .filter_map(|(i, f)| f.hold.map(|h| (i as u32, h)))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        self.confirming = true;
+        let t = self.t.clone();
+        self.inner.spawn(async move {
+            for (file, hold_id) in todo {
+                let accepted = match rt.service.delivered(hold_id).await {
+                    Ok(()) => Some(true),
+                    Err(e) if e.is_transient() => None,
+                    // Expired, cancelled, or unknown: the server will never take it.
+                    Err(_) => Some(false),
+                };
+                t.send(InMsg::HoldConfirmed {
+                    file,
+                    hold_id,
+                    accepted,
+                });
+                if accepted.is_none() {
+                    break;
+                }
+            }
+            t.send(InMsg::ConfirmDone);
+        });
+    }
+
+    async fn on_confirmed(&mut self, file: u32, hold_id: HoldId, accepted: Option<bool>) {
+        let (Some(sh), Some(accepted)) = (self.sh.clone(), accepted) else {
+            return;
+        };
+        {
+            let mut s = lock(&sh.sched);
+            let Some(f) = s.files.get_mut(file as usize) else {
+                return;
+            };
+            if f.hold != Some(hold_id) {
+                return;
+            }
+            if accepted {
+                f.hold_confirmed = true;
+            } else {
+                // The sender must hear of the delivery from this device instead.
+                f.hold = None;
+            }
+            s.changed = true;
+        }
+        if accepted {
+            // The server tells the sender (`HoldDelivered`): no `DeliveredAck` needed.
+            self.acked.insert(file);
+        }
+        let _ = persist(&self.inner, &self.t, &sh, false).await;
     }
 
     /// Waits `delay` before a retry; returns early when something changed that makes
@@ -900,12 +1209,18 @@ impl Task {
         }
     }
 
-    /// The accepted transfer: connect, agree where to continue, pull; repeat after
-    /// every interruption until all files are saved.
+    /// The accepted transfer: find a route (a connection to the sender, or the hold
+    /// store), agree where to continue, pull; repeat after every interruption until
+    /// all files are saved.
     async fn transfer(&mut self, mut fresh: bool) -> End {
         let Some(sh) = self.sh.clone() else {
             return stopped(TransferState::Failed(ErrorCode::Internal));
         };
+        for attach in std::mem::take(&mut self.early_holds) {
+            self.attach_hold(attach).await;
+        }
+        // After a restart: files confirmed to the hold store need no `DeliveredAck`.
+        self.acked.extend(sh.hold_confirmed_files());
         let retry = self.inner.cfg.retry;
         let mut delay = retry.error_min;
         loop {
@@ -918,41 +1233,80 @@ impl Task {
                 }
                 continue;
             }
-            let s = match self.wait_session(&sh).await {
-                Ok(Some(s)) => s,
+            self.confirm_holds(&sh);
+            let via = match self.wait_route(&sh).await {
+                Ok(Some(via)) => via,
                 Ok(None) => continue,
                 Err(end) => return end,
             };
-            if std::mem::take(&mut fresh) {
-                // The sender has nothing to check yet: no `Resume` round trip.
-                s.send(ControlMessage::Accept(Accept {
-                    transfer_id: self.id(),
-                }));
-            } else {
-                match self.resume(&sh, &s).await {
-                    Handshake::Go => {}
-                    Handshake::Again => continue,
-                    Handshake::Retry => {
-                        if let Some(end) = self.wait_retry(delay).await {
-                            return end;
-                        }
-                        delay = (delay * 2).min(retry.error_max);
-                        continue;
-                    }
-                    Handshake::End(end) => return end,
-                }
-            }
-            if sh.all_done() {
-                break;
-            }
-            self.set_state(TransferState::Receiving);
-            // Whatever the sender reported before this handshake is settled by it.
-            self.peer_error = None;
             let started = Instant::now();
-            match self.pull(&sh, &s).await {
+            let from_hold = matches!(via, Via::Hold);
+            let pulled = match via {
+                Via::Session(s) => {
+                    if std::mem::take(&mut fresh) {
+                        // The sender has nothing to check yet: no `Resume` round trip.
+                        s.send(ControlMessage::Accept(Accept {
+                            transfer_id: self.id(),
+                        }));
+                    } else {
+                        match self.resume(&sh, &s).await {
+                            Handshake::Go => {}
+                            Handshake::Again => continue,
+                            Handshake::Retry => {
+                                if let Some(end) = self.wait_retry(delay).await {
+                                    return end;
+                                }
+                                delay = (delay * 2).min(retry.error_max);
+                                continue;
+                            }
+                            Handshake::End(end) => return end,
+                        }
+                    }
+                    if sh.all_done() {
+                        break;
+                    }
+                    self.set_state(TransferState::Receiving);
+                    // Whatever the sender reported before this handshake is settled by it.
+                    self.peer_error = None;
+                    self.pull(&sh, &s).await
+                }
+                Via::Hold => {
+                    // A send found in the hold store is known to its sender as offered:
+                    // when it connects, this device states what it has.
+                    fresh = false;
+                    self.inner.emit(TransferEvent::Route {
+                        id: self.id(),
+                        route: Route::Held,
+                    });
+                    self.set_state(TransferState::Receiving);
+                    self.hold_pull(&sh).await
+                }
+            };
+            match pulled {
                 PullEnd::Complete => break,
                 PullEnd::Again => {}
                 PullEnd::End(end) => return end,
+                PullEnd::Error(TransferError::HoldExpired) => {
+                    // The server dropped its copy. With the sender connected the rest
+                    // comes direct; without it nothing more can come (the sender's side
+                    // ends Expired too): a clean stop, partial data removed.
+                    if self.open_session().is_none() {
+                        return stopped(TransferState::Expired);
+                    }
+                    self.drop_holds(&sh, false);
+                }
+                PullEnd::Error(TransferError::HoldGone) => {
+                    // Cancelled by the sender (it went direct, or cancelled the send:
+                    // then its `Cancel` follows on the next connection).
+                    self.drop_holds(&sh, false);
+                }
+                PullEnd::Error(TransferError::Verification) if from_hold => {
+                    // What the server stores does not open or does not match the
+                    // signed manifest: it is never written as verified, and the server
+                    // is not asked again. The sender still has the file.
+                    tracing::warn!("held data failed verification; waiting for the sender");
+                    self.drop_holds(&sh, true);
+                }
                 PullEnd::Error(e) => {
                     let state = e.state();
                     if state.is_terminal() {
@@ -977,6 +1331,138 @@ impl Task {
             }
         }
         self.saved(&sh).await
+    }
+
+    /// One pull from the hold store: recover what the disk holds, then fetch the
+    /// missing leaves of every file that has a hold with ranged downloads, open and
+    /// verify each leaf, and checkpoint exactly like a pull on a connection (the same
+    /// schedule, reservation, and finisher). Ends when those files are saved, when the
+    /// sender connects (the rest then comes direct), or when something interrupts.
+    async fn hold_pull(&mut self, sh: &Arc<Shared>) -> PullEnd {
+        let Some(rt) = self.inner.hold.clone() else {
+            return PullEnd::Again;
+        };
+        let inner = self.inner.clone();
+        let t = self.t.clone();
+        let setup = async {
+            recover_files(&inner, sh).await?;
+            persist(&inner, &t, sh, false).await
+        };
+        let ready = tokio::select! {
+            r = setup => r,
+            end = self.until_hold_interrupted() => return end,
+        };
+        if let Err(e) = ready {
+            return PullEnd::Error(e);
+        }
+        let sources = self.hold_sources(sh);
+        if sources.is_empty() {
+            // Recovery found the files complete, or their manifests unusable.
+            sh.queue_complete();
+            if !sh.busy() && !sh.all_done() {
+                // Nothing the hold store can add: wait for the sender.
+                self.holds.clear();
+            }
+            return PullEnd::Again;
+        }
+        let plan = Plan {
+            lanes: rt.tuning.download_concurrency.max(1),
+            leaves_per_request: rt.tuning.download_leaves.clamp(1, 16) as u64,
+            depth: 1,
+        };
+        let only: HashSet<u32> = sources.keys().copied().collect();
+        sh.start_pull(plan, Some(&only));
+        let sources = Arc::new(sources);
+        let mut workers = JoinSet::new();
+        let mut running: HashSet<usize> = HashSet::new();
+        let mut ticker = tokio::time::interval(sh.cfg.interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticker.reset();
+        let end = loop {
+            for i in 0..sh.lanes_wanted() {
+                if running.insert(i) {
+                    workers.spawn(hold_recv::worker(
+                        inner.clone(),
+                        rt.clone(),
+                        sh.clone(),
+                        sources.clone(),
+                        i,
+                    ));
+                }
+            }
+            if sh.all_done() {
+                break PullEnd::Complete;
+            }
+            if let Some(e) = sh.take_error() {
+                break PullEnd::Error(e);
+            }
+            if workers.is_empty() && !sh.busy() {
+                // The files with a hold are through; the others need the sender.
+                break PullEnd::Again;
+            }
+            self.confirm_holds(sh);
+            tokio::select! {
+                Some(joined) = workers.join_next(), if !workers.is_empty() => match joined {
+                    Ok(Ok(i)) => {
+                        running.remove(&i);
+                    }
+                    Ok(Err(e)) => break PullEnd::Error(e),
+                    Err(e) => break PullEnd::Error(join_error(e)),
+                },
+                _ = ticker.tick() => {
+                    if let Err(e) = persist(&inner, &t, sh, false).await {
+                        break PullEnd::Error(e);
+                    }
+                }
+                () = sh.maint.notified() => {
+                    if sh.wants_persist()
+                        && let Err(e) = persist(&inner, &t, sh, false).await
+                    {
+                        break PullEnd::Error(e);
+                    }
+                }
+                msg = self.rx.recv() => {
+                    let Some(msg) = msg else {
+                        break PullEnd::End(End::Gone);
+                    };
+                    match self.on_msg(msg).await {
+                        Flow::End(end) => break PullEnd::End(end),
+                        Flow::Wake => {
+                            // The sender is here: the rest comes direct.
+                            if self.paused || self.open_session().is_some() {
+                                break PullEnd::Again;
+                            }
+                        }
+                        Flow::Ignore => {}
+                    }
+                }
+            }
+        };
+        workers.shutdown().await;
+        sh.end_pull();
+        let last = persist(&inner, &t, sh, true).await;
+        match (end, last) {
+            (PullEnd::Complete, Err(e)) => PullEnd::Error(e),
+            (end, _) => end,
+        }
+    }
+
+    /// Handles messages until one stops a pull from the hold store.
+    async fn until_hold_interrupted(&mut self) -> PullEnd {
+        loop {
+            let Some(msg) = self.rx.recv().await else {
+                return PullEnd::End(End::Gone);
+            };
+            match self.on_msg(msg).await {
+                Flow::End(end) => return PullEnd::End(end),
+                Flow::Wake => {
+                    if self.paused || self.open_session().is_some() {
+                        return PullEnd::Again;
+                    }
+                }
+                Flow::Ignore => {}
+            }
+        }
     }
 
     /// The resume handshake: make the verified sets durable, state them, wait for the
@@ -1168,7 +1654,7 @@ impl Task {
         if let Err(e) = ready {
             return PullEnd::Error(e);
         }
-        sh.start_pull(plan);
+        sh.start_pull(plan, None);
         #[cfg(test)]
         lock(&inner.cfg.hooks.plans).push(plan);
         // Lanes by index: lane `i` runs while `i` < the plan's lane count.
@@ -1269,6 +1755,9 @@ impl Task {
         // The session the outstanding files were last announced on.
         let mut told: Option<Arc<Session>> = None;
         loop {
+            // Files the hold store has a copy of are confirmed there; its answer stands
+            // for the sender's acknowledgement.
+            self.confirm_holds(sh);
             let unacked: Vec<u32> = saved
                 .iter()
                 .copied()
@@ -1422,9 +1911,9 @@ fn union(a: &IndexSet, b: &IndexSet) -> IndexSet {
 
 /// One file being pulled.
 #[derive(Debug)]
-struct PullFile {
+pub(super) struct PullFile {
     name: String,
-    layout: LeafLayout,
+    pub(super) layout: LeafLayout,
     root: Hash,
     /// Stored manifest, verified against the root (files of at least two leaves).
     manifest: Mutex<Option<Arc<dyn ManifestRead>>>,
@@ -1441,7 +1930,7 @@ impl PullFile {
 }
 
 /// What a lane should do next.
-enum Next {
+pub(super) enum Next {
     Batch(Vec<LeafRange>),
     Wait,
     Done,
@@ -1598,6 +2087,9 @@ struct FileSched {
     failed: Option<ErrorCode>,
     /// Complete and with the finisher (whole-file check and move).
     finalizing: bool,
+    /// A hold of this file on the server, and whether its delivery was confirmed there.
+    hold: Option<HoldId>,
+    hold_confirmed: bool,
 }
 
 impl FileSched {
@@ -1624,6 +2116,8 @@ struct Sched {
     /// Raw bytes of leaves verified (this process), and their bytes on the wire.
     raw_total: u64,
     wire_total: u64,
+    /// Of `raw_total`, what came from the hold store.
+    held_total: u64,
     files: Vec<FileSched>,
     /// Partial files written since the last `fdatasync`.
     touched: HashSet<u32>,
@@ -1659,6 +2153,8 @@ impl Sched {
                     saving_as: f.saving_as.clone(),
                     saved: f.saved.clone(),
                     failed: f.failed,
+                    hold: f.hold,
+                    hold_confirmed: f.hold_confirmed,
                 })
                 .collect(),
             paused: self.paused,
@@ -1684,19 +2180,21 @@ struct Durable {
     last_message: Option<Instant>,
     /// Raw and wire bytes last reported in a `Compression` event.
     wire_reported: (u64, u64),
+    /// Bytes last reported in a `HoldProgress` event.
+    held_reported: u64,
 }
 
 /// State of one accepted transfer, shared by its task, lanes, and finisher.
 #[derive(Debug)]
-struct Shared {
-    id: TransferId,
+pub(super) struct Shared {
+    pub(super) id: TransferId,
     dir: PathBuf,
-    files: Vec<PullFile>,
+    pub(super) files: Vec<PullFile>,
     total: u64,
     cfg: Checkpointing,
     sched: Mutex<Sched>,
     /// Wakes lanes: new requests are ready, or nothing is left.
-    work: Notify,
+    pub(super) work: Notify,
     /// Wakes the task: reserve, checkpoint, a file was saved, an error.
     maint: Notify,
     /// Open partial files, by file index (closed when the file completes).
@@ -1745,6 +2243,8 @@ impl Shared {
                 saved: st.saved,
                 failed: st.failed,
                 finalizing: false,
+                hold: st.hold,
+                hold_confirmed: st.hold_confirmed,
             });
             pull_files.push(PullFile {
                 name: name.clone(),
@@ -1807,6 +2307,27 @@ impl Shared {
             && s.pending.is_empty()
             && !s.files.iter().any(|f| f.finalizing)
             && !s.files.iter().all(FileSched::settled)
+    }
+
+    /// Something is queued, in flight, or with the finisher.
+    fn busy(&self) -> bool {
+        let s = lock(&self.sched);
+        s.inflight > 0
+            || s.staging > 0
+            || !s.ready.is_empty()
+            || !s.pending.is_empty()
+            || s.files.iter().any(|f| f.finalizing)
+    }
+
+    /// Saved files whose delivery the hold store confirmed.
+    fn hold_confirmed_files(&self) -> Vec<u32> {
+        lock(&self.sched)
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.saved.is_some() && f.hold.is_some() && f.hold_confirmed)
+            .map(|(i, _)| i as u32)
+            .collect()
     }
 
     fn take_error(&self) -> Option<TransferError> {
@@ -1872,8 +2393,9 @@ impl Shared {
 
     /// Builds the leaf queues for a new pull from what is still missing: leaves
     /// already reserved can be requested at once, the rest wait for their window.
-    /// Returns the number of leaves queued.
-    fn start_pull(&self, plan: Plan) -> u64 {
+    /// With `only`, just those files are queued (a pull from the hold store, which has
+    /// some of the files). Returns the number of leaves queued.
+    fn start_pull(&self, plan: Plan, only: Option<&HashSet<u32>>) -> u64 {
         let mut reserved_items = Vec::new();
         let mut other_items = Vec::new();
         let queued;
@@ -1886,6 +2408,9 @@ impl Shared {
                 let n = self.files[i].layout.leaf_count();
                 let missing = f.verified.missing(n);
                 f.missing = missing.iter().map(|r| r.end - r.start).sum();
+                if only.is_some_and(|only| !only.contains(&(i as u32))) {
+                    continue;
+                }
                 for r in overlap(&missing, f.reserved.ranges()).ranges() {
                     reserved_items.push((i as u32, r.clone()));
                 }
@@ -1948,7 +2473,7 @@ impl Shared {
         (s.raw_total, s.inflight)
     }
 
-    fn next(&self, lane: usize) -> Next {
+    pub(super) fn next(&self, lane: usize) -> Next {
         let mut s = lock(&self.sched);
         if lane >= s.plan.lanes.max(1) {
             return Next::Retire;
@@ -1974,7 +2499,7 @@ impl Shared {
         }
     }
 
-    fn batch_done(&self) {
+    pub(super) fn batch_done(&self) {
         {
             let mut s = lock(&self.sched);
             s.inflight = s.inflight.saturating_sub(1);
@@ -1985,7 +2510,7 @@ impl Shared {
 
     /// Records a verified, written leaf (`wire` bytes on the network); hands its file
     /// to the finisher when it was the last missing leaf.
-    fn leaf_ok(&self, fi: u32, index: u64, len: u64, wire: u64) {
+    pub(super) fn leaf_ok(&self, fi: u32, index: u64, len: u64, wire: u64) {
         let (complete, checkpoint) = {
             let mut s = lock(&self.sched);
             let f = &mut s.files[fi as usize];
@@ -2020,8 +2545,21 @@ impl Shared {
         }
     }
 
+    /// Counts `len` bytes of a verified leaf as fetched from the hold store.
+    pub(super) fn leaf_held(&self, len: u64) {
+        lock(&self.sched).held_total += len;
+    }
+
+    /// True while leaf `index` of file `fi` is still wanted (not verified meanwhile).
+    pub(super) fn wants_leaf(&self, fi: u32, index: u64) -> bool {
+        lock(&self.sched)
+            .files
+            .get(fi as usize)
+            .is_some_and(|f| !f.verified.contains(index) && !f.settled())
+    }
+
     /// Counts a failed verification and queues the leaves again, or gives up.
-    fn requeue(&self, fi: u32, leaves: &[u64]) -> Result<(), TransferError> {
+    pub(super) fn requeue(&self, fi: u32, leaves: &[u64]) -> Result<(), TransferError> {
         let mut s = lock(&self.sched);
         for &index in leaves {
             let n = s.attempts.entry((fi, index)).or_insert(0);
@@ -2049,7 +2587,7 @@ impl Shared {
 
     /// Puts back leaves that were requested but will not arrive on their lane (it was
     /// given up), without counting an attempt; they are asked for first.
-    fn requeue_quiet(&self, ranges: Vec<LeafRange>) {
+    pub(super) fn requeue_quiet(&self, ranges: Vec<LeafRange>) {
         {
             let mut s = lock(&self.sched);
             if !s.pulling {
@@ -2115,7 +2653,12 @@ impl Shared {
     }
 
     /// Verifies a leaf and, if good, writes it. Blocking.
-    fn verify_and_write(&self, fi: u32, index: u64, data: &[u8]) -> Result<bool, TransferError> {
+    pub(super) fn verify_and_write(
+        &self,
+        fi: u32,
+        index: u64,
+        data: &[u8],
+    ) -> Result<bool, TransferError> {
         let f = &self.files[fi as usize];
         let manifest = f.manifest();
         let ok = files::leaf_matches(&f.layout, index, data, manifest.as_deref(), &f.root)
@@ -2425,9 +2968,9 @@ async fn persist(
             total: sh.total,
         });
     }
-    let wire = {
+    let (wire, held) = {
         let s = lock(&sh.sched);
-        (s.raw_total, s.wire_total)
+        ((s.raw_total, s.wire_total), s.held_total)
     };
     if wire != durable.wire_reported {
         durable.wire_reported = wire;
@@ -2435,6 +2978,14 @@ async fn persist(
             id: sh.id,
             raw_bytes: wire.0,
             wire_bytes: wire.1,
+        });
+    }
+    if held != durable.held_reported {
+        durable.held_reported = held;
+        inner.emit(TransferEvent::HoldProgress {
+            id: sh.id,
+            done: held,
+            total: sh.total,
         });
     }
     let due = force_message

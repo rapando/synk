@@ -5,7 +5,10 @@
 //!                                    /source.cbor   sender only, written before offer.cbor
 //!                                    /m<i>.cvs      manifest of file i (raw leaf CVs)
 //!                                    /state.cbor    replaced at every checkpoint
+//!                                    /h<i>.sealed   sender: sealed held header of file i
 //! <root>/peers/<hash of device key, hex>.cbor       highest certificate generation seen
+//! <root>/holds/deletes.cbor                         holds still to delete on the server
+//! <root>/holds/ended.log                            incoming transfers that ended (17 bytes each)
 //! ```
 //!
 //! Every file is written by [`FileStore::atomic_write`]: write `<file>.tmp`, fsync it,
@@ -26,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use synk_proto::chunking::CV_LEN;
 use synk_proto::codec::{from_cbor, to_cbor};
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{HoldId, TransferId};
 use synk_proto::peer::{DeferReason, Offer};
 
 use super::{
@@ -115,6 +118,16 @@ struct PeerDoc {
     device_key: DeviceKey,
     generation: u32,
 }
+
+/// `holds/deletes.cbor`.
+#[derive(Serialize, Deserialize)]
+struct HoldDeletesDoc {
+    version: u16,
+    holds: Vec<HoldId>,
+}
+
+/// Bytes of one `holds/ended.log` record: transfer id and a "saved" flag.
+const ENDED_RECORD: usize = 17;
 
 /// Recently used open manifest files, shared by the store and its manifests. Bounded,
 /// so a send with thousands of multi-leaf files never holds thousands of descriptors.
@@ -214,7 +227,7 @@ impl FileStore {
             fault: None,
             handles: Arc::new(HandleCache::default()),
         };
-        for dir in [store.transfers_dir(), store.peers_dir()] {
+        for dir in [store.transfers_dir(), store.peers_dir(), store.holds_dir()] {
             fs::create_dir_all(&dir)
                 .and_then(|()| sync_dir(&dir))
                 .map_err(|e| StoreError::io(&format!("creating {}", dir.display()), &e))?;
@@ -259,6 +272,14 @@ impl FileStore {
 
     fn peers_dir(&self) -> PathBuf {
         self.root.join("peers")
+    }
+
+    fn holds_dir(&self) -> PathBuf {
+        self.root.join("holds")
+    }
+
+    fn sealed_path(&self, id: TransferId, file_index: u32) -> PathBuf {
+        self.transfer_dir(id).join(format!("h{file_index}.sealed"))
     }
 
     fn peer_path(&self, device: &DeviceKey) -> PathBuf {
@@ -552,6 +573,82 @@ impl TransferStore for FileStore {
             },
         )
     }
+
+    fn save_hold_sealed(
+        &self,
+        id: TransferId,
+        file_index: u32,
+        sealed: &[u8],
+    ) -> Result<(), StoreError> {
+        self.existing_dir(id)?;
+        let path = self.sealed_path(id, file_index);
+        self.atomic_write(&path, sealed)
+            .map_err(|e| StoreError::io(&format!("writing {}", path.display()), &e))
+    }
+
+    fn hold_sealed(&self, id: TransferId, file_index: u32) -> Result<Option<Vec<u8>>, StoreError> {
+        let path = self.sealed_path(id, file_index);
+        read_optional(&path).map_err(|e| StoreError::io(&format!("reading {}", path.display()), &e))
+    }
+
+    fn save_hold_deletes(&self, holds: &[HoldId]) -> Result<(), StoreError> {
+        self.write_doc(
+            &self.holds_dir().join("deletes.cbor"),
+            &HoldDeletesDoc {
+                version: FORMAT_VERSION,
+                holds: holds.to_vec(),
+            },
+        )
+    }
+
+    fn hold_deletes(&self) -> Result<Vec<HoldId>, StoreError> {
+        let path = self.holds_dir().join("deletes.cbor");
+        let doc: Option<HoldDeletesDoc> = decode(&path)
+            .map_err(|e| StoreError::io(&format!("reading {}", path.display()), &e))?;
+        Ok(doc.map(|d| d.holds).unwrap_or_default())
+    }
+
+    fn note_ended(&self, id: TransferId, saved: bool) -> Result<(), StoreError> {
+        let path = self.holds_dir().join("ended.log");
+        let mut record = [0u8; ENDED_RECORD];
+        record[..16].copy_from_slice(id.as_bytes());
+        record[16] = u8::from(saved);
+        let append = (|| {
+            let mut file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)?;
+            // A record cut short by a kill is dropped here, so records stay aligned.
+            let len = file.metadata()?.len();
+            let whole = len - len % ENDED_RECORD as u64;
+            if whole != len {
+                file.set_len(whole)?;
+            }
+            file.write_all(&record)?;
+            file.sync_all()?;
+            if len == 0 {
+                sync_dir(&self.holds_dir())?;
+            }
+            Ok(())
+        })();
+        append.map_err(|e: io::Error| StoreError::io(&format!("writing {}", path.display()), &e))
+    }
+
+    fn ended(&self) -> Result<Vec<(TransferId, bool)>, StoreError> {
+        let path = self.holds_dir().join("ended.log");
+        let bytes = read_optional(&path)
+            .map_err(|e| StoreError::io(&format!("reading {}", path.display()), &e))?
+            .unwrap_or_default();
+        Ok(bytes
+            .as_chunks::<ENDED_RECORD>()
+            .0
+            .iter()
+            .filter_map(|r| {
+                let id = TransferId::from_slice(&r[..16]).ok()?;
+                Some((id, r[16] != 0))
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -619,6 +716,8 @@ mod tests {
                 saving_as: None,
                 saved: None,
                 failed: None,
+                hold: None,
+                hold_confirmed: false,
             }],
             paused: false,
             cancel: None,
@@ -653,6 +752,7 @@ mod tests {
                 delivered: false,
                 failed: Some(ErrorCode::SourceChanged),
                 verified: IndexSet::full(2),
+                hold: None,
             }],
             paused: true,
             cancel: Some(CancelRecord {

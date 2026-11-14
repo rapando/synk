@@ -30,6 +30,7 @@
 
 pub mod client;
 pub mod directory;
+mod hold;
 mod tasks;
 
 use std::fmt;
@@ -51,7 +52,8 @@ use synk_proto::username::{Username, UsernameError};
 use tokio::sync::{Notify, mpsc, watch};
 
 pub use client::{
-    ApiCallError, EventFrame, EventStream, HoldRole, RetryPolicy, ServerClient, TlsRoots,
+    ApiCallError, EventFrame, EventStream, HoldDownload, HoldRole, RetryPolicy, ServerClient,
+    TlsRoots,
 };
 pub use directory::ServerDirectory;
 
@@ -197,6 +199,8 @@ pub struct ContactInfo {
     pub online: bool,
     /// Connected, blocked, or removed.
     pub status: ContactStatus,
+    /// Marked as one of the person's own devices ([`ServerLink::set_mine`]).
+    pub mine: bool,
 }
 
 /// Whether a contact can be used.
@@ -625,6 +629,7 @@ impl Shared {
         }
         if let Some(engine) = self.engine() {
             engine.retry_peer(device);
+            engine.peer_presence(device, true);
         }
     }
 
@@ -743,6 +748,8 @@ impl ServerLink {
         let identity = self.shared.keys.identity()?;
         let mut cfg = EngineConfig::new(identity, self.directory(), save_dir);
         cfg.relay_url = self.shared.cfg.relay_url.clone();
+        // The held route for offline receivers (PROTOCOL §7) goes through this link.
+        cfg.hold = Some(Arc::new(hold::LinkHold(self.shared.clone())));
         Ok(cfg)
     }
 
@@ -765,6 +772,10 @@ impl ServerLink {
     /// after restarting the engine (key rotation).
     pub fn attach(&self, engine: EngineControl) {
         *lock(&self.shared.engine) = Some(engine.clone());
+        if self.state() == LinkState::Online {
+            // The event stream was up before the engine: its holds are read now.
+            engine.link_connected();
+        }
         if !self.shared.attached.swap(true, Ordering::SeqCst) {
             tokio::spawn(tasks::presence_loop(self.shared.clone()));
         } else {
@@ -1037,6 +1048,26 @@ impl ServerLink {
         Ok(())
     }
 
+    /// Marks (or unmarks) the pinned contact `username` as one of the person's own
+    /// devices ("my devices", SPEC §5). A local flag: stored with the pin (durably,
+    /// before it is used), never sent to the server, and forgotten with the pin when the
+    /// contact is removed.
+    pub async fn set_mine(&self, username: &str, mine: bool) -> Result<(), LinkError> {
+        let name = Username::parse(username)?;
+        let changed = self
+            .shared
+            .update_pins(|st| st.set_mine(&name, mine))
+            .await?;
+        match changed {
+            None => Err(LinkError::NotAContact(name.to_string())),
+            Some(true) => {
+                self.shared.emit(LinkEvent::ContactsChanged);
+                Ok(())
+            }
+            Some(false) => Ok(()),
+        }
+    }
+
     /// The contact list as last known (pins plus the server's last answer).
     pub fn contacts(&self) -> ContactsView {
         lock(&self.shared.dir).view()
@@ -1303,6 +1334,76 @@ mod tests {
             task.await.expect("task").expect("forget");
             assert!(link.contact("bob").is_none());
             assert_eq!(pinned_on_disk(&dir, "bob"), None);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        fn mine_on_disk(dir: &Path, name: &str) -> Option<bool> {
+            directory::load(&dir.join("contacts.cbor"))
+                .contact(&Username::parse(name).expect("name"))
+                .map(|c| c.mine)
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn my_device_flag_is_durable_and_goes_with_the_pin() {
+            let dir = temp_dir();
+            let (link, mut events) = link(&dir);
+            let bob = SoftwareDeviceSigner::generate().expect("signer");
+            let c1 = contact("bob", &bob, 1);
+            link.shared.take_contact(&c1).await.expect("taken");
+            assert_eq!(events.try_recv().ok(), Some(LinkEvent::ContactsChanged));
+            assert_eq!(link.contact("bob").map(|c| c.mine), Some(false));
+
+            // Only pinned contacts can be marked.
+            assert!(matches!(
+                link.set_mine("carol", true).await,
+                Err(LinkError::NotAContact(_))
+            ));
+            assert!(matches!(
+                link.set_mine("x", true).await,
+                Err(LinkError::InvalidUsername(_))
+            ));
+
+            link.set_mine("@Bob", true).await.expect("mark");
+            assert_eq!(events.try_recv().ok(), Some(LinkEvent::ContactsChanged));
+            assert_eq!(link.contact("bob").map(|c| c.mine), Some(true));
+            assert_eq!(mine_on_disk(&dir, "bob"), Some(true));
+            // Marking again changes nothing and says nothing.
+            link.set_mine("bob", true).await.expect("mark again");
+            assert!(events.try_recv().is_err());
+
+            // A restart keeps it (the pins are loaded from disk).
+            drop(link);
+            let (link, _events) = self::link(&dir);
+            assert_eq!(link.contact("bob").map(|c| c.mine), Some(true));
+            assert!(link.contacts().contacts.iter().any(|c| c.mine));
+
+            // A newer certificate or a reconnection under the same key keeps it.
+            let c2 = contact("bob", &bob, 2);
+            link.shared.take_contact(&c2).await.expect("rotated");
+            assert_eq!(link.contact("bob").map(|c| c.mine), Some(true));
+            link.shared
+                .update_pins(|st| {
+                    st.remove_device(&bob.device_key());
+                })
+                .await
+                .expect("server removal");
+            link.shared.take_contact(&c2).await.expect("back");
+            assert_eq!(mine_on_disk(&dir, "bob"), Some(true));
+
+            link.set_mine("bob", false).await.expect("unmark");
+            assert_eq!(mine_on_disk(&dir, "bob"), Some(false));
+            link.set_mine("bob", true).await.expect("mark");
+
+            // Removing the contact forgets the pin and the flag; a new connection starts
+            // unmarked.
+            let name = Username::parse("bob").expect("name");
+            link.shared
+                .update_pins(|st| st.forget(&name))
+                .await
+                .expect("forget");
+            assert_eq!(mine_on_disk(&dir, "bob"), None);
+            link.shared.take_contact(&c2).await.expect("again");
+            assert_eq!(link.contact("bob").map(|c| c.mine), Some(false));
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

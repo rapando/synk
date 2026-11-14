@@ -4,7 +4,7 @@
 //! Construction (crypto lives in synk-core; this module fixes the bytes):
 //!
 //! 1. HPKE (RFC 9180) base mode, suite DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
-//!    ChaCha20-Poly1305, to the receiver's certified [`HoldKey`], with
+//!    ChaCha20-Poly1305, to the receiver's certified `HoldKey`, with
 //!    `info = `[`hpke_info`]. Sequence 0 seals the padded [`HeldHeader`].
 //! 2. `content_key = Export(`[`HOLD_EXPORT_CONTEXT`]`, 32)` from the same context.
 //! 3. Each leaf is sealed alone with ChaCha20-Poly1305 under `content_key`,
@@ -38,19 +38,16 @@ pub const HEADER_PAD_BLOCK: usize = 4096;
 /// Largest sealed header the server accepts (manifest of a 5 GB file is ~600 KiB).
 pub const MAX_HEADER_LEN: usize = 8 * 1024 * 1024;
 
-/// HPKE `info`: binds the context to the send, the file, and both device keys:
-/// `HOLD_INFO_DOMAIN || transfer_id (16) || file_index u32 BE || sender device key (65)
-///  || receiver device key (65)`.
-pub fn hpke_info(
-    transfer_id: &TransferId,
-    file_index: u32,
-    sender: &DeviceKey,
-    receiver: &DeviceKey,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HOLD_INFO_DOMAIN.len() + 16 + 4 + 65 + 65);
+/// HPKE `info`: binds the context to the hold and both device keys:
+/// `HOLD_INFO_DOMAIN || hold_id (16) || sender device key (65) || receiver device key (65)`.
+///
+/// Everything in it is known to the receiver before the header is opened (the hold id
+/// from the server, the sender from the contact list). The send and the file position
+/// are inside the sealed header.
+pub fn hpke_info(hold_id: &HoldId, sender: &DeviceKey, receiver: &DeviceKey) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HOLD_INFO_DOMAIN.len() + 16 + 65 + 65);
     out.extend_from_slice(HOLD_INFO_DOMAIN);
-    out.extend_from_slice(transfer_id.as_bytes());
-    out.extend_from_slice(&file_index.to_be_bytes());
+    out.extend_from_slice(hold_id.as_bytes());
     out.extend_from_slice(sender.as_bytes());
     out.extend_from_slice(receiver.as_bytes());
     out
@@ -161,6 +158,16 @@ pub fn unpad_header(padded: &[u8]) -> Result<&[u8], PaddingError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn info_binds_hold_and_both_devices() {
+        let (a, b) = (DeviceKey([1; 65]), DeviceKey([2; 65]));
+        let info = hpke_info(&HoldId([7; 16]), &a, &b);
+        assert!(info.starts_with(HOLD_INFO_DOMAIN));
+        assert_eq!(info.len(), HOLD_INFO_DOMAIN.len() + 16 + 65 + 65);
+        assert_ne!(info, hpke_info(&HoldId([8; 16]), &a, &b));
+        assert_ne!(info, hpke_info(&HoldId([7; 16]), &b, &a));
+    }
 
     #[test]
     fn nonces_are_distinct_per_leaf() {

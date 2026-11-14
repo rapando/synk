@@ -7,6 +7,8 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/engine.dart';
+import 'api/synk.dart';
+import 'api/types.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -23,11 +25,273 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     required super.portManager,
   });
 
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_SynkEnginePtr => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine;
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  SynkEngine
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  );
+
+  @protected
+  SynkEngine
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<DeviceKeyAnswer> Function(bool)
+  dco_decode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<SecretAnswer> Function(Uint8List)
+  dco_decode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  FutureOr<SignAnswer> Function(SignRequest)
+  dco_decode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  Object dco_decode_DartOpaque(dynamic raw);
+
+  @protected
+  SynkEngine
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<AppEvent> dco_decode_StreamSink_app_event_Sse(dynamic raw);
+
   @protected
   String dco_decode_String(dynamic raw);
 
   @protected
+  AddContactResult dco_decode_add_contact_result(dynamic raw);
+
+  @protected
+  AppEvent dco_decode_app_event(dynamic raw);
+
+  @protected
+  AppEventKind dco_decode_app_event_kind(dynamic raw);
+
+  @protected
+  AppSnapshot dco_decode_app_snapshot(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  ContactList dco_decode_box_autoadd_contact_list(dynamic raw);
+
+  @protected
+  ContactView dco_decode_box_autoadd_contact_view(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  IdentityStatus dco_decode_box_autoadd_identity_status(dynamic raw);
+
+  @protected
+  LinkStatus dco_decode_box_autoadd_link_status(dynamic raw);
+
+  @protected
+  SynkConfig dco_decode_box_autoadd_synk_config(dynamic raw);
+
+  @protected
+  SynkError dco_decode_box_autoadd_synk_error(dynamic raw);
+
+  @protected
+  TransferView dco_decode_box_autoadd_transfer_view(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  UsernameProblem dco_decode_box_autoadd_username_problem(dynamic raw);
+
+  @protected
+  ContactList dco_decode_contact_list(dynamic raw);
+
+  @protected
+  ContactStatusKind dco_decode_contact_status_kind(dynamic raw);
+
+  @protected
+  ContactView dco_decode_contact_view(dynamic raw);
+
+  @protected
+  DeviceKeyAnswer dco_decode_device_key_answer(dynamic raw);
+
+  @protected
+  DeviceKeyState dco_decode_device_key_state(dynamic raw);
+
+  @protected
+  EngineInfo dco_decode_engine_info(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FileView dco_decode_file_view(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  IdentityKind dco_decode_identity_kind(dynamic raw);
+
+  @protected
+  IdentityStatus dco_decode_identity_status(dynamic raw);
+
+  @protected
+  InvitePreviewView dco_decode_invite_preview_view(dynamic raw);
+
+  @protected
+  InviteSummaryView dco_decode_invite_summary_view(dynamic raw);
+
+  @protected
+  InviteView dco_decode_invite_view(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_isize(dynamic raw);
+
+  @protected
+  LinkStateKind dco_decode_link_state_kind(dynamic raw);
+
+  @protected
+  LinkStatus dco_decode_link_status(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<ContactView> dco_decode_list_contact_view(dynamic raw);
+
+  @protected
+  List<FileView> dco_decode_list_file_view(dynamic raw);
+
+  @protected
+  List<InviteSummaryView> dco_decode_list_invite_summary_view(dynamic raw);
+
+  @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<TransferView> dco_decode_list_transfer_view(dynamic raw);
+
+  @protected
+  List<WaitingView> dco_decode_list_waiting_view(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  ContactList? dco_decode_opt_box_autoadd_contact_list(dynamic raw);
+
+  @protected
+  ContactView? dco_decode_opt_box_autoadd_contact_view(dynamic raw);
+
+  @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  IdentityStatus? dco_decode_opt_box_autoadd_identity_status(dynamic raw);
+
+  @protected
+  LinkStatus? dco_decode_opt_box_autoadd_link_status(dynamic raw);
+
+  @protected
+  SynkError? dco_decode_opt_box_autoadd_synk_error(dynamic raw);
+
+  @protected
+  TransferView? dco_decode_opt_box_autoadd_transfer_view(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  UsernameProblem? dco_decode_opt_box_autoadd_username_problem(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  PauseKind dco_decode_pause_kind(dynamic raw);
+
+  @protected
+  Phase dco_decode_phase(dynamic raw);
+
+  @protected
+  RelayStateKind dco_decode_relay_state_kind(dynamic raw);
+
+  @protected
+  RouteKind dco_decode_route_kind(dynamic raw);
+
+  @protected
+  SecretAnswer dco_decode_secret_answer(dynamic raw);
+
+  @protected
+  SecretOutcome dco_decode_secret_outcome(dynamic raw);
+
+  @protected
+  SignAnswer dco_decode_sign_answer(dynamic raw);
+
+  @protected
+  SignOutcome dco_decode_sign_outcome(dynamic raw);
+
+  @protected
+  SignPurposeKind dco_decode_sign_purpose_kind(dynamic raw);
+
+  @protected
+  SignRequest dco_decode_sign_request(dynamic raw);
+
+  @protected
+  SynkConfig dco_decode_synk_config(dynamic raw);
+
+  @protected
+  SynkError dco_decode_synk_error(dynamic raw);
+
+  @protected
+  SynkErrorCode dco_decode_synk_error_code(dynamic raw);
+
+  @protected
+  TransferDetails dco_decode_transfer_details(dynamic raw);
+
+  @protected
+  TransferDirection dco_decode_transfer_direction(dynamic raw);
+
+  @protected
+  TransferStatus dco_decode_transfer_status(dynamic raw);
+
+  @protected
+  TransferView dco_decode_transfer_view(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -36,10 +300,296 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UsernameCheck dco_decode_username_check(dynamic raw);
+
+  @protected
+  UsernameProblem dco_decode_username_problem(dynamic raw);
+
+  @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WaitingView dco_decode_waiting_view(dynamic raw);
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  SynkEngine
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SynkEngine
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Object sse_decode_DartOpaque(SseDeserializer deserializer);
+
+  @protected
+  SynkEngine
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<AppEvent> sse_decode_StreamSink_app_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AddContactResult sse_decode_add_contact_result(SseDeserializer deserializer);
+
+  @protected
+  AppEvent sse_decode_app_event(SseDeserializer deserializer);
+
+  @protected
+  AppEventKind sse_decode_app_event_kind(SseDeserializer deserializer);
+
+  @protected
+  AppSnapshot sse_decode_app_snapshot(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  ContactList sse_decode_box_autoadd_contact_list(SseDeserializer deserializer);
+
+  @protected
+  ContactView sse_decode_box_autoadd_contact_view(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  IdentityStatus sse_decode_box_autoadd_identity_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LinkStatus sse_decode_box_autoadd_link_status(SseDeserializer deserializer);
+
+  @protected
+  SynkConfig sse_decode_box_autoadd_synk_config(SseDeserializer deserializer);
+
+  @protected
+  SynkError sse_decode_box_autoadd_synk_error(SseDeserializer deserializer);
+
+  @protected
+  TransferView sse_decode_box_autoadd_transfer_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  UsernameProblem sse_decode_box_autoadd_username_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContactList sse_decode_contact_list(SseDeserializer deserializer);
+
+  @protected
+  ContactStatusKind sse_decode_contact_status_kind(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContactView sse_decode_contact_view(SseDeserializer deserializer);
+
+  @protected
+  DeviceKeyAnswer sse_decode_device_key_answer(SseDeserializer deserializer);
+
+  @protected
+  DeviceKeyState sse_decode_device_key_state(SseDeserializer deserializer);
+
+  @protected
+  EngineInfo sse_decode_engine_info(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FileView sse_decode_file_view(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  IdentityKind sse_decode_identity_kind(SseDeserializer deserializer);
+
+  @protected
+  IdentityStatus sse_decode_identity_status(SseDeserializer deserializer);
+
+  @protected
+  InvitePreviewView sse_decode_invite_preview_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  InviteSummaryView sse_decode_invite_summary_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  InviteView sse_decode_invite_view(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
+
+  @protected
+  LinkStateKind sse_decode_link_state_kind(SseDeserializer deserializer);
+
+  @protected
+  LinkStatus sse_decode_link_status(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<ContactView> sse_decode_list_contact_view(SseDeserializer deserializer);
+
+  @protected
+  List<FileView> sse_decode_list_file_view(SseDeserializer deserializer);
+
+  @protected
+  List<InviteSummaryView> sse_decode_list_invite_summary_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<TransferView> sse_decode_list_transfer_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WaitingView> sse_decode_list_waiting_view(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  ContactList? sse_decode_opt_box_autoadd_contact_list(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ContactView? sse_decode_opt_box_autoadd_contact_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  IdentityStatus? sse_decode_opt_box_autoadd_identity_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LinkStatus? sse_decode_opt_box_autoadd_link_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SynkError? sse_decode_opt_box_autoadd_synk_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferView? sse_decode_opt_box_autoadd_transfer_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  UsernameProblem? sse_decode_opt_box_autoadd_username_problem(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  PauseKind sse_decode_pause_kind(SseDeserializer deserializer);
+
+  @protected
+  Phase sse_decode_phase(SseDeserializer deserializer);
+
+  @protected
+  RelayStateKind sse_decode_relay_state_kind(SseDeserializer deserializer);
+
+  @protected
+  RouteKind sse_decode_route_kind(SseDeserializer deserializer);
+
+  @protected
+  SecretAnswer sse_decode_secret_answer(SseDeserializer deserializer);
+
+  @protected
+  SecretOutcome sse_decode_secret_outcome(SseDeserializer deserializer);
+
+  @protected
+  SignAnswer sse_decode_sign_answer(SseDeserializer deserializer);
+
+  @protected
+  SignOutcome sse_decode_sign_outcome(SseDeserializer deserializer);
+
+  @protected
+  SignPurposeKind sse_decode_sign_purpose_kind(SseDeserializer deserializer);
+
+  @protected
+  SignRequest sse_decode_sign_request(SseDeserializer deserializer);
+
+  @protected
+  SynkConfig sse_decode_synk_config(SseDeserializer deserializer);
+
+  @protected
+  SynkError sse_decode_synk_error(SseDeserializer deserializer);
+
+  @protected
+  SynkErrorCode sse_decode_synk_error_code(SseDeserializer deserializer);
+
+  @protected
+  TransferDetails sse_decode_transfer_details(SseDeserializer deserializer);
+
+  @protected
+  TransferDirection sse_decode_transfer_direction(SseDeserializer deserializer);
+
+  @protected
+  TransferStatus sse_decode_transfer_status(SseDeserializer deserializer);
+
+  @protected
+  TransferView sse_decode_transfer_view(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -48,13 +598,248 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  UsernameCheck sse_decode_username_check(SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  UsernameProblem sse_decode_username_problem(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  WaitingView sse_decode_waiting_view(SseDeserializer deserializer);
+
+  @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs_bool_Output_device_key_answer_AnyhowException(
+    FutureOr<DeviceKeyAnswer> Function(bool) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_DartFn_Inputs_list_prim_u_8_strict_Output_secret_answer_AnyhowException(
+    FutureOr<SecretAnswer> Function(Uint8List) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs_sign_request_Output_sign_answer_AnyhowException(
+    FutureOr<SignAnswer> Function(SignRequest) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartOpaque(Object self, SseSerializer serializer);
+
+  @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    SynkEngine self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_app_event_Sse(
+    RustStreamSink<AppEvent> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_add_contact_result(
+    AddContactResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_app_event(AppEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_app_event_kind(AppEventKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_app_snapshot(AppSnapshot self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_contact_list(
+    ContactList self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_contact_view(
+    ContactView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_identity_status(
+    IdentityStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_link_status(
+    LinkStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_synk_config(
+    SynkConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_synk_error(
+    SynkError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_transfer_view(
+    TransferView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_username_problem(
+    UsernameProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_contact_list(ContactList self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_contact_status_kind(
+    ContactStatusKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_contact_view(ContactView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_device_key_answer(
+    DeviceKeyAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_device_key_state(
+    DeviceKeyState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_engine_info(EngineInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_file_view(FileView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_identity_kind(IdentityKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_identity_status(
+    IdentityStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_invite_preview_view(
+    InvitePreviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_invite_summary_view(
+    InviteSummaryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_invite_view(InviteView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_state_kind(LinkStateKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_link_status(LinkStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_contact_view(
+    List<ContactView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_file_view(List<FileView> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_invite_summary_view(
+    List<InviteSummaryView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -63,22 +848,191 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_transfer_view(
+    List<TransferView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_waiting_view(
+    List<WaitingView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_contact_list(
+    ContactList? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_contact_view(
+    ContactView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_identity_status(
+    IdentityStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_link_status(
+    LinkStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_synk_error(
+    SynkError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_transfer_view(
+    TransferView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_username_problem(
+    UsernameProblem? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pause_kind(PauseKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_phase(Phase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_relay_state_kind(
+    RelayStateKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_route_kind(RouteKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_secret_answer(SecretAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_secret_outcome(SecretOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sign_answer(SignAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sign_outcome(SignOutcome self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sign_purpose_kind(
+    SignPurposeKind self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_sign_request(SignRequest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_synk_config(SynkConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_synk_error(SynkError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_synk_error_code(SynkErrorCode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_details(
+    TransferDetails self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_direction(
+    TransferDirection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_status(
+    TransferStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_view(TransferView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
+  void sse_encode_username_check(UsernameCheck self, SseSerializer serializer);
 
   @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_username_problem(
+    UsernameProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_waiting_view(WaitingView self, SseSerializer serializer);
 }
 
 // Section: wire_class
 
 class RustLibWire implements BaseWire {
   RustLibWire.fromExternalLibrary(ExternalLibrary lib);
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+        ptr,
+      );
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    int ptr,
+  ) => wasmModule
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+        ptr,
+      );
 }
 
 @JS('wasm_bindgen')
@@ -86,4 +1040,14 @@ external RustLibWasmModule get wasmModule;
 
 @JS()
 @anonymous
-extension type RustLibWasmModule._(JSObject _) implements JSObject {}
+extension type RustLibWasmModule._(JSObject _) implements JSObject {
+  external void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    int ptr,
+  );
+
+  external void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+    int ptr,
+  );
+}

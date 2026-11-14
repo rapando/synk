@@ -58,6 +58,13 @@ rustix = { version = "1.1.6", features = ["fs"] }
 # Per-leaf compression (PROTOCOL §5). The reference C library through zstd-sys (built
 # with cc; cross-builds with the Android NDK). No legacy formats, no dictionary builder.
 zstd = { version = "0.14.4", default-features = false }
+# Held-file encryption (PROTOCOL §7, task 10; only in synk-core's engine `hold_crypto`).
+# hpke: RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305;
+# pure Rust over RustCrypto; no post-quantum KEMs, no NIST curves. chacha20poly1305: the
+# per-leaf AEAD (same crate hpke uses). zeroize: wipes key copies when dropped.
+hpke = { version = "=0.15.1", default-features = false, features = ["x25519", "chacha", "alloc", "getrandom"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1.8.1"
 
 # Server (task 6) and its clients. ring verifies identity signatures (synk-proto
 # `verify` feature) and does the server's hashing and randomness.

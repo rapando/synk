@@ -99,6 +99,38 @@ impl EngineControl {
         self.live().map(|i| i.node.changes())
     }
 
+    /// A hold event from the server (`HoldReady`, `HoldDelivered`, `HoldExpired`), for
+    /// the held route. Other events are ignored.
+    pub fn hold_event(&self, event: &synk_proto::api::ServerEvent) {
+        if let Some(inner) = self.live()
+            && let Some(rt) = &inner.hold
+        {
+            rt.server_event(event.clone());
+        }
+    }
+
+    /// The server link (re)connected: presence is current and the hold store reachable.
+    /// The engine re-reads its holds (events are not replayed) and continues uploads
+    /// and downloads that waited for the server.
+    pub fn link_connected(&self) {
+        if let Some(inner) = self.live()
+            && let Some(rt) = &inner.hold
+        {
+            rt.link_up();
+        }
+    }
+
+    /// The contact `peer` came online or went offline (presence). Offline starts the
+    /// upload of sends waiting for it; online is also announced with
+    /// [`EngineControl::retry_peer`].
+    pub fn peer_presence(&self, peer: &DeviceKey, online: bool) {
+        if let Some(inner) = self.live()
+            && let Some(rt) = &inner.hold
+        {
+            rt.presence(*peer, online);
+        }
+    }
+
     /// Tells the network layer that connectivity may have changed (platform callback,
     /// task 17) and dials disconnected peers now.
     pub async fn network_change(&self) {

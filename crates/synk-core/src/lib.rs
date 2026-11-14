@@ -16,6 +16,7 @@ pub mod contacts;
 pub mod engine;
 pub mod events;
 mod files;
+pub mod history;
 pub mod identity;
 pub mod keystore;
 pub mod link;
@@ -31,6 +32,7 @@ pub use engine::{
     EngineError, EventReceiver, Retry, TransferError, TransferObserver, Tuning, TuningError,
 };
 pub use events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
+pub use history::{HistoryRecord, HistoryStore};
 pub use identity::{
     DeviceSigner, HoldSecret, LocalIdentity, SignError, SignFuture, SignPurpose,
     SoftwareDeviceSigner, TransportSecret,

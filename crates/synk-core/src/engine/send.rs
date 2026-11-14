@@ -26,11 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use synk_proto::ByteBuf;
 use synk_proto::Hash;
 use synk_proto::chunking::{IndexSet, LEAF_LOG2_V1, LeafLayout};
 use synk_proto::codec::to_cbor;
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{HoldId, TransferId};
 use synk_proto::peer::{
     Cancel, CancelAck, CancelReason, ControlMessage, DeferReason, DeliveredAck, Disposition,
     Encoding, ErrorCode, FILE_NAME_MAX_BYTES, FileEntry, FileProgress, FrameHeader, FrameKind,
@@ -40,14 +41,16 @@ use synk_proto::peer::{
 use tokio::sync::mpsc;
 
 use super::compress::{FileCodec, LeafEncoder};
+use super::hold::{self, HoldOutcome, PeerPresence};
+use super::hold_send::{self, UploadJob, UploadMsg, UploadPlan, segment_bytes};
 use super::session::{self, Session};
 use super::{Inner, TransferError, lock};
-use crate::events::{Direction, FileSummary, PauseReason, TransferEvent, TransferState};
+use crate::events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
 use crate::files::{self, Mtime};
 use crate::net::{RecvHalf, SendHalf};
 use crate::store::{
-    CancelRecord, ManifestRead, OutgoingRecord, OutgoingState, OutgoingStatus, SourceFile,
-    SourceRef, StoreError, TransferStore,
+    CancelRecord, HoldUpload, ManifestRead, OutgoingRecord, OutgoingState, OutgoingStatus,
+    SourceFile, SourceRef, StoreError, TransferStore,
 };
 use crate::wire::{read_lane_request, write_lane_frame};
 
@@ -76,6 +79,14 @@ pub(crate) enum OutMsg {
     Unreachable,
     /// The peer can never be reached as a contact (terminal).
     DialFailed(ErrorCode),
+    /// The server link (re)connected: presence is current, the hold store reachable.
+    LinkUp,
+    /// The receiver came online (`true`) or went offline.
+    Presence(bool),
+    /// A hold ended on the server (sent to every send; the owner acts).
+    HoldEnded(HoldId, HoldOutcome),
+    /// A report of this send's upload worker (which worker, and what).
+    Upload(u64, UploadMsg),
 }
 
 /// A hashed file being offered.
@@ -142,6 +153,11 @@ impl OutgoingTransfer {
         self.wants.load(Ordering::SeqCst)
     }
 
+    /// The send ended or was cancelled.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
     /// Files, if this transfer may be served to `peer` now; otherwise the error to
     /// answer the lane with.
     fn servable(&self, peer: &DeviceKey) -> Result<&[OutFile], ErrorCode> {
@@ -189,6 +205,15 @@ pub(crate) fn verified_bytes(layout: &LeafLayout, verified: &IndexSet) -> u64 {
             }
         })
         .sum()
+}
+
+/// Bytes of a file that are on the server in `hold`.
+fn held_bytes(layout: &LeafLayout, hold: Option<&HoldUpload>) -> u64 {
+    match hold {
+        Some(h) if h.ready() => layout.size(),
+        Some(h) => segment_bytes(layout, &h.uploaded),
+        None => 0,
+    }
 }
 
 fn source_error(e: std::io::Error) -> TransferError {
@@ -245,11 +270,26 @@ pub(crate) fn restore(
     let state = state
         .filter(|s| s.files.len() == n)
         .unwrap_or_else(|| OutgoingState::new(n));
+    let holds: Vec<HoldId> = state
+        .files
+        .iter()
+        .filter_map(|f| f.hold.as_ref().map(|h| h.hold_id))
+        .collect();
     if let Some(cancel) = state.cancel {
         // Cancelled before the restart; the peer has not confirmed.
         inner.add_tombstone(id, record.peer, cancel);
         session::want_session(inner, record.peer);
+        if !holds.is_empty() {
+            // Stopped between the tombstone and the request to delete its holds.
+            let inner2 = inner.clone();
+            inner.spawn(async move { hold::queue_deletes(&inner2, holds).await });
+        }
         return;
+    }
+    if let Some(rt) = &inner.hold {
+        for h in holds {
+            rt.own(h);
+        }
     }
     let (tx, rx) = mpsc::unbounded_channel();
     let t = Arc::new(OutgoingTransfer::new(id, record.peer, tx));
@@ -395,14 +435,24 @@ async fn drive(
         session: None,
         shown,
         wire_reported: (0, 0),
+        upload: None,
+        upload_waiting: false,
+        alone_since: None,
+        hold_reported: None,
+        expiry_check: None,
+        upload_generation: 0,
     };
     if stored {
         if let Some(end) = task.recover().await {
+            task.release_holds().await;
             return end;
         }
         task.report_progress();
     }
-    task.run(rx).await
+    let end = task.run(rx).await;
+    task.stop_upload();
+    task.release_holds().await;
+    end
 }
 
 /// Before the offer exists: remember a pause, end on a cancel.
@@ -604,7 +654,23 @@ struct Task<'a> {
     shown: TransferState,
     /// Raw and wire bytes last reported in a `Compression` event.
     wire_reported: (u64, u64),
+    /// The running upload to the hold store.
+    upload: Option<tokio::task::AbortHandle>,
+    /// The upload waits for the server.
+    upload_waiting: bool,
+    /// Since when the send has had no connection to the receiver.
+    alone_since: Option<tokio::time::Instant>,
+    /// Bytes last reported in a `HoldProgress` event.
+    hold_reported: Option<(u64, u64)>,
+    /// When to ask the server about holds whose time has passed.
+    expiry_check: Option<tokio::time::Instant>,
+    /// Counts upload workers, so a stopped worker's last words are told apart.
+    upload_generation: u64,
 }
+
+/// How often the server is asked about a hold whose expiry time has passed without
+/// news of it (the event stream normally brings `HoldExpired` or `HoldDelivered`).
+const EXPIRY_POLL: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Task<'_> {
     fn set_state(&mut self, state: TransferState) {
@@ -646,10 +712,25 @@ impl Task<'_> {
                 if f.delivered {
                     layout.size()
                 } else {
-                    verified_bytes(layout, &f.verified)
+                    // What the receiver confirmed, or what is on the server for it.
+                    verified_bytes(layout, &f.verified).max(held_bytes(layout, f.hold.as_ref()))
                 }
             })
             .sum()
+    }
+
+    /// Bytes on the server and bytes of the files that have a hold.
+    fn hold_bytes(&self) -> Option<(u64, u64)> {
+        let mut any = false;
+        let (mut done, mut total) = (0, 0);
+        for (f, layout) in self.st.files.iter().zip(&self.layouts) {
+            if let Some(h) = &f.hold {
+                any = true;
+                done += held_bytes(layout, Some(h));
+                total += layout.size();
+            }
+        }
+        any.then_some((done, total))
     }
 
     fn report_progress(&mut self) {
@@ -670,6 +751,17 @@ impl Task<'_> {
                 wire_bytes: wire.1,
             });
         }
+        let held = self.hold_bytes();
+        if let Some((done, total)) = held
+            && self.hold_reported != held
+        {
+            self.inner.emit(TransferEvent::HoldProgress {
+                id: self.t.id,
+                done,
+                total,
+            });
+        }
+        self.hold_reported = held;
     }
 
     /// Every file is delivered or can no longer be sent.
@@ -868,6 +960,10 @@ impl Task<'_> {
             return;
         }
         self.session = Some(s.clone());
+        // The receiver is here: whatever is left goes direct (PROTOCOL §4.4 "Held →
+        // Direct"). What is already on the server stays until the files are delivered.
+        self.stop_upload();
+        self.alone_since = None;
         if self.st.paused {
             s.send_error(Some(self.t.id), ErrorCode::Paused, "paused by the sender");
         } else {
@@ -880,12 +976,434 @@ impl Task<'_> {
             Some(s) => self.on_session(s),
             None => self.seek_session(),
         }
-        while let Some(msg) = rx.recv().await {
+        self.schedule_expiry_check();
+        self.steer();
+        loop {
+            let msg = match self.next_deadline() {
+                Some(at) => tokio::select! {
+                    msg = rx.recv() => msg,
+                    () = tokio::time::sleep_until(at) => {
+                        self.on_timer();
+                        self.steer();
+                        continue;
+                    }
+                },
+                None => rx.recv().await,
+            };
+            let Some(msg) = msg else { break };
             if let Some(end) = self.handle(msg).await {
                 return end;
             }
+            self.steer();
         }
         End::Done(TransferState::Cancelled { by_peer: false })
+    }
+
+    /// Every file still to deliver waits on the server: the earliest expiry.
+    fn held_until(&self) -> Option<i64> {
+        let mut earliest: Option<i64> = None;
+        for f in &self.st.files {
+            if f.delivered || f.failed.is_some() {
+                continue;
+            }
+            let expires = f.hold.as_ref().and_then(|h| h.expires_at)?;
+            earliest = Some(earliest.map_or(expires, |e| e.min(expires)));
+        }
+        earliest
+    }
+
+    fn stop_upload(&mut self) {
+        if let Some(worker) = self.upload.take() {
+            worker.abort();
+        }
+        self.upload_waiting = false;
+    }
+
+    /// Shows what the send is doing while it has no connection to the receiver.
+    fn show_alone(&mut self) {
+        if self.st.paused {
+            return;
+        }
+        if let Some(expires_at) = self.held_until() {
+            self.set_state(TransferState::Held { expires_at });
+        } else if self.upload.is_some() && !self.upload_waiting {
+            self.set_state(TransferState::Sending);
+        } else {
+            self.set_state(TransferState::Paused(PauseReason::Offline));
+        }
+    }
+
+    /// Starts or stops the upload to the hold store as the situation asks (PROTOCOL
+    /// §4.4 "Route changes"): with a connection the receiver pulls direct; without one
+    /// the send is uploaded at once when the receiver is known to be offline, and after
+    /// the grace time otherwise.
+    fn steer(&mut self) {
+        let Some(rt) = self.inner.hold.clone() else {
+            return;
+        };
+        if self.open_session().is_some() {
+            self.alone_since = None;
+            self.stop_upload();
+            return;
+        }
+        let since = *self
+            .alone_since
+            .get_or_insert_with(tokio::time::Instant::now);
+        if self.st.paused || self.t.files.get().is_none() || self.finished() {
+            self.stop_upload();
+            return;
+        }
+        if self.held_until().is_some() {
+            self.stop_upload();
+            self.show_alone();
+            return;
+        }
+        if self.upload.is_some() {
+            return;
+        }
+        let offline = rt.service.peer_presence(&self.t.peer) == PeerPresence::Offline;
+        if offline || since.elapsed() >= rt.tuning.offline_grace {
+            self.start_upload();
+        }
+    }
+
+    fn start_upload(&mut self) {
+        let files: Vec<UploadJob> = self
+            .st
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                !f.delivered
+                    && f.failed.is_none()
+                    && !f.hold.as_ref().is_some_and(HoldUpload::ready)
+            })
+            .map(|(i, f)| UploadJob {
+                index: i as u32,
+                entry: self.record.offer.files[i].clone(),
+                layout: self.layouts[i],
+                hold: f.hold.clone(),
+            })
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let plan = UploadPlan {
+            sent_at: self.record.offer.sent_at,
+            note: self.record.offer.note.clone(),
+            file_count: self.record.offer.files.len() as u32,
+            files,
+        };
+        self.upload_generation += 1;
+        let worker = hold_send::run(
+            self.inner.clone(),
+            self.t.clone(),
+            plan,
+            self.upload_generation,
+        );
+        self.upload = Some(self.inner.spawn_abortable(worker));
+        self.upload_waiting = false;
+        self.inner.emit(TransferEvent::Route {
+            id: self.t.id,
+            route: Route::Held,
+        });
+        self.set_state(TransferState::Sending);
+    }
+
+    /// When the task must wake without a message: the end of the grace time, and the
+    /// next look at holds whose time has passed.
+    fn next_deadline(&self) -> Option<tokio::time::Instant> {
+        let mut next = self.expiry_check;
+        if let (Some(rt), Some(since)) = (&self.inner.hold, self.alone_since)
+            && self.upload.is_none()
+            && self.session.is_none()
+            && !self.st.paused
+            && self.held_until().is_none()
+            && since.elapsed() < rt.tuning.offline_grace
+        {
+            let at = since + rt.tuning.offline_grace;
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
+        next
+    }
+
+    /// Plans the first look at the server for the time the earliest ready hold expires.
+    fn schedule_expiry_check(&mut self) {
+        let earliest = self
+            .st
+            .files
+            .iter()
+            .filter_map(|f| f.hold.as_ref().and_then(|h| h.expires_at))
+            .min();
+        self.expiry_check = earliest.map(|at| {
+            let left = u64::try_from(at.saturating_sub(unix_now())).unwrap_or(0);
+            tokio::time::Instant::now() + std::time::Duration::from_secs(left.saturating_add(5))
+        });
+    }
+
+    fn on_timer(&mut self) {
+        let now = tokio::time::Instant::now();
+        if self.expiry_check.is_some_and(|at| at <= now) {
+            self.expiry_check = Some(now + EXPIRY_POLL);
+            self.check_holds();
+        }
+    }
+
+    /// Asks the server about every complete hold of this send; what ended comes back
+    /// as `HoldEnded`.
+    fn check_holds(&self) {
+        let Some(rt) = self.inner.hold.clone() else {
+            return;
+        };
+        let ids: Vec<HoldId> = self
+            .st
+            .files
+            .iter()
+            .filter_map(|f| f.hold.as_ref().filter(|h| h.ready()).map(|h| h.hold_id))
+            .collect();
+        let t = self.t.clone();
+        self.inner.spawn(async move {
+            for id in ids {
+                let outcome = match rt.service.status(id).await {
+                    Ok(st) => match st.state {
+                        synk_proto::api::HoldState::Delivered => Some(HoldOutcome::Delivered),
+                        synk_proto::api::HoldState::Expired => Some(HoldOutcome::Expired),
+                        synk_proto::api::HoldState::Cancelled => Some(HoldOutcome::Gone),
+                        _ => None,
+                    },
+                    // Unknown to the server after its time: its record is gone too.
+                    Err(hold::HoldError::Expired | hold::HoldError::Gone) => {
+                        Some(HoldOutcome::Expired)
+                    }
+                    Err(_) => None,
+                };
+                if let Some(outcome) = outcome {
+                    t.send(OutMsg::HoldEnded(id, outcome));
+                }
+            }
+        });
+    }
+
+    /// Hands every hold this send still has to the janitor (the send ended, or its
+    /// files went direct). Durable before the send's record is removed.
+    async fn release_holds(&mut self) {
+        let ids: Vec<HoldId> = self
+            .st
+            .files
+            .iter_mut()
+            .filter_map(|f| f.hold.take())
+            .map(|h| h.hold_id)
+            .collect();
+        hold::queue_deletes(self.inner, ids).await;
+    }
+
+    fn hold_of(&mut self, file: u32, hold_id: HoldId) -> Option<&mut HoldUpload> {
+        self.st
+            .files
+            .get_mut(file as usize)
+            .and_then(|f| f.hold.as_mut())
+            .filter(|h| h.hold_id == hold_id)
+    }
+
+    /// A hold of this send ended on the server.
+    async fn on_hold_ended(&mut self, hold_id: HoldId, outcome: HoldOutcome) -> Option<End> {
+        let i = self
+            .st
+            .files
+            .iter()
+            .position(|f| f.hold.as_ref().is_some_and(|h| h.hold_id == hold_id))?;
+        match outcome {
+            HoldOutcome::Delivered => {
+                // The receiver saved the file from the server's copy, which is gone now.
+                self.st.files[i].hold = None;
+                self.on_delivered(vec![i as u32], false).await
+            }
+            HoldOutcome::Expired => {
+                self.st.files[i].hold = None;
+                if self.open_session().is_some() {
+                    // The receiver is pulling direct; only the server's copy is gone.
+                    let _ = self.save().await;
+                    return None;
+                }
+                Some(End::Done(TransferState::Expired))
+            }
+            HoldOutcome::Gone => {
+                self.st.files[i].hold = None;
+                let _ = self.save().await;
+                // A running upload works on what it believes exists: start it afresh.
+                self.stop_upload();
+                None
+            }
+        }
+    }
+
+    /// Applies a report of the upload worker (`generation`: which worker).
+    async fn on_upload(&mut self, generation: u64, msg: UploadMsg) -> Option<End> {
+        let current = self.upload.is_some() && generation == self.upload_generation;
+        match msg {
+            UploadMsg::Created { file, hold, ack } => {
+                let hold_id = hold.hold_id;
+                let free = self
+                    .st
+                    .files
+                    .get(file as usize)
+                    .is_some_and(|f| f.hold.is_none() && !f.delivered && f.failed.is_none());
+                let mut recorded = false;
+                if free {
+                    self.st.files[file as usize].hold = Some(hold);
+                    recorded = self.save().await.is_ok();
+                    if !recorded {
+                        self.st.files[file as usize].hold = None;
+                    }
+                }
+                if !recorded {
+                    hold::queue_deletes(self.inner, vec![hold_id]).await;
+                }
+                let _ = ack.send(recorded);
+            }
+            UploadMsg::Sealed {
+                file,
+                hold_id,
+                enc,
+                wrapped_key,
+                sealed_digest,
+                hold_key,
+                ack,
+            } => {
+                let mut recorded = false;
+                if let Some(h) = self.hold_of(file, hold_id)
+                    && h.wrapped_key.is_empty()
+                    && !h.ready()
+                {
+                    h.enc = ByteBuf(enc.to_vec());
+                    h.wrapped_key = ByteBuf(wrapped_key);
+                    h.sealed_digest = Some(sealed_digest);
+                    h.hold_key = Some(hold_key);
+                    recorded = self.save().await.is_ok();
+                    if !recorded && let Some(h) = self.hold_of(file, hold_id) {
+                        h.enc = ByteBuf::default();
+                        h.wrapped_key = ByteBuf::default();
+                        h.sealed_digest = None;
+                        h.hold_key = None;
+                    }
+                }
+                let _ = ack.send(recorded);
+            }
+            UploadMsg::Synced {
+                file,
+                hold_id,
+                header_uploaded,
+                uploaded,
+            } => {
+                if let Some(h) = self.hold_of(file, hold_id) {
+                    h.header_uploaded = header_uploaded;
+                    h.uploaded = uploaded;
+                    if self.save_or_pause().await {
+                        self.report_progress();
+                    }
+                }
+            }
+            UploadMsg::Header { file, hold_id } => {
+                if let Some(h) = self.hold_of(file, hold_id) {
+                    h.header_uploaded = true;
+                    let _ = self.save().await;
+                }
+            }
+            UploadMsg::Segment {
+                file,
+                hold_id,
+                segment,
+            } => {
+                if let Some(h) = self.hold_of(file, hold_id) {
+                    h.uploaded.insert(segment);
+                    // Recorded before it is reported, like every progress.
+                    if self.save_or_pause().await {
+                        self.report_progress();
+                        if current && self.open_session().is_none() && !self.st.paused {
+                            self.set_state(TransferState::Sending);
+                        }
+                    }
+                }
+            }
+            UploadMsg::Ready {
+                file,
+                hold_id,
+                expires_at,
+                ack,
+            } => {
+                let segments = self
+                    .layouts
+                    .get(file as usize)
+                    .map(LeafLayout::segment_count)
+                    .unwrap_or(0);
+                let mut recorded = false;
+                if let Some(h) = self.hold_of(file, hold_id) {
+                    let before = h.clone();
+                    h.expires_at = Some(expires_at);
+                    h.header_uploaded = true;
+                    h.uploaded = IndexSet::full(segments);
+                    // Nothing is sealed for this hold any more: the key goes.
+                    h.wrapped_key = ByteBuf::default();
+                    recorded = self.save().await.is_ok();
+                    if !recorded && let Some(h) = self.hold_of(file, hold_id) {
+                        *h = before;
+                    }
+                }
+                let _ = ack.send(recorded);
+                if recorded {
+                    self.report_progress();
+                    self.schedule_expiry_check();
+                }
+            }
+            UploadMsg::Abandon { file, hold_id, ack } => {
+                hold::queue_deletes(self.inner, vec![hold_id]).await;
+                if self.hold_of(file, hold_id).is_some() {
+                    self.st.files[file as usize].hold = None;
+                    let _ = self.save().await;
+                }
+                let _ = ack.send(true);
+            }
+            UploadMsg::Ended { hold_id, outcome } => {
+                return self.on_hold_ended(hold_id, outcome).await;
+            }
+            UploadMsg::Waiting if current => {
+                self.upload_waiting = true;
+                if self.open_session().is_none() {
+                    self.show_alone();
+                }
+            }
+            UploadMsg::Moving if current => {
+                self.upload_waiting = false;
+                if self.open_session().is_none() {
+                    self.show_alone();
+                }
+            }
+            UploadMsg::Failed {
+                file: Some(file),
+                code,
+            } => {
+                if (file as usize) < self.st.files.len() {
+                    self.fail_file(file as usize, code);
+                    self.save_or_pause().await;
+                    return self.end_if_nothing_left().await;
+                }
+            }
+            UploadMsg::Failed { file: None, code } if current => {
+                // The hold store will not take the send (quota), or the receiver is no
+                // contact any more: the send fails and the receiver is told when it
+                // can be.
+                return Some(self.cancel(CancelReason::Failed, Some(code)).await);
+            }
+            UploadMsg::Done if current => {
+                self.upload = None;
+                self.upload_waiting = false;
+            }
+            UploadMsg::Waiting
+            | UploadMsg::Moving
+            | UploadMsg::Done
+            | UploadMsg::Failed { file: None, .. } => {}
+        }
+        None
     }
 
     async fn handle(&mut self, msg: OutMsg) -> Option<End> {
@@ -895,17 +1413,31 @@ impl Task<'_> {
                 if self.session.as_ref().is_some_and(|x| Arc::ptr_eq(x, &s)) {
                     self.session = None;
                     *lock(&self.t.session) = None;
-                    if !self.st.paused {
-                        self.set_state(TransferState::Paused(PauseReason::Offline));
-                    }
+                    self.show_alone();
                     self.seek_session();
                 }
             }
             OutMsg::Unreachable => {
-                if self.open_session().is_none() && !self.st.paused {
-                    self.set_state(TransferState::Paused(PauseReason::Offline));
+                if self.open_session().is_none() {
+                    self.show_alone();
                 }
             }
+            OutMsg::LinkUp => {
+                // The server is back: an upload that was waiting for it goes on now
+                // (`steer` starts a new worker, which asks what the server has).
+                if self.upload_waiting {
+                    self.stop_upload();
+                }
+            }
+            OutMsg::Presence(online) => {
+                if online && self.open_session().is_none() {
+                    self.seek_session();
+                }
+            }
+            OutMsg::HoldEnded(hold_id, outcome) => {
+                return self.on_hold_ended(hold_id, outcome).await;
+            }
+            OutMsg::Upload(generation, msg) => return self.on_upload(generation, msg).await,
             OutMsg::DialFailed(code) => {
                 if self.open_session().is_none() {
                     return Some(End::Done(TransferState::Failed(code)));
@@ -937,7 +1469,7 @@ impl Task<'_> {
                     }
                 }
             }
-            OutMsg::Delivered(indices) => return self.on_delivered(indices).await,
+            OutMsg::Delivered(indices) => return self.on_delivered(indices, true).await,
             OutMsg::PeerCancel(c) => return Some(self.peer_cancel(&c)),
             OutMsg::PeerError(code) => match code.disposition() {
                 Disposition::Pause => {
@@ -985,7 +1517,7 @@ impl Task<'_> {
                             s.send(ControlMessage::Offer(self.record.offer.clone()));
                         }
                         None => {
-                            self.set_state(TransferState::Paused(PauseReason::Offline));
+                            self.show_alone();
                             self.seek_session();
                         }
                     }
@@ -1074,9 +1606,12 @@ impl Task<'_> {
         None
     }
 
-    async fn on_delivered(&mut self, indices: Vec<u32>) -> Option<End> {
+    /// Files the receiver saved: reported by it on the connection (`ack`: answer with
+    /// `DeliveredAck`), or confirmed to the server for a held file.
+    async fn on_delivered(&mut self, indices: Vec<u32>, ack: bool) -> Option<End> {
         let mut acked = Vec::new();
         let mut new = Vec::new();
+        let mut holds = Vec::new();
         for i in indices {
             let Some(f) = self.st.files.get_mut(i as usize) else {
                 continue;
@@ -1088,7 +1623,12 @@ impl Task<'_> {
                 f.verified = IndexSet::full(self.layouts[i as usize].leaf_count());
                 new.push(i);
             }
+            // Delivered direct: the server's copy (or the unfinished upload) goes.
+            if let Some(h) = f.hold.take() {
+                holds.push(h.hold_id);
+            }
         }
+        hold::queue_deletes(self.inner, holds).await;
         if self.finished() {
             self.st.status = OutgoingStatus::Delivered;
         }
@@ -1106,7 +1646,7 @@ impl Task<'_> {
                 path: None,
             });
         }
-        if let Some(s) = &self.session {
+        if ack && let Some(s) = &self.session {
             s.send(ControlMessage::DeliveredAck(DeliveredAck {
                 transfer_id: self.t.id,
                 files: acked,
@@ -1116,7 +1656,9 @@ impl Task<'_> {
         if self.finished() {
             return Some(End::Done(self.final_state()));
         }
-        if !self.st.paused {
+        if self.open_session().is_none() {
+            self.show_alone();
+        } else if !self.st.paused {
             self.set_state(TransferState::Sending);
         }
         None
@@ -1160,10 +1702,27 @@ async fn error_frame(
     Ok(())
 }
 
+/// The whole manifest of file `fi` (empty for a file of at most one leaf). Blocking.
+pub(super) fn manifest_bytes(t: &OutgoingTransfer, fi: usize) -> std::io::Result<Vec<u8>> {
+    let f = t
+        .files
+        .get()
+        .and_then(|files| files.get(fi))
+        .ok_or_else(|| std::io::Error::other("file index"))?;
+    let mut cvs = Vec::new();
+    if f.layout.leaf_count() >= 2 {
+        let manifest = lock(&f.manifest)
+            .clone()
+            .ok_or_else(|| std::io::Error::other("no manifest"))?;
+        manifest.read(0, f.layout.leaf_count(), &mut cvs)?;
+    }
+    Ok(cvs)
+}
+
 /// Leaf `index` of file `fi`, read from disk and checked against our manifest.
 type LeafRead = Result<(Arc<File>, Vec<u8>), TransferError>;
 
-fn read_checked(
+pub(super) fn read_checked(
     t: &OutgoingTransfer,
     fi: usize,
     index: u64,

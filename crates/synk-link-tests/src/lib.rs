@@ -12,13 +12,19 @@
 //! - [`Proxy`]: a TCP proxy that can cut every connection and refuse new ones (an event
 //!   stream that drops and cannot reconnect for a while).
 //!
+//! - Hold store (task 10): every [`TestServer`] stores held objects in a temp directory
+//!   (the server's `FsStorage`) behind [`Tamper`], which logs every call and can delay,
+//!   fail, or falsify what is served; [`TestServer::sweep`] runs the server's hold
+//!   sweeper at the fake clock's time. [`Device`] counts leaves and segments by route.
+//!
 //! Without a database every test prints `SKIPPED` and passes, unless
-//! `SYNK_TEST_REQUIRE_DB=1` (`just test-link`).
+//! `SYNK_TEST_REQUIRE_DB=1` (`just test-link`, `just test-held`).
 
 #![allow(clippy::unwrap_used)]
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,11 +37,14 @@ use synk_core::{
     DeviceSigner, Engine, EngineConfig, FileSecretStore, FileStore, KeyStore, SecretStore,
     SoftwareDeviceSigner, TransferEvent, TransferState,
 };
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{HoldId, TransferId};
 use synk_server::AppState;
 use synk_server::clock::FakeClock;
 use synk_server::config::{Config, RateLimits, RelayCert};
 use synk_server::rate_limit::Limit;
+use synk_server::storage::{
+    BoxFuture, ByteStream, FsStorage, HoldStorage, ObjectKey, ObjectName, StorageError,
+};
 
 /// How long a test waits for something that should happen.
 pub const WAIT: Duration = Duration::from_secs(30);
@@ -177,6 +186,29 @@ macro_rules! server {
     };
 }
 
+/// Starts a [`TestServer`] with hold storage and the given [`ServerOpts`], or returns
+/// from the test (SKIPPED) without a database.
+#[macro_export]
+macro_rules! held_server {
+    ($opts:expr) => {
+        match $crate::TestServer::start_with($crate::ServerOpts {
+            holds: true,
+            ..$opts
+        })
+        .await
+        {
+            Some(s) => s,
+            None => {
+                eprintln!(
+                    "SKIPPED {}: Docker is not available and SYNK_TEST_DATABASE_URL is not set",
+                    module_path!()
+                );
+                return;
+            }
+        }
+    };
+}
+
 fn relaxed_limits() -> RateLimits {
     let lots = Limit::per_minute(10_000);
     RateLimits {
@@ -218,6 +250,253 @@ struct Process {
     state: AppState,
 }
 
+/// How the hold storage misbehaves (a malicious or broken server), and what it saw.
+#[derive(Debug, Default)]
+pub struct Tamper {
+    faults: Mutex<Vec<Fault>>,
+    put_delay: Mutex<Option<Duration>>,
+    get_delay: Mutex<Option<Duration>>,
+    stall_puts_after: Mutex<Option<usize>>,
+    stall_gets_after: Mutex<Option<usize>>,
+    puts: Mutex<Vec<(HoldId, ObjectName)>>,
+    gets: Mutex<Vec<Served>>,
+}
+
+/// One download the hold storage served: hold, object, byte range.
+pub type Served = (HoldId, ObjectName, Option<Range<u64>>);
+
+/// One way of serving something else than what was stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// Flip one bit in every answer for this segment.
+    Flip {
+        /// Segment index.
+        segment: u64,
+    },
+    /// Serve another segment's bytes (same range) for this segment.
+    Swap {
+        /// Segment asked for.
+        segment: u64,
+        /// Segment served.
+        with: u64,
+    },
+    /// Serve only the first half of every answer for this segment, zero-filled to the
+    /// promised length (a truncated object behind a correct `Content-Length`).
+    Truncate {
+        /// Segment index.
+        segment: u64,
+    },
+    /// Serve the segments of another hold.
+    OtherHold {
+        /// The hold whose segments are served instead.
+        from: HoldId,
+    },
+    /// Serve these bytes as the header of every hold (an old header replayed).
+    Header(Vec<u8>),
+    /// Every storage call fails (the object store is down).
+    Down,
+}
+
+impl Tamper {
+    /// Adds a fault.
+    pub fn add(&self, fault: Fault) {
+        self.faults.lock().unwrap().push(fault);
+    }
+
+    /// Removes every fault and delay.
+    pub fn clear(&self) {
+        self.faults.lock().unwrap().clear();
+        *self.put_delay.lock().unwrap() = None;
+        *self.get_delay.lock().unwrap() = None;
+        *self.stall_puts_after.lock().unwrap() = None;
+        *self.stall_gets_after.lock().unwrap() = None;
+    }
+
+    /// Stops storing segments once `n` were stored in total (uploads then hang, like a
+    /// stuck object store), until called with `None`.
+    pub fn stall_puts_after(&self, n: Option<usize>) {
+        *self.stall_puts_after.lock().unwrap() = n;
+    }
+
+    /// Stops serving segments once `n` downloads were served in total, until called
+    /// with `None`.
+    pub fn stall_gets_after(&self, n: Option<usize>) {
+        *self.stall_gets_after.lock().unwrap() = n;
+    }
+
+    fn puts_stalled(&self) -> bool {
+        let limit = *self.stall_puts_after.lock().unwrap();
+        limit.is_some_and(|n| self.segment_puts().len() >= n)
+    }
+
+    fn gets_stalled(&self) -> bool {
+        let limit = *self.stall_gets_after.lock().unwrap();
+        limit.is_some_and(|n| self.segment_gets() >= n)
+    }
+
+    /// Makes every upload take this long (a slow store), so a test can act mid-upload.
+    pub fn slow_puts(&self, delay: Option<Duration>) {
+        *self.put_delay.lock().unwrap() = delay;
+    }
+
+    /// Makes every download start this late.
+    pub fn slow_gets(&self, delay: Option<Duration>) {
+        *self.get_delay.lock().unwrap() = delay;
+    }
+
+    /// Objects stored so far, in order (repeats included).
+    pub fn puts(&self) -> Vec<(HoldId, ObjectName)> {
+        self.puts.lock().unwrap().clone()
+    }
+
+    /// Segments stored so far (repeats included).
+    pub fn segment_puts(&self) -> Vec<(HoldId, u64)> {
+        self.puts()
+            .into_iter()
+            .filter_map(|(h, n)| match n {
+                ObjectName::Segment(i) => Some((h, i)),
+                ObjectName::Header => None,
+            })
+            .collect()
+    }
+
+    /// Downloads served so far, in order.
+    pub fn gets(&self) -> Vec<Served> {
+        self.gets.lock().unwrap().clone()
+    }
+
+    /// Segment downloads served so far.
+    pub fn segment_gets(&self) -> usize {
+        self.gets()
+            .iter()
+            .filter(|(_, n, _)| matches!(n, ObjectName::Segment(_)))
+            .count()
+    }
+
+    fn faults(&self) -> Vec<Fault> {
+        self.faults.lock().unwrap().clone()
+    }
+}
+
+/// The server's file storage behind a [`Tamper`].
+#[derive(Debug)]
+struct TamperStorage {
+    inner: FsStorage,
+    tamper: Arc<Tamper>,
+}
+
+async fn collect(mut stream: ByteStream) -> Result<Vec<u8>, StorageError> {
+    use futures_util::StreamExt as _;
+    let mut out = Vec::new();
+    while let Some(piece) = stream.next().await {
+        out.extend_from_slice(&piece.map_err(StorageError::from)?);
+    }
+    Ok(out)
+}
+
+fn one_piece(data: Vec<u8>) -> ByteStream {
+    Box::pin(futures_util::stream::once(async move {
+        Ok(bytes::Bytes::from(data))
+    }))
+}
+
+impl HoldStorage for TamperStorage {
+    fn put(&self, key: ObjectKey, data: bytes::Bytes) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(async move {
+            let delay = *self.tamper.put_delay.lock().unwrap();
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
+            if self.tamper.faults().contains(&Fault::Down) {
+                return Err(StorageError::Backend("test: storage down".into()));
+            }
+            while matches!(key.name, ObjectName::Segment(_)) && self.tamper.puts_stalled() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            self.inner.put(key, data).await?;
+            self.tamper.puts.lock().unwrap().push((key.hold, key.name));
+            Ok(())
+        })
+    }
+
+    fn get(
+        &self,
+        key: ObjectKey,
+        range: Option<Range<u64>>,
+    ) -> BoxFuture<'_, Result<ByteStream, StorageError>> {
+        Box::pin(async move {
+            let delay = *self.tamper.get_delay.lock().unwrap();
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
+            let faults = self.tamper.faults();
+            if faults.contains(&Fault::Down) {
+                return Err(StorageError::Backend("test: storage down".into()));
+            }
+            while matches!(key.name, ObjectName::Segment(_)) && self.tamper.gets_stalled() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            self.tamper
+                .gets
+                .lock()
+                .unwrap()
+                .push((key.hold, key.name, range.clone()));
+            let mut served: Option<Vec<u8>> = None;
+            for fault in &faults {
+                match (fault, key.name) {
+                    (Fault::Header(bytes), ObjectName::Header) => served = Some(bytes.clone()),
+                    (Fault::Flip { segment }, ObjectName::Segment(s)) if *segment == s => {
+                        let mut data = collect(self.inner.get(key, range.clone()).await?).await?;
+                        if let Some(b) = data.get_mut(9) {
+                            *b ^= 0x04;
+                        }
+                        served = Some(data);
+                    }
+                    (Fault::Swap { segment, with }, ObjectName::Segment(s)) if *segment == s => {
+                        let other = ObjectKey::segment(key.hold, *with);
+                        served = Some(collect(self.inner.get(other, range.clone()).await?).await?);
+                    }
+                    (Fault::Truncate { segment }, ObjectName::Segment(s)) if *segment == s => {
+                        let mut data = collect(self.inner.get(key, range.clone()).await?).await?;
+                        let half = data.len() / 2;
+                        data[half..].fill(0);
+                        served = Some(data);
+                    }
+                    (Fault::OtherHold { from }, ObjectName::Segment(s)) => {
+                        let other = ObjectKey::segment(*from, s);
+                        served = Some(collect(self.inner.get(other, range.clone()).await?).await?);
+                    }
+                    _ => {}
+                }
+            }
+            match served {
+                Some(data) => Ok(one_piece(data)),
+                None => self.inner.get(key, range).await,
+            }
+        })
+    }
+
+    fn list(&self, hold: HoldId) -> BoxFuture<'_, Result<Vec<ObjectName>, StorageError>> {
+        self.inner.list(hold)
+    }
+
+    fn delete_hold(&self, hold: HoldId) -> BoxFuture<'_, Result<u64, StorageError>> {
+        self.inner.delete_hold(hold)
+    }
+}
+
+/// Hold-store settings of a [`TestServer`] (`None`: the server's defaults).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServerOpts {
+    /// Give the server hold storage (a temp directory behind [`Tamper`]). Without it
+    /// the hold endpoints answer 503, as in the tests of task 22.
+    pub holds: bool,
+    /// `SYNK_HOLD_MAX_FILE_BYTES`.
+    pub max_file_bytes: Option<u64>,
+    /// `SYNK_HOLD_MAX_SENDER_BYTES`.
+    pub max_sender_bytes: Option<u64>,
+}
+
 /// The real server on fixed local ports with a fake clock.
 pub struct TestServer {
     db_url: String,
@@ -225,6 +504,10 @@ pub struct TestServer {
     relay_port: u16,
     /// The server's time; advance it to expire sessions or release devices.
     pub clock: Arc<FakeClock>,
+    /// The hold storage's faults and call log.
+    pub tamper: Arc<Tamper>,
+    storage_dir: TempDir,
+    opts: ServerOpts,
     process: Mutex<Option<Process>>,
 }
 
@@ -241,6 +524,11 @@ impl std::fmt::Debug for TestServer {
 impl TestServer {
     /// A fresh database and a running server; `None` without PostgreSQL.
     pub async fn start() -> Option<Self> {
+        Self::start_with(ServerOpts::default()).await
+    }
+
+    /// [`TestServer::start`] with other hold-store limits.
+    pub async fn start_with(opts: ServerOpts) -> Option<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let db_url = fresh_database().await?;
         let server = Self {
@@ -248,10 +536,47 @@ impl TestServer {
             api_port: free_port(),
             relay_port: free_port(),
             clock: Arc::new(FakeClock::at_system_time()),
+            tamper: Arc::new(Tamper::default()),
+            storage_dir: TempDir::new("holds"),
+            opts,
             process: Mutex::new(None),
         };
         server.launch();
         Some(server)
+    }
+
+    /// The directory the hold store keeps its objects in.
+    pub fn storage_dir(&self) -> &Path {
+        &self.storage_dir.0
+    }
+
+    /// Every file under the hold storage directory, with its bytes.
+    pub fn stored_objects(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if let Ok(bytes) = std::fs::read(&path) {
+                    out.push((path, bytes));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self.storage_dir(), &mut out);
+        out.sort();
+        out
+    }
+
+    /// Runs the server's hold sweeper once, at the fake clock's time.
+    pub async fn sweep(&self) {
+        self.run(|state| async move {
+            synk_server::holds::sweep(&state).await.expect("sweep");
+        })
+        .await;
     }
 
     /// API base URL.
@@ -282,12 +607,24 @@ impl TestServer {
         c.relay.audit_secs = 3600;
         // Session re-checks on the event stream every 2 s (expiry tests).
         c.presence.ping_interval = Duration::from_secs(2);
+        if let Some(n) = self.opts.max_file_bytes {
+            c.holds.max_file_bytes = n;
+        }
+        if let Some(n) = self.opts.max_sender_bytes {
+            c.holds.max_sender_bytes = n;
+        }
         c
     }
 
     fn launch(&self) {
         let config = self.config();
         let clock = self.clock.clone();
+        let storage: Option<Arc<dyn HoldStorage>> = self.opts.holds.then(|| {
+            Arc::new(TamperStorage {
+                inner: FsStorage::new(self.storage_dir()),
+                tamper: self.tamper.clone(),
+            }) as Arc<dyn HoldStorage>
+        });
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
         let thread = std::thread::spawn(move || {
@@ -300,7 +637,10 @@ impl TestServer {
                 let pool = synk_server::db::connect(&config)
                     .await
                     .expect("connect + migrate");
-                let state = AppState::new(config.clone(), pool, clock);
+                let state = match storage {
+                    Some(storage) => AppState::with_holds(config.clone(), pool, clock, storage),
+                    None => AppState::new(config.clone(), pool, clock),
+                };
                 let relay = synk_server::relay::spawn(&state).await.expect("relay");
                 let listener = tokio::net::TcpListener::bind(config.listen_addr)
                     .await
@@ -401,15 +741,43 @@ pub struct EngineOpts {
     pub retry: Option<synk_core::Retry>,
     /// Slow down serving (sender): sleep this long per leaf.
     pub serve_delay: Option<Duration>,
+    /// Held-route timing (default: the engine's).
+    pub held: Option<synk_core::engine::HeldTuning>,
 }
 
-/// Sleeps per leaf served: a slow sender, so a test can act mid-transfer.
-#[derive(Debug)]
-struct SlowServe(Duration);
+/// What a device moved, by route (every engine of the device adds to the same counts).
+#[derive(Debug, Default)]
+pub struct Counts {
+    /// Leaves put on lanes (sender, direct or relayed): `(file, leaf)`.
+    pub served: Mutex<Vec<(u32, u64)>>,
+    /// Hold segments the server stored (sender): `(file, segment)`.
+    pub uploaded: Mutex<Vec<(u32, u64)>>,
+    /// Leaves fetched from the hold store and verified (receiver): `(file, leaf)`.
+    pub downloaded: Mutex<Vec<(u32, u64)>>,
+}
 
-impl synk_core::TransferObserver for SlowServe {
-    fn leaf_served(&self, _id: TransferId, _file: u32, _leaf: u64, _bytes: u64) {
-        std::thread::sleep(self.0);
+/// Counts what moves; optionally sleeps per leaf served (a slow sender, so a test can
+/// act mid-transfer).
+#[derive(Debug)]
+struct Observer {
+    delay: Option<Duration>,
+    counts: Arc<Counts>,
+}
+
+impl synk_core::TransferObserver for Observer {
+    fn leaf_served(&self, _id: TransferId, file: u32, leaf: u64, _bytes: u64) {
+        self.counts.served.lock().unwrap().push((file, leaf));
+        if let Some(d) = self.delay {
+            std::thread::sleep(d);
+        }
+    }
+
+    fn hold_segment_uploaded(&self, _id: TransferId, file: u32, segment: u64, _bytes: u64) {
+        self.counts.uploaded.lock().unwrap().push((file, segment));
+    }
+
+    fn hold_leaf_downloaded(&self, _id: TransferId, file: u32, leaf: u64, _bytes: u64) {
+        self.counts.downloaded.lock().unwrap().push((file, leaf));
     }
 }
 
@@ -425,6 +793,8 @@ pub struct Device {
     pub link: ServerLink,
     /// The running engine, if any.
     pub engine: Option<Engine>,
+    /// What this device's engines moved, by route.
+    pub counts: Arc<Counts>,
     link_events: Arc<Mutex<Vec<LinkEvent>>>,
     transfer_events: Arc<Mutex<Vec<TransferEvent>>>,
 }
@@ -488,6 +858,7 @@ impl Device {
             secrets,
             link,
             engine: None,
+            counts: Arc::new(Counts::default()),
             link_events,
             transfer_events: Arc::new(Mutex::new(Vec::new())),
         }
@@ -512,8 +883,12 @@ impl Device {
         if let Some(r) = opts.retry {
             cfg.retry = r;
         }
-        if let Some(d) = opts.serve_delay {
-            cfg.observer = Some(Arc::new(SlowServe(d)));
+        cfg.observer = Some(Arc::new(Observer {
+            delay: opts.serve_delay,
+            counts: self.counts.clone(),
+        }));
+        if let Some(held) = opts.held {
+            cfg.held = held;
         }
         cfg
     }
@@ -543,6 +918,14 @@ impl Device {
         if let Some(e) = self.engine.take() {
             e.shutdown().await;
         }
+    }
+
+    /// Stops the engine like a kill: no checkpoint, nothing told to anyone (its tasks
+    /// stop where they are; the endpoint goes with them).
+    pub async fn kill_engine(&mut self) {
+        drop(self.engine.take());
+        // Let the tasks notice and the endpoint close.
+        tokio::time::sleep(Duration::from_millis(300)).await;
     }
 
     /// The running engine.
@@ -593,10 +976,22 @@ impl Device {
         what: &str,
         pred: impl Fn(&TransferState) -> bool,
     ) -> TransferState {
-        wait_until(&format!("{}: {what}", self.name), || {
-            self.states(id).into_iter().find(|s| pred(s))
-        })
-        .await
+        let deadline = Instant::now() + WAIT;
+        loop {
+            if let Some(s) = self.states(id).into_iter().find(|s| pred(s)) {
+                return s;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {}: {what}; states of the transfer: {:?}; link: {:?}; \
+                 link events: {:?}",
+                self.name,
+                self.states(id),
+                self.link.state(),
+                self.link_events()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Waits until a link event matching `pred` arrived.

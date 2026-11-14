@@ -4,20 +4,16 @@ Status on 2026-11-14. Task numbers match `docs/PLAN.md`; behaviour is defined in
 
 Owner decision (2026-11-14): finish writing the code first and test later. Workers compile and run the fast existing test suites only. Long soak loops, manual demos, real-device runs and network-matrix runs move to the "Testing later" list below. Where a device is needed, use the Android emulator (AVDs `Pixel_8`, `Pixel_9`); there is no physical phone for now.
 
-## Done (13 of 22, committed)
+## Done (14 of 22, committed)
 
-1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link
+1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 10 Engine held route and encryption (code complete; testing deferred) · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link
 
-## In progress (uncommitted in the working tree, workers stopped)
+## In progress
 
-### 10. Engine held route and encryption
-Written so far: hold crypto module (`engine/hold_crypto.rs`), sender upload (`engine/hold_send.rs`), shared hold state (`engine/hold.rs`), link hold client (`link/hold.rs`), test file `crates/synk-link-tests/tests/held.rs`; download side (`engine/hold_recv.rs`) was in progress.
-Left to write:
-- Receiver download: fetch header, verify sender signature against the pinned device key, open HPKE, validate like a direct offer, ranged segment downloads, per-leaf AEAD open + leaf CV check, durable checkpoints, root check, rename, `delivered`.
-- Route switching: receiver online mid-upload → direct; sender online mid-download → direct via `Resume`; back to hold when the peer disappears again. No leaf fetched twice.
-- Expired / quota / cancel handling; `Engine::start` must not fail when the relay refuses or the server is down.
-- CLI: `send @user` to an offline receiver goes through the hold; `recv` picks held files up; `transfers` shows Held/Expired.
-- PROTOCOL.md §7 rationale for the security review.
+### 10. Engine held route and encryption — DONE (code complete 2026-11-14, committed)
+ Written: hold crypto (`engine/hold_crypto.rs`: HPKE header, per-leaf AEAD, envelope signature, content-key wrap at rest, RFC 9180 A.2.1 vectors + negative tests), shared hold state and manager/janitor (`engine/hold.rs`: `HoldService`, `HeldTuning`, ready-hold inspection against the pinned device key, replay list, durable delete list), sender upload (`engine/hold_send.rs`, driven from `engine/send.rs`: upload at once when presence says offline, after 30 s otherwise; resume from the server's status; `Held{expires_at}`; `HoldDelivered` → Delivered; `HoldExpired`/410 → Expired; quota → `Failed(QuotaExceeded)` + `Cancel`; holds deleted on cancel, on direct delivery, at the end), receiver download (`engine/hold_recv.rs`, driven from `engine/receive.rs`: same schedule/reservation/verification/checkpoint/finisher as lanes, ranged GETs at sealed-leaf boundaries, `POST delivered` retried, `Delivered` answer for a re-offered ended send), route switching both ways (`Via::Session` preferred over `Via::Hold`; `Resume` carries leaves from either route), link wiring (`link/hold.rs`, `EngineControl::{hold_event, link_connected, peer_presence}`), `Engine::start` tolerant of a refused or absent relay (`EngineConfig::relay_wait`), store additions (`HoldUpload`, `h<i>.sealed`, `holds/deletes.cbor`, `holds/ended.log`), CLI (`send --wait`, Held/Expired in `transfers`, `recv` fetches held files), PROTOCOL §4.4/§6/§7 incl. the §7.1 rationale for the security review, `just test-held`.
+Tests written: `engine/hold_tests.rs` (in-memory hold store: round trip, kills both sides, outage, route switches, expiry, quota, cancel, tampering, replay, deferred offer, grace time, relay-less start) and `crates/synk-link-tests/tests/held.rs` (real server + PostgreSQL: the same cases end to end, ciphertext-only storage scan, storage empty afterwards, tampering storage, removed contact, partly delivered multi-file send).
+Left: see "Testing later"; the security review (task 21) of §7.1 and `hold_crypto.rs`; task 12 maps the new types.
 
 ### 12. FFI surface (Rust ↔ Flutter bridge)
 Written so far: bridge API (`crates/synk-ffi/src/api/{synk,types}.rs`, `src/app/`), history store (`synk-core/src/history.rs`), Dart side (`app/lib/engine/*`: backend, store, fake engine, models, native engine, providers, repositories, UI mapping), generated bindings, tests under `app/test/engine/` and `app/test_native/`.

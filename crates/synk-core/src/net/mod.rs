@@ -50,9 +50,6 @@ use crate::contacts::ContactPolicy;
 use crate::events::Route;
 use crate::identity::TransportSecret;
 
-/// How long `bind` waits for the configured relay to accept this endpoint.
-const RELAY_ONLINE_WAIT: Duration = Duration::from_secs(10);
-
 /// Application close codes (`docs/PROTOCOL.md` §4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseCode {
@@ -276,6 +273,8 @@ pub(crate) struct NetConfig {
     /// No IP transports: every path goes through the relay (task 22; a network where
     /// direct UDP is blocked, and the relayed-route tests).
     pub relay_only: bool,
+    /// How long `bind` waits for the relay to accept this endpoint.
+    pub relay_wait: Duration,
     /// Test-only switches.
     #[cfg(test)]
     pub test: NetTestOptions,
@@ -366,8 +365,12 @@ pub struct Node {
 }
 
 impl Node {
-    /// Binds the endpoint. With a relay URL, waits up to 10 s for the relay to accept
-    /// this endpoint and fails if it explicitly refused it.
+    /// Binds the endpoint. With a relay URL, waits up to `relay_wait` for the relay to
+    /// accept this endpoint, so the first address includes the relay. The relay never
+    /// makes this fail: unreachable (the server is away) or refusing this device ("not
+    /// a registered device", or its access check is down), the endpoint runs without
+    /// it, iroh keeps trying with backoff, and [`Node::status`] reports
+    /// [`RelayState::Connecting`] or [`RelayState::Refused`].
     pub(crate) async fn bind(cfg: NetConfig) -> Result<Self, NetError> {
         let relay = match &cfg.relay_url {
             Some(url) => Some(
@@ -400,25 +403,24 @@ impl Node {
             .bind()
             .await
             .map_err(|e| NetError::Bind(e.to_string()))?;
-        if relay.is_some()
-            && tokio::time::timeout(RELAY_ONLINE_WAIT, ep.online())
-                .await
-                .is_err()
-        {
+        if relay.is_some() && !cfg.relay_wait.is_zero() {
             use iroh::Watcher;
-            let denied: Vec<String> = ep
-                .home_relay_status()
-                .get()
-                .iter()
-                .filter_map(|s| s.auth_denied_reason().map(str::to_string))
-                .collect();
-            if !denied.is_empty() {
-                ep.close().await;
-                return Err(NetError::Bind(format!(
-                    "relay refused this device: {}",
-                    denied.join("; ")
-                )));
-            }
+            // Until connected, explicitly refused, or out of time; whichever is first.
+            let mut statuses = ep.home_relay_status().stream();
+            let refused = async {
+                while let Some(s) = statuses.next().await {
+                    if s.iter().any(|r| r.auth_denied_reason().is_some()) {
+                        break;
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(cfg.relay_wait, async {
+                tokio::select! {
+                    () = ep.online() => {}
+                    () = refused => {}
+                }
+            })
+            .await;
         }
         Ok(Self {
             ep,

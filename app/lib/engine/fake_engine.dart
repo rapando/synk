@@ -1,0 +1,882 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'engine_backend.dart';
+import 'models.dart';
+
+/// An in-memory [EngineBackend] for widget and repository tests (tasks 15/16).
+///
+/// It behaves like the engine where the UI can tell: state changes arrive as
+/// numbered events, a snapshot carries the latest number, errors are
+/// [EngineError]s with the real codes. Tests script the other side with the
+/// `simulate…`/`set…` methods and read [calls] to check what the UI asked for.
+///
+/// ```dart
+/// final engine = FakeEngine.registered('sam', contacts: [FakeEngine.contact('bob')]);
+/// await tester.pumpWidget(ProviderScope(
+///   overrides: [engineBackendProvider.overrideWithValue(engine)],
+///   child: const SynkApp(),
+/// ));
+/// final id = engine.simulateIncoming('bob', {'photo.jpg': 2000000});
+/// engine.simulateProgress(id, 1000000);
+/// ```
+class FakeEngine implements EngineBackend {
+  FakeEngine({
+    EngineState initial = EngineState.initial,
+    this.reattached = false,
+    DateTime Function()? clock,
+  }) : _state = initial,
+       _clock = clock ?? DateTime.now;
+
+  /// A registered device with [contacts] and an online link.
+  factory FakeEngine.registered(
+    String username, {
+    List<Contact> contacts = const [],
+    List<Transfer> transfers = const [],
+    DateTime Function()? clock,
+  }) => FakeEngine(
+    clock: clock,
+    initial: EngineState(
+      identity: Identity(kind: IdentityKind.registered, username: username),
+      link: const LinkInfo(
+        connection: LinkConnection.online,
+        relay: RelayConnection.connected,
+        engineRunning: true,
+      ),
+      contacts: ContactsState(contacts: contacts),
+      transfers: transfers,
+    ),
+  );
+
+  /// A connected contact for test set-up.
+  static Contact contact(
+    String username, {
+    bool online = true,
+    bool isMine = false,
+    ContactStatus status = ContactStatus.connected,
+  }) => Contact(
+    username: username,
+    online: online,
+    isMine: isMine,
+    status: status,
+    since: DateTime.fromMillisecondsSinceEpoch(0),
+  );
+
+  @override
+  final bool reattached;
+
+  @override
+  bool get insecureSoftwareKeys => true;
+
+  final DateTime Function() _clock;
+  final _events = StreamController<EngineEvent>.broadcast();
+  EngineState _state;
+  int _seq = 0;
+  int _ids = 0;
+
+  /// Every call the app made, e.g. `pause:<id>`, `send:bob`.
+  final List<String> calls = [];
+
+  /// Usernames someone else has (register fails with `usernameTaken`).
+  final Set<String> takenUsernames = {};
+
+  /// Usernames that already added this device (an add connects at once).
+  final Set<String> mutualAdds = {};
+
+  /// Invite links → inviter username, for preview/accept.
+  final Map<String, String> invitesFromOthers = {};
+
+  /// File sizes for [send] by path (default 1000 bytes).
+  final Map<String, int> fileSizes = {};
+
+  /// The next call throws this (then it is cleared).
+  EngineError? failNext;
+
+  bool _shutDown = false;
+
+  /// Current state (what a snapshot would return).
+  EngineState get state => _state;
+
+  // ---------------------------------------------------------------- plumbing
+
+  void _check(String call) {
+    calls.add(call);
+    if (_shutDown) {
+      throw const EngineError(EngineErrorCode.shutDown, 'shut down');
+    }
+    final f = failNext;
+    if (f != null) {
+      failNext = null;
+      throw f;
+    }
+  }
+
+  void _emit(EngineEvent Function(int seq) make) {
+    _seq += 1;
+    _events.add(make(_seq));
+  }
+
+  void _putTransfer(Transfer t) {
+    final list = [..._state.transfers];
+    final i = list.indexWhere((x) => x.id == t.id);
+    if (i >= 0) {
+      list[i] = t;
+    } else {
+      list.add(t);
+    }
+    _state = _state.copyWith(transfers: List.unmodifiable(list));
+    _emit((seq) => TransferUpdated(seq, t));
+  }
+
+  Transfer _need(String id) {
+    final t = _state.transfer(id);
+    if (t == null) {
+      throw const EngineError(
+        EngineErrorCode.unknownTransfer,
+        'unknown transfer',
+      );
+    }
+    return t;
+  }
+
+  static TransferPhase _moving(Transfer t) =>
+      t.isOutgoing ? TransferPhase.sending : TransferPhase.receiving;
+
+  Transfer _withPhase(
+    Transfer t,
+    TransferPhase phase, {
+    PauseKind pause = PauseKind.none,
+    String? errorCode,
+    bool byPeer = false,
+    int? heldHoursLeft,
+    bool keepDoneFiles = true,
+  }) {
+    final now = _clock();
+    final finished = switch (phase) {
+      TransferPhase.delivered ||
+      TransferPhase.saved ||
+      TransferPhase.expired ||
+      TransferPhase.failed ||
+      TransferPhase.cancelled => true,
+      _ => false,
+    };
+    final done =
+        phase == TransferPhase.delivered || phase == TransferPhase.saved;
+    return Transfer(
+      id: t.id,
+      peer: t.peer,
+      direction: t.direction,
+      status: TransferStatus(
+        phase: phase,
+        pause: pause,
+        errorCode: errorCode,
+        byPeer: byPeer,
+        heldHoursLeft: heldHoursLeft,
+        needsDecision:
+            pause == PauseKind.waitingForWifi &&
+            !t.isOutgoing &&
+            _state.metered,
+        keyWarning:
+            errorCode == 'not_contact' || errorCode == 'bad_certificate',
+      ),
+      files: [
+        for (final f in t.files)
+          TransferFile(
+            index: f.index,
+            name: f.name,
+            size: f.size,
+            phase:
+                keepDoneFiles &&
+                    (f.phase == TransferPhase.delivered ||
+                        f.phase == TransferPhase.saved)
+                ? f.phase
+                : phase,
+            heldHoursLeft: heldHoursLeft,
+            errorCode: errorCode,
+            doneBytes: done ? f.size : f.doneBytes,
+            savedPath: done && !t.isOutgoing
+                ? (f.savedPath ?? '/Downloads/Synk/${f.name}')
+                : f.savedPath,
+          ),
+      ],
+      note: t.note,
+      route: t.route,
+      doneBytes: done ? t.totalBytes : t.doneBytes,
+      totalBytes: t.totalBytes,
+      createdAt: t.createdAt,
+      updatedAt: now,
+      finishedAt: finished ? now : null,
+      live: !finished || t.live,
+      canSendAgain:
+          t.isOutgoing &&
+          (phase == TransferPhase.failed ||
+              phase == TransferPhase.cancelled ||
+              phase == TransferPhase.expired),
+    );
+  }
+
+  Transfer _newTransfer({
+    required String peer,
+    required TransferDirection direction,
+    required Map<String, int> files,
+    String? note,
+  }) {
+    _ids += 1;
+    final now = _clock();
+    var i = 0;
+    final list = [
+      for (final e in files.entries)
+        TransferFile(
+          index: i++,
+          name: e.key.split('/').last,
+          size: e.value,
+          phase: direction == TransferDirection.outgoing
+              ? TransferPhase.sending
+              : TransferPhase.receiving,
+          doneBytes: 0,
+        ),
+    ];
+    return Transfer(
+      id: 'fake-$_ids',
+      peer: peer,
+      direction: direction,
+      status: TransferStatus(
+        phase: direction == TransferDirection.outgoing
+            ? TransferPhase.sending
+            : TransferPhase.receiving,
+      ),
+      files: List.unmodifiable(list),
+      note: note,
+      route: TransferRoute.direct,
+      doneBytes: 0,
+      totalBytes: files.values.fold(0, (a, b) => a + b),
+      createdAt: now,
+      updatedAt: now,
+      live: true,
+    );
+  }
+
+  // ------------------------------------------------------- scripting (tests)
+
+  void setIdentity(Identity identity) {
+    _state = _state.copyWith(identity: identity);
+    _emit((seq) => IdentityChanged(seq, identity));
+  }
+
+  void setLink(LinkInfo link) {
+    _state = _state.copyWith(link: link);
+    _emit((seq) => LinkChanged(seq, link));
+  }
+
+  void setContacts(ContactsState contacts) {
+    _state = _state.copyWith(contacts: contacts);
+    _emit((seq) => ContactsChanged(seq, contacts));
+  }
+
+  /// A contact comes online or goes offline (list update plus notice).
+  void simulatePresence(String username, {required bool online}) {
+    setContacts(
+      ContactsState(
+        contacts: [
+          for (final c in _state.contacts.contacts)
+            c.username == username
+                ? Contact(
+                    username: c.username,
+                    online: online,
+                    isMine: c.isMine,
+                    status: c.status,
+                    since: c.since,
+                  )
+                : c,
+        ],
+        waiting: _state.contacts.waiting,
+      ),
+    );
+    _emit(
+      (seq) => NoticeEvent(
+        seq,
+        online ? ContactOnlineNotice(username) : ContactOfflineNotice(username),
+      ),
+    );
+  }
+
+  /// [username] presents another device key: blocked with the warning.
+  void simulateKeyChange(String username) {
+    setContacts(
+      ContactsState(
+        contacts: [
+          for (final c in _state.contacts.contacts)
+            c.username == username
+                ? Contact(
+                    username: c.username,
+                    online: false,
+                    isMine: c.isMine,
+                    status: ContactStatus.keyChanged,
+                    since: c.since,
+                  )
+                : c,
+        ],
+        waiting: _state.contacts.waiting,
+      ),
+    );
+    _emit((seq) => NoticeEvent(seq, KeyChangedNotice(username)));
+  }
+
+  /// The device key was invalidated: identity reset.
+  void simulateKeyInvalidated() {
+    const identity = Identity(kind: IdentityKind.keyInvalidated);
+    _state = _state.copyWith(identity: identity, contacts: ContactsState.empty);
+    _emit(
+      (seq) => NoticeEvent(
+        seq,
+        const IdentityInvalidatedNotice(),
+        identity: identity,
+      ),
+    );
+  }
+
+  /// A send from [peer] arrives. Returns its id.
+  String simulateIncoming(
+    String peer,
+    Map<String, int> files, {
+    String? note,
+    bool waitForWifi = false,
+  }) {
+    var t = _newTransfer(
+      peer: peer,
+      direction: TransferDirection.incoming,
+      files: files,
+      note: note,
+    );
+    if (waitForWifi) {
+      t = _withPhase(t, TransferPhase.paused, pause: PauseKind.waitingForWifi);
+    }
+    _putTransfer(t);
+    return t.id;
+  }
+
+  /// Verified bytes so far; attributed to files in order, like the engine.
+  void simulateProgress(String id, int doneBytes) {
+    final t = _need(id);
+    var left = doneBytes;
+    final files = [
+      for (final f in t.files)
+        () {
+          final d = left < f.size ? left : f.size;
+          left -= d;
+          return TransferFile(
+            index: f.index,
+            name: f.name,
+            size: f.size,
+            phase: f.phase,
+            heldHoursLeft: f.heldHoursLeft,
+            errorCode: f.errorCode,
+            doneBytes: d,
+            savedPath: f.savedPath,
+          );
+        }(),
+    ];
+    _putTransfer(
+      Transfer(
+        id: t.id,
+        peer: t.peer,
+        direction: t.direction,
+        status: t.status,
+        files: files,
+        note: t.note,
+        route: t.route,
+        doneBytes: doneBytes,
+        totalBytes: t.totalBytes,
+        createdAt: t.createdAt,
+        updatedAt: _clock(),
+        finishedAt: t.finishedAt,
+        live: t.live,
+        canSendAgain: t.canSendAgain,
+      ),
+    );
+  }
+
+  /// The send moves to [phase] (e.g. `paused` with `PauseKind.offline`,
+  /// `held` with hours left, `failed` with a code).
+  void simulatePhase(
+    String id,
+    TransferPhase phase, {
+    PauseKind pause = PauseKind.none,
+    String? errorCode,
+    bool byPeer = false,
+    int? heldHoursLeft,
+  }) => _putTransfer(
+    _withPhase(
+      _need(id),
+      phase,
+      pause: pause,
+      errorCode: errorCode,
+      byPeer: byPeer,
+      heldHoursLeft: heldHoursLeft,
+    ),
+  );
+
+  /// Delivered (outgoing) or Saved (incoming).
+  void simulateComplete(String id) {
+    final t = _need(id);
+    _putTransfer(
+      _withPhase(
+        t,
+        t.isOutgoing ? TransferPhase.delivered : TransferPhase.saved,
+      ),
+    );
+  }
+
+  void simulateRoute(String id, TransferRoute route) {
+    final t = _need(id);
+    _putTransfer(
+      Transfer(
+        id: t.id,
+        peer: t.peer,
+        direction: t.direction,
+        status: t.status,
+        files: t.files,
+        note: t.note,
+        route: route,
+        doneBytes: t.doneBytes,
+        totalBytes: t.totalBytes,
+        createdAt: t.createdAt,
+        updatedAt: _clock(),
+        finishedAt: t.finishedAt,
+        live: t.live,
+        canSendAgain: t.canSendAgain,
+      ),
+    );
+  }
+
+  /// Events were lost: the app should take a new snapshot.
+  void simulateResync() => _emit(ResyncNeeded.new);
+
+  // ------------------------------------------------------- EngineBackend
+
+  @override
+  Stream<EngineEvent> events() => _events.stream;
+
+  @override
+  Future<EngineSnapshot> snapshot() async {
+    _check('snapshot');
+    return EngineSnapshot(seq: _seq, state: _state);
+  }
+
+  @override
+  Future<void> shutdown() async {
+    calls.add('shutdown');
+    _shutDown = true;
+  }
+
+  @override
+  UsernameCheck validateUsername(String input) {
+    var s = input.trim();
+    if (s.startsWith('@')) s = s.substring(1);
+    s = s.toLowerCase();
+    if (s.length < 3 || s.length > 24) {
+      return const UsernameCheck(valid: false, problem: UsernameProblem.length);
+    }
+    if (!RegExp(r'^[a-z0-9._]+$').hasMatch(s)) {
+      return const UsernameCheck(
+        valid: false,
+        problem: UsernameProblem.character,
+      );
+    }
+    return UsernameCheck(valid: true, normalized: s);
+  }
+
+  @override
+  Future<Identity> register(String username) async {
+    _check('register:$username');
+    final check = validateUsername(username);
+    if (!check.valid) {
+      throw const EngineError(
+        EngineErrorCode.invalidUsername,
+        'invalid username',
+      );
+    }
+    if (_state.identity.isRegistered) {
+      throw const EngineError(
+        EngineErrorCode.alreadyRegistered,
+        'already registered',
+      );
+    }
+    if (takenUsernames.contains(check.normalized)) {
+      throw EngineError(
+        EngineErrorCode.usernameTaken,
+        'the username @${check.normalized} is taken',
+      );
+    }
+    final identity = Identity(
+      kind: IdentityKind.registered,
+      username: check.normalized,
+    );
+    setIdentity(identity);
+    setLink(
+      const LinkInfo(
+        connection: LinkConnection.online,
+        relay: RelayConnection.connected,
+        engineRunning: true,
+      ),
+    );
+    return identity;
+  }
+
+  @override
+  Future<void> login() async => _check('login');
+
+  @override
+  Future<Identity> wipeIdentity() async {
+    _check('wipeIdentity');
+    setIdentity(Identity.unregistered);
+    setContacts(ContactsState.empty);
+    setLink(LinkInfo.initial);
+    return Identity.unregistered;
+  }
+
+  void _needRegistered() {
+    if (!_state.identity.isRegistered) {
+      throw const EngineError(
+        EngineErrorCode.notRegistered,
+        'this device is not registered',
+      );
+    }
+  }
+
+  @override
+  Future<ContactsState> refreshContacts() async {
+    _check('refreshContacts');
+    _needRegistered();
+    return _state.contacts;
+  }
+
+  @override
+  Future<AddContactResult> addContact(String username) async {
+    _check('addContact:$username');
+    _needRegistered();
+    final name = validateUsername(username).normalized;
+    if (name == null) {
+      throw const EngineError(
+        EngineErrorCode.invalidUsername,
+        'invalid username',
+      );
+    }
+    if (mutualAdds.contains(name)) {
+      final c = contact(name);
+      setContacts(
+        ContactsState(
+          contacts: [..._state.contacts.contacts, c]
+            ..sort((a, b) => a.username.compareTo(b.username)),
+          waiting: [
+            for (final w in _state.contacts.waiting)
+              if (w.username != name) w,
+          ],
+        ),
+      );
+      return AddContactResult(connected: true, contact: c);
+    }
+    setContacts(
+      ContactsState(
+        contacts: _state.contacts.contacts,
+        waiting: [
+          ..._state.contacts.waiting,
+          WaitingContact(username: name, since: _clock()),
+        ],
+      ),
+    );
+    return const AddContactResult(connected: false);
+  }
+
+  @override
+  Future<void> removeContact(String username) async {
+    _check('removeContact:$username');
+    _needRegistered();
+    setContacts(
+      ContactsState(
+        contacts: [
+          for (final c in _state.contacts.contacts)
+            if (c.username != username) c,
+        ],
+        waiting: [
+          for (final w in _state.contacts.waiting)
+            if (w.username != username) w,
+        ],
+      ),
+    );
+  }
+
+  @override
+  Future<void> setMyDevice(String username, {required bool mine}) async {
+    _check('setMyDevice:$username:$mine');
+    _needRegistered();
+    final c = _state.contacts.byUsername(username);
+    if (c == null) {
+      throw EngineError(
+        EngineErrorCode.notAContact,
+        '@$username is not a connected contact',
+      );
+    }
+    setContacts(
+      ContactsState(
+        contacts: [
+          for (final x in _state.contacts.contacts)
+            x.username == username
+                ? Contact(
+                    username: x.username,
+                    online: x.online,
+                    isMine: mine,
+                    status: x.status,
+                    since: x.since,
+                  )
+                : x,
+        ],
+        waiting: _state.contacts.waiting,
+      ),
+    );
+  }
+
+  final List<InviteSummary> _invites = [];
+
+  @override
+  Future<Invite> createInvite() async {
+    _check('createInvite');
+    _needRegistered();
+    _ids += 1;
+    final now = _clock();
+    final invite = Invite(
+      id: 'invite-$_ids',
+      link: 'https://synk.example/i/token-$_ids',
+      appLink: 'synk://i/token-$_ids',
+      expiresAt: now.add(const Duration(days: 7)),
+    );
+    _invites.add(
+      InviteSummary(id: invite.id, createdAt: now, expiresAt: invite.expiresAt),
+    );
+    return invite;
+  }
+
+  @override
+  Future<List<InviteSummary>> invites() async {
+    _check('invites');
+    _needRegistered();
+    return List.unmodifiable(_invites);
+  }
+
+  @override
+  Future<void> cancelInvite(String id) async {
+    _check('cancelInvite:$id');
+    _invites.removeWhere((i) => i.id == id);
+  }
+
+  String _inviter(String link) {
+    final who = invitesFromOthers[link.trim()];
+    if (who == null) {
+      throw const EngineError(
+        EngineErrorCode.inviteUnavailable,
+        'the invite was used, cancelled, or expired',
+      );
+    }
+    return who;
+  }
+
+  @override
+  Future<InvitePreview> previewInvite(String link) async {
+    _check('previewInvite');
+    _needRegistered();
+    final who = _inviter(link);
+    return InvitePreview(
+      username: who,
+      alreadyConnected: _state.contacts.byUsername(who) != null,
+    );
+  }
+
+  @override
+  Future<Contact> acceptInvite(String link) async {
+    _check('acceptInvite');
+    _needRegistered();
+    final who = _inviter(link);
+    invitesFromOthers.remove(link.trim());
+    final c = contact(who);
+    setContacts(
+      ContactsState(
+        contacts: [
+          for (final x in _state.contacts.contacts)
+            if (x.username != who) x,
+          c,
+        ]..sort((a, b) => a.username.compareTo(b.username)),
+        waiting: _state.contacts.waiting,
+      ),
+    );
+    return c;
+  }
+
+  @override
+  Future<String> send(String peer, List<String> paths, {String? note}) async {
+    _check('send:$peer');
+    _needRegistered();
+    if (paths.isEmpty) {
+      throw const EngineError(
+        EngineErrorCode.noFiles,
+        'a send needs at least one file',
+      );
+    }
+    if (note != null && note.runes.length > 500) {
+      throw const EngineError(
+        EngineErrorCode.noteTooLong,
+        'the note is over 500 characters',
+      );
+    }
+    final c = _state.contacts.byUsername(peer);
+    if (c == null || !c.canSend) {
+      throw EngineError(
+        c == null ? EngineErrorCode.notAContact : EngineErrorCode.keyChanged,
+        '@$peer cannot receive files',
+      );
+    }
+    final t = _newTransfer(
+      peer: peer,
+      direction: TransferDirection.outgoing,
+      files: {for (final p in paths) p: fileSizes[p] ?? 1000},
+      note: note,
+    );
+    _putTransfer(t);
+    return t.id;
+  }
+
+  @override
+  Future<void> accept(String id) async {
+    _check('accept:$id');
+    final t = _need(id);
+    _putTransfer(_withPhase(t, _moving(t)));
+  }
+
+  @override
+  Future<void> decline(String id) async {
+    _check('decline:$id');
+    _putTransfer(_withPhase(_need(id), TransferPhase.cancelled));
+  }
+
+  @override
+  Future<void> pause(String id) async {
+    _check('pause:$id');
+    _putTransfer(
+      _withPhase(_need(id), TransferPhase.paused, pause: PauseKind.user),
+    );
+  }
+
+  @override
+  Future<void> resume(String id) async {
+    _check('resume:$id');
+    final t = _need(id);
+    _putTransfer(_withPhase(t, _moving(t)));
+  }
+
+  @override
+  Future<void> cancel(String id) async {
+    _check('cancel:$id');
+    _putTransfer(_withPhase(_need(id), TransferPhase.cancelled));
+  }
+
+  @override
+  Future<void> retry(String id) async {
+    _check('retry:$id');
+    _need(id);
+  }
+
+  @override
+  Future<String> sendAgain(String id) async {
+    _check('sendAgain:$id');
+    final t = _need(id);
+    if (!t.canSendAgain || t.peer == null) {
+      throw const EngineError(
+        EngineErrorCode.notAllowed,
+        'this send cannot be sent again',
+      );
+    }
+    final again = _newTransfer(
+      peer: t.peer!,
+      direction: TransferDirection.outgoing,
+      files: {for (final f in t.files) f.name: f.size},
+      note: t.note,
+    );
+    _putTransfer(again);
+    return again.id;
+  }
+
+  @override
+  Future<void> pauseAll() async {
+    _check('pauseAll');
+    for (final t in _state.transfers.where((t) => !t.status.isFinished)) {
+      _putTransfer(_withPhase(t, TransferPhase.paused, pause: PauseKind.user));
+    }
+  }
+
+  @override
+  Future<void> resumeAll() async {
+    _check('resumeAll');
+    for (final t in _state.transfers.where(
+      (t) => t.status.pause == PauseKind.user,
+    )) {
+      _putTransfer(_withPhase(t, _moving(t)));
+    }
+  }
+
+  @override
+  Future<TransferDetails> transferDetails(String id) async {
+    _check('transferDetails:$id');
+    final t = _need(id);
+    const leaf = 256 * 1024;
+    return TransferDetails(
+      transfer: t,
+      route: t.route,
+      verifiedBytes: t.doneBytes,
+      verifiedParts: t.doneBytes ~/ leaf,
+      totalParts: (t.totalBytes + leaf - 1) ~/ leaf,
+    );
+  }
+
+  @override
+  Future<int> deleteHistory(List<String> ids) async {
+    _check('deleteHistory');
+    var n = 0;
+    for (final id in ids) {
+      final t = _state.transfer(id);
+      if (t == null || !t.status.isFinished) continue;
+      _state = _state.copyWith(
+        transfers: List.unmodifiable(_state.transfers.where((x) => x.id != id)),
+      );
+      _emit((seq) => TransferRemoved(seq, id));
+      n++;
+    }
+    return n;
+  }
+
+  @override
+  Future<void> networkChanged() async => _check('networkChanged');
+
+  @override
+  Future<void> setMetered(bool metered) async {
+    _check('setMetered:$metered');
+    _state = _state.copyWith(metered: metered);
+    // Like the engine: sends waiting for Wi-Fi start on Wi-Fi.
+    for (final t in _state.transfers) {
+      if (t.status.pause == PauseKind.waitingForWifi) {
+        _putTransfer(
+          metered
+              ? _withPhase(
+                  t,
+                  TransferPhase.paused,
+                  pause: PauseKind.waitingForWifi,
+                )
+              : _withPhase(t, _moving(t)),
+        );
+      }
+    }
+  }
+
+  /// Closes the event stream (end of a test).
+  @visibleForTesting
+  Future<void> close() => _events.close();
+}

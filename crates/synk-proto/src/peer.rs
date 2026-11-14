@@ -336,6 +336,9 @@ pub enum ErrorCode {
     Paused,
     /// Unexpected internal failure.
     Internal,
+    /// The hold store refused the file: over the limit per file or per sender
+    /// (PROTOCOL §4.5; found by the sender, which then fails the send).
+    QuotaExceeded,
     /// A code this version does not know.
     #[serde(other)]
     Unknown,
@@ -372,6 +375,7 @@ impl ErrorCode {
             | ErrorCode::Cancelled
             | ErrorCode::SourceChanged
             | ErrorCode::TooLarge
+            | ErrorCode::QuotaExceeded
             | ErrorCode::VerificationFailed => Disposition::Fail,
         }
     }

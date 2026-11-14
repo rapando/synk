@@ -15,7 +15,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 7 | Server contacts and invites | medium | 6 | done |
 | 8 | Server presence and relay | heavy | 6 | done |
 | 9 | Server hold store | careful | 6 | done |
-| 10 | Engine held route and encryption | fable | 4, 9, 22 | todo |
+| 10 | Engine held route and encryption | fable | 4, 9, 22 | done |
 | 11 | Network test harness | heavy | 4, 8 | done |
 | 12 | FFI surface | careful | 4, 7, 22 | todo |
 | 13 | App theme and components | medium | 1 | done |

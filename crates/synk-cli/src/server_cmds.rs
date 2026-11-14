@@ -44,10 +44,13 @@ pub const USAGE: &str = "server mode (every command takes --server URL --state-d
   synk-cli invite create|list
   synk-cli invite cancel INVITE_ID
   synk-cli invite preview|accept TOKEN_OR_LINK
-  synk-cli send @USERNAME [FILE...] [--note TEXT]
-      (no files: continue the unfinished sends of the state directory)
+  synk-cli send @USERNAME [FILE...] [--note TEXT] [--wait]
+      (no files: continue the unfinished sends of the state directory. A receiver
+      that is offline gets the files through the server's hold store, end-to-end
+      encrypted: the command ends once they are held there, or with --wait when
+      they are delivered or expired)
   synk-cli recv [--out DIR] [--count N]  (accepts from contacts until stopped, or N
-      transfers ended)
+      transfers ended; files held on the server for this device are fetched too)
   synk-cli transfers --state-dir DIR
     --relay URL      the server's relay (default: https://relay.<domain> for an
                      https://api.<domain> server; required otherwise for send, recv,
@@ -594,6 +597,7 @@ async fn send(
 ) -> Result<()> {
     let note = take(&mut rest, "--note")?;
     let relay_only = take_switch(&mut rest, "--relay-only");
+    let wait = take_switch(&mut rest, "--wait");
     if rest.iter().any(|a| a.starts_with("--")) {
         bail!("unknown option in {rest:?}\n{USAGE}");
     }
@@ -628,6 +632,16 @@ async fn send(
                 let Some(ev) = ev else { break };
                 if printer.print(&ev) {
                     waiting.remove(&ev.id());
+                }
+                // Held: the files wait on the server for the receiver; nothing more
+                // happens here until it fetches them (or 24 h pass).
+                if !wait
+                    && let TransferEvent::State {
+                        id,
+                        state: synk_core::TransferState::Held { .. },
+                    } = &ev
+                {
+                    waiting.remove(id);
                 }
             }
             Some(lev) = link_events.recv() => print_link_event(&lev),

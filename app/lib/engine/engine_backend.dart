@@ -1,0 +1,261 @@
+import 'package:flutter/foundation.dart';
+
+import 'models.dart';
+
+/// The engine as the repositories see it. Two implementations:
+///
+/// - `NativeEngine` (`native_engine.dart`): the Rust engine through the
+///   generated bindings. The only code that touches the bindings.
+/// - `FakeEngine` (`fake_engine.dart`): in memory, scriptable, for widget and
+///   repository tests.
+///
+/// Widgets never use a backend directly; they use the repositories and the
+/// providers in `providers.dart`.
+abstract interface class EngineBackend {
+  /// This handle attached to an engine that was already running (hot restart,
+  /// Android activity recreation).
+  bool get reattached;
+
+  /// Development keys in plain files (never in release builds).
+  bool get insecureSoftwareKeys;
+
+  /// The one event stream. Subscribe before taking [snapshot]: events with
+  /// `seq <= snapshot.seq` are already in it.
+  Stream<EngineEvent> events();
+
+  Future<EngineSnapshot> snapshot();
+
+  /// Stops the engine (transfers continue at the next start).
+  Future<void> shutdown();
+
+  // Identity.
+  UsernameCheck validateUsername(String input);
+  Future<Identity> register(String username);
+  Future<void> login();
+  Future<Identity> wipeIdentity();
+
+  // Contacts and invites.
+  Future<ContactsState> refreshContacts();
+  Future<AddContactResult> addContact(String username);
+  Future<void> removeContact(String username);
+  Future<void> setMyDevice(String username, {required bool mine});
+  Future<Invite> createInvite();
+  Future<List<InviteSummary>> invites();
+  Future<void> cancelInvite(String id);
+  Future<InvitePreview> previewInvite(String link);
+  Future<Contact> acceptInvite(String link);
+
+  // Transfers.
+  Future<String> send(String peer, List<String> paths, {String? note});
+  Future<void> accept(String id);
+  Future<void> decline(String id);
+  Future<void> pause(String id);
+  Future<void> resume(String id);
+  Future<void> cancel(String id);
+  Future<void> retry(String id);
+  Future<String> sendAgain(String id);
+  Future<void> pauseAll();
+  Future<void> resumeAll();
+  Future<TransferDetails> transferDetails(String id);
+  Future<int> deleteHistory(List<String> ids);
+
+  // Platform hints.
+  Future<void> networkChanged();
+  Future<void> setMetered(bool metered);
+}
+
+/// A full state with the event sequence number it includes.
+@immutable
+class EngineSnapshot {
+  const EngineSnapshot({required this.seq, required this.state});
+
+  final int seq;
+  final EngineState state;
+}
+
+/// UI-shaped engine events (already coalesced and throttled in Rust: at most
+/// ten per second per transfer).
+@immutable
+sealed class EngineEvent {
+  const EngineEvent(this.seq);
+
+  /// Increases with every event.
+  final int seq;
+}
+
+final class TransferUpdated extends EngineEvent {
+  const TransferUpdated(super.seq, this.transfer);
+  final Transfer transfer;
+}
+
+final class TransferRemoved extends EngineEvent {
+  const TransferRemoved(super.seq, this.id);
+  final String id;
+}
+
+final class ContactsChanged extends EngineEvent {
+  const ContactsChanged(super.seq, this.contacts);
+  final ContactsState contacts;
+}
+
+final class LinkChanged extends EngineEvent {
+  const LinkChanged(super.seq, this.link);
+  final LinkInfo link;
+}
+
+final class IdentityChanged extends EngineEvent {
+  const IdentityChanged(super.seq, this.identity);
+  final Identity identity;
+}
+
+final class NoticeEvent extends EngineEvent {
+  const NoticeEvent(super.seq, this.notice, {this.identity});
+  final EngineNotice notice;
+
+  /// With [IdentityInvalidatedNotice]: the identity after the reset.
+  final Identity? identity;
+}
+
+/// Events were dropped (the app did not keep up): take a new snapshot.
+final class ResyncNeeded extends EngineEvent {
+  const ResyncNeeded(super.seq);
+}
+
+/// Settings for starting the engine.
+@immutable
+class EngineConfig {
+  const EngineConfig({
+    required this.serverUrl,
+    this.relayUrl,
+    this.publicDomain,
+    required this.dataDir,
+    required this.saveDir,
+    required this.appVersion,
+    this.useSystemTlsRoots = false,
+    this.meteredPromptBytes,
+  });
+
+  /// API base URL, e.g. `https://api.example.com`.
+  final String serverUrl;
+
+  /// Relay URL; derived from an `https://api.<domain>` server when null.
+  final String? relayUrl;
+
+  /// Domain for `https://<domain>/i/<token>` invite links.
+  final String? publicDomain;
+
+  /// App-private directory (keys, pins, transfer state, history).
+  final String dataDir;
+
+  /// Where received files are saved (Downloads/Synk by default).
+  final String saveDir;
+  final String appVersion;
+
+  /// Trust the OS's CAs (local development CA) instead of compiled-in roots.
+  final bool useSystemTlsRoots;
+
+  /// Mobile-data prompt threshold; 100 MB when null.
+  final int? meteredPromptBytes;
+}
+
+// ------------------------------------------------- platform keys (task 14)
+
+/// What a device-key signature is for (shown in the unlock prompt).
+enum SignPurpose { register, rotateKeys }
+
+/// Native hardware keys, implemented by the platform plugin (task 14). The
+/// Rust engine calls these through the bridge:
+///
+/// - [deviceKey]: the hardware P-256 device key (65-byte uncompressed SEC1
+///   public key). With `create`, make one when there is none (first
+///   registration, or after an invalidation). Gated by biometrics/passcode
+///   for signing only.
+/// - [sign]: sign every message (ECDSA P-256 / SHA-256, ASN.1 DER) after at
+///   most ONE unlock prompt; all or nothing.
+/// - [wrap] / [unwrap]: encrypt / decrypt small secrets with a hardware-bound
+///   key that needs no user presence (Android Keystore AES-GCM; macOS
+///   Keychain `…AfterFirstUnlockThisDeviceOnly`), so background work never
+///   prompts.
+///
+/// Implementations must not throw: answer with an outcome. (A throw is
+/// treated as `failed`.)
+abstract interface class PlatformKeys {
+  Future<DeviceKeyResult> deviceKey({required bool create});
+  Future<SignResult> sign(SignPurpose purpose, List<Uint8List> messages);
+  Future<SecretResult> wrap(Uint8List plaintext);
+  Future<SecretResult> unwrap(Uint8List wrapped);
+}
+
+enum DeviceKeyStatus { ready, missing, invalidated, unavailable }
+
+@immutable
+class DeviceKeyResult {
+  const DeviceKeyResult.ready(Uint8List this.publicKey)
+    : status = DeviceKeyStatus.ready,
+      detail = null;
+  const DeviceKeyResult.missing()
+    : status = DeviceKeyStatus.missing,
+      publicKey = null,
+      detail = null;
+  const DeviceKeyResult.invalidated([this.detail])
+    : status = DeviceKeyStatus.invalidated,
+      publicKey = null;
+  const DeviceKeyResult.unavailable([this.detail])
+    : status = DeviceKeyStatus.unavailable,
+      publicKey = null;
+
+  final DeviceKeyStatus status;
+  final Uint8List? publicKey;
+  final String? detail;
+}
+
+enum SignStatus { signed, cancelled, invalidated, unavailable, failed }
+
+@immutable
+class SignResult {
+  const SignResult.signed(List<Uint8List> this.signatures)
+    : status = SignStatus.signed,
+      detail = null;
+  const SignResult.cancelled()
+    : status = SignStatus.cancelled,
+      signatures = null,
+      detail = null;
+  const SignResult.invalidated([this.detail])
+    : status = SignStatus.invalidated,
+      signatures = null;
+  const SignResult.unavailable([this.detail])
+    : status = SignStatus.unavailable,
+      signatures = null;
+  const SignResult.failed([this.detail])
+    : status = SignStatus.failed,
+      signatures = null;
+
+  final SignStatus status;
+  final List<Uint8List>? signatures;
+  final String? detail;
+}
+
+enum SecretStatus { ok, unavailable, invalidated, failed }
+
+@immutable
+class SecretResult {
+  const SecretResult.ok(Uint8List this.bytes)
+    : status = SecretStatus.ok,
+      detail = null;
+  const SecretResult.unavailable([this.detail])
+    : status = SecretStatus.unavailable,
+      bytes = null;
+  const SecretResult.invalidated([this.detail])
+    : status = SecretStatus.invalidated,
+      bytes = null;
+  const SecretResult.failed([this.detail])
+    : status = SecretStatus.failed,
+      bytes = null;
+
+  final SecretStatus status;
+  final Uint8List? bytes;
+  final String? detail;
+
+  @override
+  String toString() => 'SecretResult($status)';
+}
