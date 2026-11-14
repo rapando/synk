@@ -1160,3 +1160,189 @@ async fn a_newer_address_replaces_a_dial_in_progress() {
     b.assert_no_partials();
     drop(silent);
 }
+
+/// Pinned contacts (their certified addresses) plus what a server reports as their
+/// current address, which may name any transport key: presence vouches for it (a
+/// rotation in flight), the pin does not certify it (`ServerDirectory`'s rules).
+#[derive(Debug, Default)]
+struct LyingPresence {
+    pins: MemoryDirectory,
+    presence: std::sync::Mutex<std::collections::HashMap<DeviceKey, PeerAddr>>,
+}
+
+impl LyingPresence {
+    fn report(&self, device: DeviceKey, addr: PeerAddr) {
+        lock(&self.presence).insert(device, addr);
+    }
+}
+
+impl crate::contacts::ContactPolicy for LyingPresence {
+    fn pinned_device(&self, transport: &synk_proto::identity::TransportKey) -> Option<DeviceKey> {
+        self.pins.pinned_device(transport).or_else(|| {
+            lock(&self.presence)
+                .iter()
+                .find(|(_, a)| a.transport_key == *transport)
+                .map(|(d, _)| *d)
+        })
+    }
+
+    fn certifies(
+        &self,
+        device: &DeviceKey,
+        transport: &synk_proto::identity::TransportKey,
+    ) -> bool {
+        use crate::contacts::AddressBook as _;
+        self.pins
+            .lookup(device)
+            .is_some_and(|a| a.transport_key == *transport)
+    }
+}
+
+impl crate::contacts::AddressBook for LyingPresence {
+    fn lookup(&self, device: &DeviceKey) -> Option<PeerAddr> {
+        lock(&self.presence)
+            .get(device)
+            .cloned()
+            .or_else(|| self.pins.lookup(device))
+    }
+}
+
+/// Security review F-1: a server that reports a contact at an address it chose (an
+/// endpoint that answers `Hello` with another certificate, another contact's device, or
+/// an endpoint that closes with "not a contact") never makes a send to that contact
+/// fail or be forgotten, and never drops the cancellations waiting for it. Each such
+/// address is dialled once and not again while the server keeps reporting it; the send
+/// completes once the real address appears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lying_presence_address_never_fails_or_forgets_a_send() {
+    let dir = Arc::new(LyingPresence::default());
+    let (_, id_a) = identity();
+    let d2 = dir.clone();
+    let mut a = Node::start_with("a", id_a, move |cfg| {
+        cfg.contacts = d2.clone();
+        cfg.addresses = d2;
+    })
+    .await;
+    let mut b = Node::start("b").await;
+    let c = Node::start("c").await; // another contact of `a`
+    let x = Node::start("x").await; // knows `a`, answers `Hello` with its own certificate
+    let y = Node::start("y").await; // does not know `a`: closes with "not a contact"
+    b.knows(&a);
+    c.knows(&a);
+    x.knows(&a);
+    dir.pins.insert(b.device, b.addr());
+    dir.pins.insert(c.device, c.addr());
+    dir.report(b.device, x.addr());
+
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "lying-presence.bin", 2 * LEAF + 5, "lying");
+    let id = a
+        .engine
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send accepted");
+    // A cancellation waiting for `b`.
+    let cancelled = a
+        .engine
+        .send(b.device, vec![f.clone()], None)
+        .await
+        .expect("send accepted");
+    // Cancelled once it runs (before its offer exists, a cancel only ends it here): it
+    // is Paused after the first refused dial.
+    let mut early = Vec::new();
+    loop {
+        let ev = tokio::time::timeout(WAIT, a.events.recv())
+            .await
+            .expect("paused in time")
+            .expect("event stream open");
+        early.push(ev.clone());
+        if let TransferEvent::State {
+            id: got,
+            state: TransferState::Paused(_),
+        } = ev
+            && got == cancelled
+        {
+            break;
+        }
+    }
+    a.engine.cancel(cancelled).expect("cancel");
+    for _ in 0..400 {
+        if a.engine.inner.tombstone(&cancelled).is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(a.engine.inner.tombstone(&cancelled).is_some());
+
+    let distrusted = |a: &Node| lock(&a.engine.inner.distrusted).get(&b.device).cloned();
+    for (i, lie) in [x.addr(), c.addr(), y.addr()].into_iter().enumerate() {
+        if i > 0 {
+            dir.report(b.device, lie.clone());
+            a.engine.control().retry_peer(&b.device);
+        }
+        for _ in 0..400 {
+            if distrusted(&a).as_ref() == Some(&lie) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(distrusted(&a), Some(lie), "lie {i} was not refused");
+        assert!(
+            lock(&a.engine.inner.outgoing).contains_key(&id),
+            "lie {i}: the send was forgotten"
+        );
+        assert!(
+            a.engine.inner.tombstone(&cancelled).is_some(),
+            "lie {i}: the cancellation for the contact was dropped"
+        );
+    }
+    // While the server keeps reporting the address that refused, it is not dialled.
+    let dials = a.hooks.dials.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        a.engine.control().retry_peer(&b.device);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert_eq!(a.hooks.dials.load(Ordering::SeqCst), dials);
+    let mut paused = a.drain(Duration::from_millis(100)).await;
+    paused.extend(early);
+    assert!(
+        !paused.iter().any(|e| matches!(
+            e,
+            TransferEvent::State {
+                state: TransferState::Failed(_),
+                ..
+            }
+        )),
+        "no transfer may fail: {paused:?}"
+    );
+
+    // The real address appears.
+    dir.report(b.device, b.addr());
+    a.engine.control().retry_peer(&b.device);
+    let (sent, sender_events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "sender: {sender_events:?}");
+    let (received, receiver_events) = b.until_terminal(id).await;
+    assert_eq!(
+        received,
+        TransferState::Saved,
+        "receiver: {receiver_events:?}"
+    );
+    let saved = saved_paths(&receiver_events);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(file_hash(&saved[0].1), file_hash(&f));
+    b.assert_no_partials();
+    // The cancellation reached `b` and was acknowledged.
+    a.store_drains().await;
+}
+
+/// Security review F-4: the cached generation floor never goes down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cached_generation_floor_never_goes_down() {
+    let a = Node::start("a").await;
+    let peer = DeviceKey([9; 65]);
+    session::note_generation(&a.engine.inner, peer, 5);
+    session::note_generation(&a.engine.inner, peer, 3);
+    assert_eq!(lock(&a.engine.inner.generations).get(&peer), Some(&5));
+    session::note_generation(&a.engine.inner, peer, 7);
+    assert_eq!(lock(&a.engine.inner.generations).get(&peer), Some(&7));
+}

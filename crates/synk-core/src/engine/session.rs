@@ -19,7 +19,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use synk_proto::identity::DeviceKey;
+use synk_proto::api::PeerAddr;
+use synk_proto::identity::{DeviceKey, TransportKey};
 use synk_proto::ids::TransferId;
 use synk_proto::peer::{
     CancelAck, ControlMessage, DeliveredAck, ErrorCode, Hello, PeerError, ResumeAck,
@@ -147,7 +148,7 @@ pub(crate) async fn session_for(
     if let Some(s) = live(inner, &peer) {
         return Ok(s);
     }
-    let conn = dial(inner, peer).await?;
+    let (conn, addr) = dial(inner, peer).await?;
     if let Some(s) = live(inner, &peer) {
         // The peer connected to us while we were dialling. Its session is in use;
         // finishing this one too would only make the two devices pick one of them
@@ -158,7 +159,61 @@ pub(crate) async fn session_for(
     // Whatever session this device last had with the peer is gone here; the peer may
     // not have noticed yet (PROTOCOL §4.1).
     let replaces = lock(&inner.last_sessions).get(&peer).copied().unwrap_or(0);
-    establish(inner, conn, Some(peer), replaces).await
+    let remote = conn.remote();
+    establish(inner, conn, Some(peer), replaces)
+        .await
+        .map_err(|e| screen_refusal(inner, peer, &addr, &remote, e))
+}
+
+/// Detail of the lost connection a refusal from an unproven endpoint becomes.
+const UNPROVEN_REFUSAL: &str = "refused by an endpoint not proven to be the contact";
+
+/// Detail of a dial skipped because the only address known refused earlier.
+const DISTRUSTED_ADDRESS: &str = "the contact's address refused without proving its identity";
+
+/// Security review F-1: a refusal on a dialled connection (a close code, an `Error`
+/// before the peer's `Hello` verified, a `Hello` that fails its checks, another
+/// contact's device answering) ends the transfers with `peer` only if the endpoint
+/// that refused is `peer`: its transport key `remote` is the one the certificate kept
+/// with the pin certifies. A key that only presence vouches for (a server can name any)
+/// proves nothing, so the refusal is a lost connection instead (transfers Paused, the
+/// unacknowledged cancellations kept, retries with backoff), and `addr` is not dialled
+/// again until the address book reports another address for `peer`.
+///
+/// Once the peer's `Hello` verified, `remote` is certified by it; nothing after that
+/// point in [`establish`] refuses on the dialling side.
+fn screen_refusal(
+    inner: &Inner,
+    peer: DeviceKey,
+    addr: &PeerAddr,
+    remote: &TransportKey,
+    e: TransferError,
+) -> TransferError {
+    if !e.state().is_terminal() || inner.cfg.contacts.certifies(&peer, remote) {
+        return e;
+    }
+    tracing::warn!(
+        code = ?e.code(),
+        "a contact's address refused the connection without proving to be that contact; \
+         not dialling it again until the contact's address changes"
+    );
+    lock(&inner.distrusted).insert(peer, addr.clone());
+    TransferError::Net(NetError::Lost(UNPROVEN_REFUSAL.into()))
+}
+
+/// True if `addr` is the address of `peer` that refused without proving to be `peer`
+/// ([`screen_refusal`]). Any other address means the address book changed, and the
+/// earlier one is forgotten.
+fn distrusted(inner: &Inner, peer: &DeviceKey, addr: &PeerAddr) -> bool {
+    let mut table = lock(&inner.distrusted);
+    match table.get(peer) {
+        Some(bad) if bad == addr => true,
+        Some(_) => {
+            table.remove(peer);
+            false
+        }
+        None => false,
+    }
 }
 
 /// Looks the peer up and dials it (QUIC/TLS handshake, no `Hello` yet).
@@ -170,7 +225,11 @@ pub(crate) async fn session_for(
 /// addresses a moment later; a dial over a relay this device is not connected to yet
 /// cannot finish before the transport gives up (15 s), and the direct address would
 /// otherwise wait for that.
-async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError> {
+///
+/// Returns the connection and the address it was made to. A refusal before the
+/// connection exists goes through [`screen_refusal`]; an address that refused that way
+/// is not dialled until the address book reports another one.
+async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<(Conn, PeerAddr), TransferError> {
     // Removed or blocked contacts are never dialled (task 22): their transfers end.
     match inner.cfg.contacts.peer_status(&peer) {
         PeerStatus::Contact => {}
@@ -186,8 +245,17 @@ async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError
         inner.cfg.addresses.resolve(&peer).await.ok_or_else(|| {
             TransferError::Net(NetError::Connect("no address for contact".into()))
         })?;
+    if distrusted(inner, &peer, &addr) {
+        // A lost connection: the reconnect loop backs off, and the server link wakes it
+        // when the contact's address changes (`retry_peer`).
+        return Err(TransferError::Net(NetError::Connect(
+            DISTRUSTED_ADDRESS.into(),
+        )));
+    }
     let mut woken = false;
     let result = loop {
+        #[cfg(test)]
+        inner.cfg.hooks.dials.fetch_add(1, Ordering::SeqCst);
         let next = {
             let attempt = tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr));
             tokio::pin!(attempt);
@@ -200,6 +268,7 @@ async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError
                         woken = true;
                         if let Some(latest) = inner.cfg.addresses.lookup(&peer)
                             && latest != addr
+                            && !distrusted(inner, &peer, &latest)
                         {
                             break ControlFlow::Continue(latest);
                         }
@@ -216,7 +285,7 @@ async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError
         }
     };
     let e = match result {
-        Ok(Ok(conn)) => return Ok(conn),
+        Ok(Ok(conn)) => return Ok((conn, addr)),
         Ok(Err(e)) => e,
         Err(_) => NetError::Connect("timed out".into()),
     };
@@ -225,7 +294,15 @@ async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError
         // took it, so it is handed on.
         nudge.notify_one();
     }
-    Err(TransferError::Net(e))
+    // A close code here comes from the endpoint holding the dialled transport key.
+    let remote = addr.transport_key;
+    Err(screen_refusal(
+        inner,
+        peer,
+        &addr,
+        &remote,
+        TransferError::Net(e),
+    ))
 }
 
 /// This device lost an address while it was the accepting side of `old`. Only the
@@ -247,8 +324,8 @@ pub(crate) fn replace_session(inner: &Arc<Inner>, old: Arc<Session>) {
         if !live(&inner, &peer).is_some_and(|s| Arc::ptr_eq(&s, &old)) {
             return;
         }
-        let conn = match dial(&inner, peer).await {
-            Ok(conn) => conn,
+        let (conn, addr) = match dial(&inner, peer).await {
+            Ok(dialled) => dialled,
             Err(e) => {
                 tracing::debug!("replacement dial failed: {e}");
                 return;
@@ -259,7 +336,11 @@ pub(crate) fn replace_session(inner: &Arc<Inner>, old: Arc<Session>) {
             conn.close(CloseCode::Normal, "duplicate connection");
             return;
         }
-        let _ = establish(&inner, conn, Some(peer), old.id).await;
+        let remote = conn.remote();
+        if let Err(e) = establish(&inner, conn, Some(peer), old.id).await {
+            // Only to remember an address that refused without proving to be the peer.
+            let _ = screen_refusal(&inner, peer, &addr, &remote, e);
+        }
     });
 }
 
@@ -493,7 +574,7 @@ async fn establish(
                 .await
                 .map_err(TransferError::Store)?;
         }
-        lock(&inner.generations).insert(pinned, generation);
+        note_generation(inner, pinned, generation);
         // A newer certificate learned from `Hello` (a rotation the server link has not
         // reported yet) is kept by the contact policy.
         inner.cfg.contacts.cert_verified(&peer_hello.cert);
@@ -542,6 +623,17 @@ async fn establish(
     });
     let session = register(inner, session, send, recv, rx);
     Ok(session)
+}
+
+/// Raises the cached highest generation seen for `device` to `generation`; it never
+/// goes down (security review F-4). Two connections verified at once with different
+/// generations (an old, stolen key racing the real one) would otherwise leave the cache
+/// below the store (`save_peer_generation` keeps the maximum) until the next restart.
+pub(crate) fn note_generation(inner: &Inner, device: DeviceKey, generation: u32) {
+    lock(&inner.generations)
+        .entry(device)
+        .and_modify(|g| *g = (*g).max(generation))
+        .or_insert(generation);
 }
 
 /// Adds the session to the table and starts its tasks. Returns the session kept.
