@@ -75,12 +75,9 @@ jobs:
 
   goldens:
     name: Flutter goldens (macOS)
-    # Same image as the macOS app build (build.yml). Goldens are made on the
-    # developer's Mac and compared exactly. If this runner's macOS anti-aliases
-    # glyphs differently, set SYNK_GOLDEN_TOLERANCE_PERCENT here (see
-    # app/test/flutter_test_config.dart) from the failure images rather than
-    # regenerating goldens on CI; keep it small: a different avatar letter is
-    # only 0.01% of that golden's pixels.
+    # Same image as the macOS app build (build.yml). This image is the source of
+    # truth for goldens and they are compared exactly; regenerate them with the
+    # update-goldens workflow (docs/RELEASING.md, "Refreshing goldens").
     runs-on: macos-26
     timeout-minutes: 30
     steps:

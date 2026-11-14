@@ -142,3 +142,24 @@ SHA-256 digest must match `keytool -list -v -keystore ~/synk-release.jks`.
   message to **Pull request title** (so the linted title becomes the commit).
 - If `main` is protected, add **Commit messages / PR commits** and **PR title** as
   required checks.
+
+## Refreshing goldens
+
+Goldens are generated on CI's macOS image (`macos-26`) and compared exactly in the
+`Flutter goldens (macOS)` job of `ci.yml`. Text rasterises slightly differently on
+other macOS versions, so do not commit goldens made on a local Mac.
+
+1. Actions → **Update goldens** → Run workflow, on the branch with the UI change.
+2. Download the `goldens` artifact from the run. Its paths are relative to `app/`
+   (`test/goldens/…`, `test/screens/goldens/…`).
+3. Unzip it into `app/` (e.g. `unzip -o goldens.zip -d app`), review the image
+   diffs, and commit.
+
+Locally, on a macOS that differs from CI's, either skip goldens
+(`flutter test --exclude-tags golden`) or allow a small tolerance (see
+`app/test/flutter_test_config.dart`):
+
+```sh
+cd app
+SYNK_GOLDEN_TOLERANCE_PERCENT=0.5 flutter test --tags golden
+```
