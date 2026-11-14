@@ -498,14 +498,28 @@ async fn establish(
         // reported yet) is kept by the contact policy.
         inner.cfg.contacts.cert_verified(&peer_hello.cert);
         if !dialer {
+            #[cfg(test)]
+            {
+                let stall = lock(&inner.cfg.hooks.hello_stall).take();
+                if let Some(stall) = stall {
+                    tokio::time::sleep(stall).await;
+                }
+            }
             write_frame(&mut send, &ControlMessage::Hello(hello(inner, 0, 0))).await?;
         }
         Ok((send, recv, peer_hello))
     };
-    let (send, recv, peer_hello) = match tokio::time::timeout(HELLO_TIMEOUT, exchange).await {
+    #[cfg(test)]
+    let hello_timeout = lock(&inner.cfg.hooks.hello_timeout).unwrap_or(HELLO_TIMEOUT);
+    #[cfg(not(test))]
+    let hello_timeout = HELLO_TIMEOUT;
+    let (send, recv, peer_hello) = match tokio::time::timeout(hello_timeout, exchange).await {
         Ok(r) => r?,
         Err(_) => {
-            conn.close(CloseCode::BadHello, "hello timed out");
+            // A lost connection, not a bad `Hello`: code 3 would tell the peer its
+            // certificate was refused (a Block code), and it would give its transfers
+            // with this device up. With code 0 both sides retry (PROTOCOL §4.1).
+            conn.close(CloseCode::Normal, "hello timed out");
             return Err(TransferError::Net(NetError::Lost("hello timed out".into())));
         }
     };

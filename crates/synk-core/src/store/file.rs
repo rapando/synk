@@ -178,6 +178,10 @@ pub struct FileStore {
     root: PathBuf,
     fault: Option<FaultHook>,
     handles: Arc<HandleCache>,
+    /// Serialises `peers/<key>.cbor` writes: the one file two tasks write at once (two
+    /// connections to the same device, both sides having dialled; PROTOCOL §4.1 (c)).
+    /// Every other file belongs to one transfer task or holds its own lock.
+    peers: Mutex<()>,
 }
 
 impl fmt::Debug for FileStore {
@@ -238,6 +242,7 @@ impl FileStore {
             root: root.into(),
             fault: None,
             handles: Arc::new(HandleCache::default()),
+            peers: Mutex::new(()),
         };
         for dir in [store.transfers_dir(), store.peers_dir(), store.holds_dir()] {
             fs::create_dir_all(&dir)
@@ -610,6 +615,18 @@ impl TransferStore for FileStore {
     }
 
     fn save_peer_generation(&self, device: &DeviceKey, generation: u32) -> Result<(), StoreError> {
+        // Two sessions with the same device can be established at the same time (both
+        // sides dialled), and each wants to record the generation it saw. Both went
+        // through the same `<file>.tmp` before, so one rename failed with ENOENT and
+        // that connection was dropped. Serialised here; and the floor only rises, so the
+        // second writer finds its generation recorded and writes nothing.
+        let _one_at_a_time = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+        if self
+            .peer_generation(device)?
+            .is_some_and(|stored| stored >= generation)
+        {
+            return Ok(());
+        }
         self.write_doc(
             &self.peer_path(device),
             &PeerDoc {
@@ -1041,5 +1058,46 @@ mod tests {
         store.remove(id).expect("remove");
         assert!(store.load().expect("load").is_empty());
         assert!(store.transfer_ids().is_empty());
+    }
+
+    /// Two connections to the same device established at once both record the
+    /// generation they saw: no write fails (before, both used the same `<file>.tmp`
+    /// and one rename found it gone), and what is stored never goes down.
+    #[test]
+    fn peer_generation_written_by_several_threads_at_once() {
+        let dir = TempDir::new("peers");
+        let store = Arc::new(FileStore::open(&dir.0).expect("open"));
+        let device = DeviceKey([7; 65]);
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for i in 0..40u32 {
+                        // Generations arrive in any order; the highest must win.
+                        let generation = 1 + (i * 8 + t) % 5;
+                        store
+                            .save_peer_generation(&device, generation)
+                            .unwrap_or_else(|e| panic!("thread {t}, write {i}: {e}"));
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().expect("thread");
+        }
+        assert_eq!(store.peer_generation(&device).expect("read"), Some(5));
+        // Lower than what is stored: left alone.
+        store.save_peer_generation(&device, 2).expect("write");
+        assert_eq!(store.peer_generation(&device).expect("read"), Some(5));
+        assert!(
+            fs::read_dir(store.peers_dir())
+                .expect("peers dir")
+                .all(|e| !e
+                    .expect("entry")
+                    .path()
+                    .to_string_lossy()
+                    .ends_with(TMP_SUFFIX)),
+            "no temp file left behind"
+        );
     }
 }
