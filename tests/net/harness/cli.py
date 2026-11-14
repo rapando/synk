@@ -65,6 +65,17 @@ def detect(help_text: str) -> str:
     return V2 if ("key store" in help_text or "--tuning" in help_text) else V1
 
 
+# Server mode of a release-built CLI accepts plain http:// only for loopback (security
+# review L4); the harness server is on the lab network (SERVER_URL, http://10.77.3.10),
+# so server commands carry this opt-in when the CLI has it (older CLIs had no rule).
+ALLOW_PLAIN_HTTP = "--allow-plain-http"
+
+
+def server_flags(help_text: str) -> list[str]:
+    """Extra arguments for every server-mode command of the CLI with this --help."""
+    return [ALLOW_PLAIN_HTTP] if ALLOW_PLAIN_HTTP in help_text else []
+
+
 def in_flight_leaves(extra_args: list[str]) -> int:
     """The re-send bound in leaves, honouring `--tuning max_in_flight_leaves=N`."""
     n = IN_FLIGHT_LEAVES
@@ -81,19 +92,27 @@ def id_args(identity: str, card: str) -> list[str]:
     return [BIN, "id", "--identity", identity, "--card", card]
 
 
-def identity_plan(flavor: str, home: str, server: str | None, username: str) -> tuple[str, list[list[str]], str | None]:
+def identity_plan(
+    flavor: str,
+    home: str,
+    server: str | None,
+    username: str,
+    server_extra: list[str] | tuple[str, ...] = (),
+) -> tuple[str, list[list[str]], str | None]:
     """How to give one side an identity the relay admits.
 
+    `server_extra`: `server_flags(help)` of the CLI, added to server commands.
     Returns (identity path for --identity, commands to run as the synk user, and for V1
     with a server the key directory to convert with `identity_from_keys`)."""
+    extra = list(server_extra)
     if flavor == V2:
         if server:
             state = f"{home}/srv"
-            return f"{state}/keys", [[BIN, "register", "--server", server, "--state-dir", state, username]], None
+            return f"{state}/keys", [[BIN, "register", "--server", server, *extra, "--state-dir", state, username]], None
         return f"{home}/keys", [], None
     if server:
         keys = f"{home}/keys"
-        return f"{home}/id.key", [[BIN, "register", "--server", server, "--keys", keys, username]], keys
+        return f"{home}/id.key", [[BIN, "register", "--server", server, *extra, "--keys", keys, username]], keys
     return f"{home}/id.key", [], None
 
 

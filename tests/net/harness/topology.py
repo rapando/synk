@@ -172,7 +172,11 @@ class Topology:
             c = side.container
             docker.sh(c, "rm -rf /work/keys /work/srv /work/id.key", user=SYNK_USER)
             ident, cmds, v1_keys = cli.identity_plan(
-                self.flavor, "/work", SERVER_URL if self.with_server else None, f"net_{name[0]}_{tag}"
+                self.flavor,
+                "/work",
+                SERVER_URL if self.with_server else None,
+                f"net_{name[0]}_{tag}",
+                cli.server_flags(help_text),
             )
             self.identity = ident
             for cmd in cmds:

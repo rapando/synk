@@ -293,11 +293,31 @@ pub fn check_url(url: &str, kind: UrlKind) -> Result<(), ApiCallError> {
     check_url_for_build(url, kind, cfg!(debug_assertions))
 }
 
+/// [`check_url`], or with `allow_plain_http` any `http://` URL with a host. The opt-in
+/// is for operator and test tools only (`synk-cli --allow-plain-http`,
+/// [`super::LinkConfig::allow_plain_http`]); the app never sets it.
+pub fn check_url_with(
+    url: &str,
+    kind: UrlKind,
+    allow_plain_http: bool,
+) -> Result<(), ApiCallError> {
+    check_url_inner(url, kind, cfg!(debug_assertions), allow_plain_http)
+}
+
 /// [`check_url`] with the build kind stated (tests cover both).
 pub fn check_url_for_build(
     url: &str,
     kind: UrlKind,
     debug_build: bool,
+) -> Result<(), ApiCallError> {
+    check_url_inner(url, kind, debug_build, false)
+}
+
+fn check_url_inner(
+    url: &str,
+    kind: UrlKind,
+    debug_build: bool,
+    allow_plain_http: bool,
 ) -> Result<(), ApiCallError> {
     let what = match kind {
         UrlKind::Server => "server",
@@ -307,6 +327,7 @@ pub fn check_url_for_build(
         .map_err(|_| ApiCallError::Protocol(format!("the {what} URL is not a valid URL")))?;
     match parsed.scheme() {
         "https" if parsed.host().is_some() => Ok(()),
+        "http" if allow_plain_http && parsed.host().is_some() => Ok(()),
         "http" if plain_http_allowed(&parsed, debug_build) => Ok(()),
         "http" => Err(ApiCallError::Protocol(format!(
             "the {what} URL must use https:// (plain http:// is allowed only for {})",
@@ -331,13 +352,24 @@ impl ServerClient {
     /// A client for `base` (`https://`, or `http://` where [`check_url`] allows it; no
     /// trailing path).
     pub fn new(base: &str, roots: &TlsRoots, retry: RetryPolicy) -> Result<Self, ApiCallError> {
+        Self::with_plain_http(base, roots, retry, false)
+    }
+
+    /// [`ServerClient::new`]; with `allow_plain_http` an `http://` base to any host is
+    /// accepted ([`check_url_with`]: operator and test tools only, never the app).
+    pub fn with_plain_http(
+        base: &str,
+        roots: &TlsRoots,
+        retry: RetryPolicy,
+        allow_plain_http: bool,
+    ) -> Result<Self, ApiCallError> {
         let base = base.trim().trim_end_matches('/').to_owned();
         if !(base.starts_with("https://") || base.starts_with("http://")) {
             return Err(ApiCallError::Protocol(
                 "the server URL must start with http:// or https://".into(),
             ));
         }
-        check_url(&base, UrlKind::Server)?;
+        check_url_with(&base, UrlKind::Server, allow_plain_http)?;
         let tls = Arc::new(tls_config(roots)?);
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured((*tls).clone())
@@ -1142,6 +1174,31 @@ mod tests {
             .expect_err("refused")
             .to_string();
         assert!(e.contains("server URL") && !e.contains("secret"), "{e}");
+    }
+
+    #[test]
+    fn plain_http_anywhere_only_with_the_opt_in() {
+        use UrlKind::{Relay, Server};
+        let p = RetryPolicy::default();
+        for u in [
+            "http://api.example.com",
+            "http://10.77.3.10:8080",
+            "http://8.8.8.8",
+        ] {
+            // Refused by default in release builds ...
+            assert!(check_url_for_build(u, Server, false).is_err(), "{u}");
+            assert!(check_url_for_build(u, Relay, false).is_err(), "{u}");
+            // ... accepted with the explicit opt-in.
+            assert!(check_url_with(u, Server, true).is_ok(), "{u}");
+            assert!(check_url_with(u, Relay, true).is_ok(), "{u}");
+            assert!(ServerClient::with_plain_http(u, &TlsRoots::Embedded, p, true).is_ok());
+        }
+        // A public host is refused by `new` in debug builds too.
+        assert!(ServerClient::new("http://api.example.com", &TlsRoots::Embedded, p).is_err());
+        // The opt-in is about plain http only: other schemes and host-less URLs stay out.
+        for u in ["ftp://x", "ws://127.0.0.1", "http://", "api.example.com"] {
+            assert!(check_url_with(u, Server, true).is_err(), "{u:?}");
+        }
     }
 
     #[tokio::test]

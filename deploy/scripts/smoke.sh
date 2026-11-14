@@ -97,7 +97,12 @@ step "events WebSocket (bob) + presence (alice online through the proxy's relay)
 cli events --server "$API" --keys "$WORK/bob" --count 2 >"$WORK/events.txt" 2>&1 &
 EV=$!
 sleep 2
-cli presence publish --server "$API" --keys "$WORK/alice" --relay "$ONLINE_RELAY" \
+# A release-built synk-cli accepts a plain http:// relay off loopback only with
+# --allow-plain-http (security review L4); only the local overlay's relay is one.
+PLAIN=""
+case "$ONLINE_RELAY" in http://*) PLAIN="--allow-plain-http" ;; esac
+# shellcheck disable=SC2086 # $PLAIN is empty or one flag
+cli presence publish --server "$API" --keys "$WORK/alice" --relay "$ONLINE_RELAY" $PLAIN \
   --seconds 12 >"$WORK/online.txt" 2>&1 &
 ON=$!
 sleep 8
