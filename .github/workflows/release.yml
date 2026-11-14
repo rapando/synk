@@ -58,6 +58,7 @@ jobs:
       version: ${{ needs.release-please.outputs.version }}
       label: ${{ needs.release-please.outputs.version }}
       ref: ${{ needs.release-please.outputs.tag_name }}
+      sign: true
     secrets:
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -88,6 +89,8 @@ jobs:
             "dist/Synk-${VERSION}-android.apk" \
             --clobber --repo "$GITHUB_REPOSITORY"
 
+  # Dev builds get no signing secrets (security review F-2): their APKs are
+  # debug-signed and cannot update an installed release.
   build-dev:
     name: Dev build
     needs: release-please
@@ -95,8 +98,3 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/build.yml
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
