@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -122,11 +123,27 @@ class SynkPlatformKeysPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, A
                     if (data == null) reply.send(status("failed", "no data")) else work(reply) { unwrap(data) }
                 }
                 "unlock" -> unlock(call, reply)
+                "deviceInfo" -> reply.send(deviceInfo())
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
             reply.send(status("failed", describe(e)))
         }
+    }
+
+    // ------------------------------------------------------------------ device info
+
+    /** The device's name (Settings name, else the model) and whether a strong biometric is enrolled. */
+    private fun deviceInfo(): Map<String, Any?> {
+        val name = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        } else {
+            null
+        })?.takeIf { it.isNotBlank() } ?: Build.MODEL
+        val biometrics = BiometricManager.from(context)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+        return mapOf("status" to "ok", "name" to name, "biometrics" to biometrics)
     }
 
     // ------------------------------------------------------------------ device key

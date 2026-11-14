@@ -69,6 +69,13 @@ abstract final class SynkSpace {
   static const double s20 = 20;
   static const double s24 = 24;
   static const double s32 = 32;
+  static const double s48 = 48;
+
+  /// Top of the Set up column (mockup screen 1).
+  static const double s72 = 72;
+
+  /// Top of the Invite confirmation column (mockup screen 8).
+  static const double s120 = 120;
 
   /// Screen gutter.
   static const double gutter = s16;
@@ -144,6 +151,13 @@ abstract final class SynkSizes {
   static const double phoneFrameHeight = 600;
   static const double desktopFrameWidth = 760;
   static const double desktopFrameHeight = 440;
+
+  /// Centred single-column screens (Set up, Invite confirmation, splash) on
+  /// wide windows.
+  static const double formColumn = 420;
+
+  /// Side of the invite QR code (plus its light quiet zone).
+  static const double qrCode = 200;
 
   /// Width of the component column in the gallery.
   static const double galleryColumn = 520;

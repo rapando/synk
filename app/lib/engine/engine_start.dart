@@ -3,8 +3,11 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../src/rust/frb_generated.dart';
 import 'engine_backend.dart';
+import 'models.dart';
 import 'native_engine.dart';
+import 'providers.dart';
 
 /// Build-time settings (`--dart-define`).
 const _serverUrl = String.fromEnvironment('SYNK_SERVER_URL');
@@ -23,15 +26,22 @@ const bool insecureKeysRequested = bool.fromEnvironment('SYNK_INSECURE_KEYS');
 /// Whether this run uses the insecure software keys.
 bool get useSoftwareKeys => insecureKeysRequested && !kReleaseMode;
 
-/// Starts the engine with the hardware [keys] (or the insecure software keys
-/// when [useSoftwareKeys]). Null when no server is configured
-/// (`SYNK_SERVER_URL`) or the start failed; the app then runs without one.
-Future<EngineBackend?> startEngine({required PlatformKeys keys}) async {
+bool _rustLoaded = false;
+
+/// Loads the native library (once) and starts the engine with the hardware
+/// [keys] (or the insecure software keys when [useSoftwareKeys]).
+///
+/// Throws [EngineStartFailure] with a detail that is safe to show (an engine
+/// error's message, or the error's type; never keys or tokens).
+Future<StartedEngine> startEngine({required PlatformKeys keys}) async {
   if (_serverUrl.isEmpty) {
-    debugPrint('Synk: SYNK_SERVER_URL is not set; the engine is not started');
-    return null;
+    throw const EngineStartFailure('SYNK_SERVER_URL is not set');
   }
   try {
+    if (!_rustLoaded) {
+      await RustLib.init();
+      _rustLoaded = true;
+    }
     final support = await getApplicationSupportDirectory();
     final downloads = await getDownloadsDirectory();
     final sep = Platform.pathSeparator;
@@ -47,11 +57,15 @@ Future<EngineBackend?> startEngine({required PlatformKeys keys}) async {
       saveDir: saveDir.path,
       appVersion: _appVersion,
     );
-    return useSoftwareKeys
+    final EngineBackend backend = useSoftwareKeys
         ? await NativeEngine.startWithSoftwareKeys(config)
         : await NativeEngine.start(config, keys: keys);
+    return StartedEngine(backend: backend, saveDir: saveDir.path);
+  } on EngineError catch (e) {
+    debugPrint('Synk: the engine did not start (${e.code.name})');
+    throw EngineStartFailure(e.message);
   } catch (e) {
     debugPrint('Synk: the engine did not start (${e.runtimeType})');
-    return null;
+    throw EngineStartFailure(e.runtimeType.toString());
   }
 }

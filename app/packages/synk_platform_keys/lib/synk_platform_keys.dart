@@ -12,6 +12,7 @@
 /// | `sign` | `messages: List<Uint8List>`, `title`, `reason` | `signed` (+`signatures`, DER) / `cancelled` / `invalidated` / `unavailable` / `failed` |
 /// | `wrap`, `unwrap` | `data: Uint8List` | `ok` (+`bytes`) / `unavailable` / `invalidated` / `failed` |
 /// | `unlock` | `title`, `reason` | `unlocked` / `cancelled` / `unavailable` / `failed` |
+/// | `deviceInfo` | — | `ok` (+`name`: device name, `biometrics`: bool, a biometric is enrolled) |
 library;
 
 import 'package:flutter/services.dart';

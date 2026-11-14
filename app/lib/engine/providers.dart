@@ -5,20 +5,74 @@ import 'engine_store.dart';
 import 'models.dart';
 import 'repositories.dart';
 
-/// The started engine. Override it in the root `ProviderScope` with the
-/// `NativeEngine` the app started (or a `FakeEngine` in tests):
+/// A started engine and where it saves received files.
+class StartedEngine {
+  const StartedEngine({required this.backend, required this.saveDir});
+
+  final EngineBackend backend;
+
+  /// Directory received files are saved to (shown on You).
+  final String saveDir;
+}
+
+/// Why the engine did not start; [detail] is safe to show.
+class EngineStartFailure implements Exception {
+  const EngineStartFailure(this.detail);
+
+  final String detail;
+
+  @override
+  String toString() => 'EngineStartFailure($detail)';
+}
+
+/// Starts the engine (loads the native library, opens the store, …). Override
+/// it in the root `ProviderScope`: `main.dart` with the native start, tests
+/// with a `FakeEngine`.
+typedef EngineStarter = Future<StartedEngine> Function();
+
+final engineStarterProvider = Provider<EngineStarter>(
+  (ref) => throw StateError(
+    'engineStarterProvider is not set: override it in the root ProviderScope',
+  ),
+);
+
+/// The engine start, run once after the first frame (the splash) and again on
+/// "Try again". Never retried by itself.
+class EngineBoot extends AsyncNotifier<StartedEngine> {
+  @override
+  Future<StartedEngine> build() => ref.watch(engineStarterProvider)();
+
+  /// "Try again" after a failed start.
+  Future<void> retry() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(() => ref.read(engineStarterProvider)());
+  }
+}
+
+final engineBootProvider = AsyncNotifierProvider<EngineBoot, StartedEngine>(
+  EngineBoot.new,
+  retry: _noRetry,
+);
+
+Duration? _noRetry(int count, Object error) => null;
+
+/// The started engine. Read it only once [engineBootProvider] has a value
+/// (the app shows the splash until then). Tests may override it directly:
 ///
 /// ```dart
-/// final engine = await NativeEngine.start(config, keys: platformKeys);
-/// runApp(ProviderScope(
-///   overrides: [engineBackendProvider.overrideWithValue(engine)],
-///   child: const SynkApp(),
-/// ));
+/// ProviderScope(
+///   overrides: [engineBackendProvider.overrideWithValue(FakeEngine())],
+///   child: …,
+/// );
 /// ```
 final engineBackendProvider = Provider<EngineBackend>(
-  (ref) => throw StateError(
-    'engineBackendProvider is not set: start the engine and override it',
-  ),
+  (ref) => ref.watch(engineBootProvider).requireValue.backend,
+  retry: _noRetry,
+);
+
+/// Where received files are saved (null before the engine started).
+final saveDirProvider = Provider<String?>(
+  (ref) => ref.watch(engineBootProvider).value?.saveDir,
 );
 
 /// The one engine state store; it subscribes and loads a snapshot at once.

@@ -1,0 +1,373 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../components/components.dart';
+import '../engine/error_text.dart';
+import '../engine/models.dart';
+import '../engine/providers.dart';
+import '../engine/ui_mapping.dart';
+import '../l10n/app_localizations.dart';
+import '../state/clock.dart';
+import '../theme/glyphs.dart';
+import '../theme/tokens.dart';
+import '../theme/tone.dart';
+import '../theme/typography.dart';
+import 'navigation.dart';
+
+/// Chats (mockup screen 2) on a phone: header with search and Add a person,
+/// "My devices" then "People", or the empty state.
+class ChatsScreen extends ConsumerStatefulWidget {
+  const ChatsScreen({super.key});
+
+  @override
+  ConsumerState<ChatsScreen> createState() => _ChatsScreenState();
+}
+
+class _ChatsScreenState extends ConsumerState<ChatsScreen> {
+  final _search = TextEditingController();
+  bool _searching = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch() => setState(() {
+    _searching = !_searching;
+    if (!_searching) _search.clear();
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    return ColoredBox(
+      color: SynkColors.canvas,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SynkTopBar(
+              title: l10n.tabChats,
+              actions: [
+                if (!empty)
+                  IconCircleButton(
+                    glyph: SynkGlyph.search,
+                    semanticLabel: l10n.search,
+                    onPressed: _toggleSearch,
+                  ),
+                IconCircleButton(
+                  glyph: SynkGlyph.plus,
+                  semanticLabel: l10n.addPerson,
+                  onPressed: () => openAddPerson(context, ref),
+                  filled: true,
+                ),
+              ],
+            ),
+            if (_searching && !empty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SynkSpace.gutter,
+                  SynkSpace.s4,
+                  SynkSpace.gutter,
+                  SynkSpace.s4,
+                ),
+                child: SynkTextField(
+                  controller: _search,
+                  autofocus: true,
+                  hintText: l10n.searchHint,
+                  semanticLabel: l10n.search,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+            Expanded(
+              child: empty
+                  ? const ChatsEmpty()
+                  : ChatList(
+                      query: _search.text,
+                      padding: const EdgeInsets.fromLTRB(
+                        SynkSpace.gutter,
+                        SynkSpace.s4,
+                        SynkSpace.gutter,
+                        SynkSpace.gutter,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "No one here yet" with Add a person.
+class ChatsEmpty extends ConsumerWidget {
+  const ChatsEmpty({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(SynkSpace.gutter),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: SynkSizes.formColumn),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l10n.chatsEmptyTitle,
+                textAlign: TextAlign.center,
+                style: SynkText.titleSmall,
+              ),
+              const SizedBox(height: SynkSpace.s6),
+              Text(
+                l10n.chatsEmptyBody,
+                textAlign: TextAlign.center,
+                style: SynkText.caption,
+              ),
+              const SizedBox(height: SynkSpace.s24),
+              PrimaryButton(
+                label: l10n.addPerson,
+                onPressed: () => openAddPerson(context, ref),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The two sections of chat rows. [compact] is the desktop sidebar form
+/// (small avatars, inset rows, [selected] highlighted).
+class ChatList extends ConsumerWidget {
+  const ChatList({
+    super.key,
+    this.query = '',
+    this.compact = false,
+    this.selected,
+    this.padding = EdgeInsets.zero,
+  });
+
+  /// Filters by username.
+  final String query;
+  final bool compact;
+
+  /// Username of the open conversation (desktop).
+  final String? selected;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final contacts = ref.watch(contactsProvider);
+    final transfers = ref.watch(transfersProvider);
+
+    // The newest send per contact (transfers are oldest first).
+    final last = <String, Transfer>{};
+    for (final t in transfers) {
+      final peer = t.peer;
+      if (peer != null) last[peer] = t;
+    }
+
+    var q = query.trim().toLowerCase();
+    if (q.startsWith('@')) q = q.substring(1);
+    bool matches(Contact c) => q.isEmpty || c.username.contains(q);
+
+    DateTime activity(Contact c) => last[c.username]?.updatedAt ?? c.since;
+    final devices = [
+      for (final c in contacts.myDevices)
+        if (matches(c)) c,
+    ]..sort((a, b) => a.username.compareTo(b.username));
+    final people = [
+      for (final c in contacts.people)
+        if (matches(c)) c,
+    ]..sort((a, b) => activity(b).compareTo(activity(a)));
+
+    Widget row(Contact c) => ChatRow(
+      contact: c,
+      last: last[c.username],
+      compact: compact,
+      selected: c.username == selected,
+    );
+
+    return ListView(
+      padding: padding,
+      children: [
+        if (devices.isNotEmpty) ...[
+          SectionLabel(l10n.myDevices, first: true, inset: compact),
+          for (final c in devices) row(c),
+        ],
+        if (people.isNotEmpty) ...[
+          SectionLabel(l10n.people, first: devices.isEmpty, inset: compact),
+          for (final c in people) row(c),
+        ],
+      ],
+    );
+  }
+}
+
+/// One contact: avatar, @username, last file and its state (or presence),
+/// time. Long press or secondary click: Mark as my device / Unmark, Remove.
+class ChatRow extends ConsumerWidget {
+  const ChatRow({
+    super.key,
+    required this.contact,
+    this.last,
+    this.compact = false,
+    this.selected = false,
+  });
+
+  final Contact contact;
+
+  /// The newest send with this contact.
+  final Transfer? last;
+  final bool compact;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final now = ref.watch(clockProvider)();
+    final line = chatLine(l10n, contact, last);
+    final size = compact ? SynkAvatarSize.compact : SynkAvatarSize.regular;
+    final sent = last;
+    return GestureDetector(
+      onLongPress: () => showChatMenu(context, ref, contact),
+      onSecondaryTap: () => showChatMenu(context, ref, contact),
+      child: SynkListRow(
+        inset: compact,
+        selected: selected,
+        leading: contact.isMine
+            ? SynkAvatar.device(glyph: SynkGlyph.phone, size: size)
+            : SynkAvatar(name: contact.username, size: size),
+        title: '@${contact.username}',
+        titleMono: true,
+        subtitle: line.text,
+        subtitleTone: line.tone,
+        subtitlePresence: line.presence,
+        trailing: sent == null || compact
+            ? null
+            : SynkRowTime(rowTime(l10n, sent.updatedAt, now)),
+        onTap: () => openChat(context, ref, contact.username),
+      ),
+    );
+  }
+}
+
+/// A chat row's subtitle.
+typedef ChatLine = ({String text, SynkTone tone, Presence? presence});
+
+/// Key change first; else the newest send ("name · state"); else presence.
+ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
+  if (contact.status == ContactStatus.keyChanged) {
+    return (
+      text: l10n.keyChanged(contact.username),
+      tone: SynkTone.failed,
+      presence: null,
+    );
+  }
+  final presence = contact.online ? Presence.online : Presence.offline;
+  if (last == null || last.files.isEmpty) {
+    return (
+      text: contact.online ? l10n.statusOnline : l10n.statusOffline,
+      tone: SynkTone.muted,
+      presence: presence,
+    );
+  }
+  final status = last.status;
+  final what = last.files.length == 1
+      ? last.files.first.name
+      : l10n.fileCount(last.files.length);
+  final word = switch (status.phase) {
+    TransferPhase.sending => l10n.fileSending,
+    TransferPhase.receiving => l10n.fileReceiving,
+    TransferPhase.paused => l10n.filePaused,
+    TransferPhase.held => l10n.fileHeld(status.heldHoursLeft ?? 0),
+    TransferPhase.delivered => l10n.fileDelivered,
+    TransferPhase.saved => l10n.fileSaved,
+    TransferPhase.expired => l10n.fileExpired,
+    TransferPhase.failed => l10n.fileFailed,
+    TransferPhase.cancelled => l10n.fileCancelled,
+  };
+  final moving =
+      status.phase == TransferPhase.sending ||
+      status.phase == TransferPhase.receiving ||
+      status.phase == TransferPhase.paused;
+  final parts = [
+    what,
+    word,
+    if (moving && last.totalBytes > 0)
+      l10n.percent((last.doneBytes * 100 / last.totalBytes).floor()),
+  ];
+  return (
+    text: parts.join(l10n.statusSeparator),
+    tone: fileStateOf(status.phase)?.tone ?? SynkTone.muted,
+    presence: contact.isMine && contact.online ? Presence.online : null,
+  );
+}
+
+/// "now", "14:02" (today), "Tue" (this week), "Nov 3" (older).
+///
+/// Uses intl's built-in default (en_US) date symbols; a second app language
+/// needs `initializeDateFormatting` at start and the locale passed here.
+String rowTime(AppLocalizations l10n, DateTime at, DateTime now) {
+  final age = now.difference(at);
+  if (age < const Duration(minutes: 1)) return l10n.timeNow;
+  final today = DateTime(now.year, now.month, now.day);
+  if (!at.isBefore(today)) return DateFormat.Hm().format(at);
+  if (today.difference(at) < const Duration(days: 6)) {
+    return DateFormat.E().format(at);
+  }
+  return DateFormat.MMMd().format(at);
+}
+
+/// Mark as my device / Unmark, Remove.
+Future<void> showChatMenu(
+  BuildContext context,
+  WidgetRef ref,
+  Contact contact,
+) => showSynkSheet<void>(context, (sheet) {
+  final l10n = AppLocalizations.of(sheet);
+  final contacts = ref.read(contactsRepositoryProvider);
+  Future<void> run(Future<void> Function() action) async {
+    Navigator.of(sheet).pop();
+    try {
+      await action();
+    } on EngineError catch (e) {
+      if (context.mounted) showSynkToast(context, errorSentence(e.message));
+    }
+  }
+
+  return SynkSheet(
+    children: [
+      Text('@${contact.username}', style: SynkText.monoLarge),
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (contact.canSend)
+            SynkListRow(
+              title: contact.isMine ? l10n.unmarkMyDevice : l10n.markMyDevice,
+              onTap: () => run(
+                () => contacts.setMyDevice(
+                  contact.username,
+                  mine: !contact.isMine,
+                ),
+              ),
+            ),
+          SynkListRow(
+            title: l10n.remove,
+            titleTone: SynkTone.failed,
+            onTap: () => run(() => contacts.remove(contact.username)),
+          ),
+        ],
+      ),
+    ],
+  );
+});

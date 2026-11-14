@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../components/components.dart';
@@ -5,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'app_lock.dart';
+import 'unlocker.dart';
 
 /// Keeps [child] (the navigator) alive but hidden, unpainted, and out of the
 /// semantics tree while [lock] is locked, and shows [LockScreen] instead.
@@ -25,19 +27,30 @@ class AppLockGate extends StatelessWidget {
           child: TickerMode(enabled: !lock.locked, child: child!),
         ),
         if (lock.locked)
-          LockScreen(onUnlock: lock.busy ? null : () => lock.unlock().ignore()),
+          LockScreen(
+            onUnlock: lock.busy ? null : () => lock.unlock().ignore(),
+            noScreenLock: lock.lastOutcome == UnlockOutcome.unavailable,
+          ),
       ],
     ),
     child: child,
   );
 }
 
-/// Dark canvas, the Synk wordmark, and one Unlock button.
+/// Dark canvas, the Synk wordmark, and one Unlock button. Without a screen
+/// lock (the prompt answered `unavailable`) it says so and offers Try again.
 class LockScreen extends StatelessWidget {
-  const LockScreen({super.key, required this.onUnlock});
+  const LockScreen({
+    super.key,
+    required this.onUnlock,
+    this.noScreenLock = false,
+  });
 
   /// Null while the native prompt is open.
   final VoidCallback? onUnlock;
+
+  /// The last prompt found no screen lock or login password.
+  final bool noScreenLock;
 
   @override
   Widget build(BuildContext context) {
@@ -57,12 +70,54 @@ class LockScreen extends StatelessWidget {
                 children: [
                   Text(l10n.appTitle, style: SynkText.display),
                   const SizedBox(height: SynkSpace.s32),
-                  PrimaryButton(label: l10n.unlock, onPressed: onUnlock),
+                  if (noScreenLock) ...[
+                    NoScreenLockNotice(
+                      macOS: defaultTargetPlatform == TargetPlatform.macOS,
+                    ),
+                    const SizedBox(height: SynkSpace.s16),
+                    SecondaryButton(label: l10n.tryAgain, onPressed: onUnlock),
+                  ] else
+                    PrimaryButton(label: l10n.unlock, onPressed: onUnlock),
                 ],
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Set a screen lock to use Synk." and why (Set up and the lock screen).
+class NoScreenLockNotice extends StatelessWidget {
+  const NoScreenLockNotice({super.key, required this.macOS});
+
+  /// macOS asks for a login password instead of a screen lock.
+  final bool macOS;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            macOS ? l10n.noScreenLockMac : l10n.noScreenLock,
+            textAlign: TextAlign.center,
+            style: SynkText.body,
+          ),
+          if (!macOS) ...[
+            const SizedBox(height: SynkSpace.s6),
+            Text(
+              l10n.noScreenLockDetail,
+              textAlign: TextAlign.center,
+              style: SynkText.caption,
+            ),
+          ],
+        ],
       ),
     );
   }

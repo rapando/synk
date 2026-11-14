@@ -35,6 +35,11 @@ class AppLock extends ChangeNotifier {
   /// A native prompt is open.
   bool get busy => _busy;
 
+  /// The answer of the last prompt (null before the first one).
+  /// [UnlockOutcome.unavailable] means no screen lock or login password is set.
+  UnlockOutcome? get lastOutcome => _lastOutcome;
+  UnlockOutcome? _lastOutcome;
+
   /// Starts following the app lifecycle and, when locked, asks for the
   /// unlock at once (the open-time prompt).
   void start() {
@@ -73,6 +78,7 @@ class AppLock extends ChangeNotifier {
       outcome = UnlockOutcome.failed;
     }
     _busy = false;
+    _lastOutcome = outcome;
     _awaySince = null;
     if (outcome == UnlockOutcome.unlocked) _locked = false;
     notifyListeners();

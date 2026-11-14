@@ -657,6 +657,438 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'renew your Synk keys'**
   String get rotatePromptReason;
+
+  /// No description provided for @startFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Synk couldn\'t start.'**
+  String get startFailed;
+
+  /// No description provided for @tryAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get tryAgain;
+
+  /// No description provided for @setUpTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a username'**
+  String get setUpTitle;
+
+  /// No description provided for @setUpSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'This is how people find this device.'**
+  String get setUpSubtitle;
+
+  /// No description provided for @usernameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Username'**
+  String get usernameLabel;
+
+  /// No description provided for @usernameRule.
+  ///
+  /// In en, this message translates to:
+  /// **'3–24 characters: a–z, 0–9, dot and underscore.'**
+  String get usernameRule;
+
+  /// No description provided for @usernameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'@{name} is taken.'**
+  String usernameTaken(String name);
+
+  /// No description provided for @continueFingerprint.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue with fingerprint'**
+  String get continueFingerprint;
+
+  /// No description provided for @continueTouchId.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue with Touch ID'**
+  String get continueTouchId;
+
+  /// No description provided for @continuePlain.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get continuePlain;
+
+  /// No description provided for @setUpFootnote.
+  ///
+  /// In en, this message translates to:
+  /// **'No password. Your key never leaves this device.'**
+  String get setUpFootnote;
+
+  /// No description provided for @noScreenLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Set a screen lock to use Synk.'**
+  String get noScreenLock;
+
+  /// No description provided for @noScreenLockMac.
+  ///
+  /// In en, this message translates to:
+  /// **'Set a login password in System Settings to use Synk.'**
+  String get noScreenLockMac;
+
+  /// No description provided for @noScreenLockDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Synk uses your PIN, pattern or fingerprint to protect your key.'**
+  String get noScreenLockDetail;
+
+  /// No description provided for @search.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get search;
+
+  /// No description provided for @searchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get searchHint;
+
+  /// No description provided for @addPerson.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a person'**
+  String get addPerson;
+
+  /// No description provided for @myDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'My devices'**
+  String get myDevices;
+
+  /// No description provided for @people.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get people;
+
+  /// No description provided for @chatsEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No one here yet'**
+  String get chatsEmptyTitle;
+
+  /// No description provided for @chatsEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Add someone by username or send them an invite link.'**
+  String get chatsEmptyBody;
+
+  /// No description provided for @keyChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Key changed. Check with @{name} before sending.'**
+  String keyChanged(String name);
+
+  /// No description provided for @markMyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as my device'**
+  String get markMyDevice;
+
+  /// No description provided for @unmarkMyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmark'**
+  String get unmarkMyDevice;
+
+  /// No description provided for @remove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get remove;
+
+  /// No description provided for @timeNow.
+  ///
+  /// In en, this message translates to:
+  /// **'now'**
+  String get timeNow;
+
+  /// No description provided for @fileCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 file} other{{n} files}}'**
+  String fileCount(int n);
+
+  /// No description provided for @fileCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get fileCancelled;
+
+  /// No description provided for @byUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'By username'**
+  String get byUsername;
+
+  /// No description provided for @usernameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'@username'**
+  String get usernameHint;
+
+  /// No description provided for @usernamePlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'username'**
+  String get usernamePlaceholder;
+
+  /// No description provided for @add.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get add;
+
+  /// No description provided for @addWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'You are connected once they add you too.'**
+  String get addWaiting;
+
+  /// No description provided for @connectedWith.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected with @{name}'**
+  String connectedWith(String name);
+
+  /// No description provided for @inviteSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Or invite with a link'**
+  String get inviteSection;
+
+  /// No description provided for @shareInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Share invite link'**
+  String get shareInvite;
+
+  /// No description provided for @copy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get copy;
+
+  /// No description provided for @share.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get share;
+
+  /// No description provided for @linkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied'**
+  String get linkCopied;
+
+  /// No description provided for @inviteNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Works once. Expires in {days, plural, =1{1 day} other{{days} days}}.'**
+  String inviteNote(int days);
+
+  /// No description provided for @cancelLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel link'**
+  String get cancelLink;
+
+  /// No description provided for @inviteLinkLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite link'**
+  String get inviteLinkLabel;
+
+  /// No description provided for @pasteInviteHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste an invite link'**
+  String get pasteInviteHint;
+
+  /// No description provided for @open.
+  ///
+  /// In en, this message translates to:
+  /// **'Open'**
+  String get open;
+
+  /// No description provided for @waiting.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting'**
+  String get waiting;
+
+  /// No description provided for @waitingForThem.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for them to add you'**
+  String get waitingForThem;
+
+  /// No description provided for @connectTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect with @{name}?'**
+  String connectTitle(String name);
+
+  /// No description provided for @connectBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You will be able to send each other files.'**
+  String get connectBody;
+
+  /// No description provided for @alreadyConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'You are already connected.'**
+  String get alreadyConnected;
+
+  /// No description provided for @thisIsMyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This is my device'**
+  String get thisIsMyDevice;
+
+  /// No description provided for @connect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get connect;
+
+  /// No description provided for @notNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get notNow;
+
+  /// No description provided for @inviteUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'This link was already used.'**
+  String get inviteUsed;
+
+  /// No description provided for @inviteExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'This link has expired. Ask for a new one.'**
+  String get inviteExpired;
+
+  /// No description provided for @inviteOwn.
+  ///
+  /// In en, this message translates to:
+  /// **'This is your own link.'**
+  String get inviteOwn;
+
+  /// No description provided for @inviteNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'This link doesn\'t work. Ask for a new one.'**
+  String get inviteNotFound;
+
+  /// No description provided for @showCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Show code'**
+  String get showCode;
+
+  /// No description provided for @inviteCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Invite code for @{name}'**
+  String inviteCodeLabel(String name);
+
+  /// No description provided for @thisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get thisDevice;
+
+  /// No description provided for @thisDeviceNamed.
+  ///
+  /// In en, this message translates to:
+  /// **'This device · {name}'**
+  String thisDeviceNamed(String name);
+
+  /// No description provided for @saveDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Save a device'**
+  String get saveDevice;
+
+  /// No description provided for @transfersSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfers'**
+  String get transfersSection;
+
+  /// No description provided for @useMobileData.
+  ///
+  /// In en, this message translates to:
+  /// **'Use mobile data'**
+  String get useMobileData;
+
+  /// No description provided for @mobileDataOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: wait for Wi-Fi'**
+  String get mobileDataOff;
+
+  /// No description provided for @compress.
+  ///
+  /// In en, this message translates to:
+  /// **'Compress when it helps'**
+  String get compress;
+
+  /// No description provided for @saveFilesTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Save files to'**
+  String get saveFilesTo;
+
+  /// No description provided for @resetDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset this device'**
+  String get resetDevice;
+
+  /// No description provided for @resetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset this device?'**
+  String get resetTitle;
+
+  /// No description provided for @resetBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your username, key and contacts are removed from this device. Received files stay.'**
+  String get resetBody;
+
+  /// No description provided for @reset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
+  String get reset;
+
+  /// No description provided for @transfersNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No transfers'**
+  String get transfersNone;
+
+  /// No description provided for @transfersActive.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} active'**
+  String transfersActive(int n);
 }
 
 class _AppLocalizationsDelegate

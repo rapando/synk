@@ -120,6 +120,12 @@ class NativeAnswer {
   final String? detail;
   final Map<Object?, Object?> _fields;
 
+  /// A field of type [T], or null.
+  T? field<T>(String key) => switch (_fields[key]) {
+    final T v => v,
+    _ => null,
+  };
+
   Uint8List? bytes(String key) => switch (_fields[key]) {
     final Uint8List b => b,
     _ => null,

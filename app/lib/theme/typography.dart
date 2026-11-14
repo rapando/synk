@@ -32,6 +32,19 @@ abstract final class SynkText {
     fontWeight: FontWeight.w600,
   );
 
+  /// The "Synk" wordmark (splash, Set up); coloured cyan where used.
+  static final TextStyle wordmark = _sans.copyWith(
+    fontSize: 20,
+    fontWeight: FontWeight.w600,
+    color: SynkColors.cyan,
+  );
+
+  /// Invite confirmation question.
+  static final TextStyle heading = _sans.copyWith(
+    fontSize: 19,
+    fontWeight: FontWeight.w600,
+  );
+
   /// Screen title in the top bar.
   static final TextStyle title = _sans.copyWith(
     fontSize: 17,

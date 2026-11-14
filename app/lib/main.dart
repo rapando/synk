@@ -8,11 +8,9 @@ import 'engine/providers.dart';
 import 'l10n/app_localizations.dart';
 import 'lock/app_lock.dart';
 import 'lock/unlocker.dart';
-import 'src/rust/frb_generated.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  await RustLib.init();
   // English only; prompts are built before the widget tree exists.
   final l10n = lookupAppLocalizations(const Locale('en'));
   final keys = ChannelPlatformKeys(
@@ -25,7 +23,6 @@ Future<void> main() async {
       reason: l10n.rotatePromptReason,
     ),
   );
-  final engine = await startEngine(keys: keys);
   // The lock covers the UI only; the engine keeps running behind it.
   final lock = AppLock(
     unlocker: ChannelUnlocker(
@@ -36,10 +33,12 @@ Future<void> main() async {
     ),
     enabled: !useSoftwareKeys,
   );
+  // The first frame (the splash) comes at once; the engine starts behind it
+  // (engineBootProvider) and the root switches when it is up.
   runApp(
     ProviderScope(
       overrides: [
-        if (engine != null) engineBackendProvider.overrideWithValue(engine),
+        engineStarterProvider.overrideWithValue(() => startEngine(keys: keys)),
       ],
       child: SynkApp(lock: lock),
     ),

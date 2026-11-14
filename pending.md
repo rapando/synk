@@ -4,9 +4,9 @@ Status on 2026-11-14. Task numbers match `docs/PLAN.md`; behaviour is defined in
 
 Owner decision (2026-11-14): finish writing the code first and test later. Workers compile and run the fast existing test suites only. Long soak loops, manual demos, real-device runs and network-matrix runs move to the "Testing later" list below. Where a device is needed, use the Android emulator (AVDs `Pixel_8`, `Pixel_9`); there is no physical phone for now.
 
-## Done (16 of 22; 14 not yet committed)
+## Done (17 of 22; 14 and 15 not yet committed)
 
-1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 10 Engine held route and encryption (code complete; testing deferred) · 12 FFI surface (code complete; testing deferred) · 14 Device key and unlock (code complete; testing deferred) · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link
+1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 10 Engine held route and encryption (code complete; testing deferred) · 12 FFI surface (code complete; testing deferred) · 14 Device key and unlock (code complete; testing deferred) · 15 App onboarding, chats, contacts (code complete; testing deferred) · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link · 15 App onboarding, chats, contacts (code complete; testing deferred)
 
 ## In progress
 
@@ -28,7 +28,7 @@ Test later: on the Mac, registration (one Touch ID/password prompt for both sign
 | # | Task | Waits for | Notes |
 |---|---|---|---|
 | 14 | Device key and unlock | 12 | **DONE (code complete 2026-11-14; see above).** Test later: real-device StrongBox and BiometricPrompt (fingerprint + PIN, one prompt per registration), Secure Enclave on the Mac, the invalidation path (remove screen lock → re-register), reset → new key. |
-| 15 | App onboarding, chats, contacts | 13, 14 | Set up, Chats, Add a person (username + invite link + Waiting), invite confirmation from a deep link, You screen. Mockups: `docs/design/review-mockups.html`; rules: `synk-ui` skill. |
+| 15 | App onboarding, chats, contacts | 13, 14 | **DONE (code complete 2026-11-14, not committed).** Splash/start failure, Set up, Chats, Add a person, Invite confirmation (`openInvite`), You, desktop sidebar rows; widget + golden tests with `FakeEngine`. Test later on the Mac and emulator: real registration from Set up (Touch ID / fingerprint label from the new `deviceInfo` plugin method, no-screen-lock path), invite share sheet on Android, copy fallback on macOS, QR scan of Show code, reset → Set up, invite error texts against the real server (they are matched on the server's answer text). TODO: "Use mobile data" is stored only (needs the network type, task 17); "Compress when it helps" is stored only (the bridge has no compression switch). |
 | 16 | App conversation and transfers | 15 | Conversation with all file states and notes, composer, mobile-data prompt over 100 MB, Transfer details sheet/panel, Transfers tab, macOS two-column layout with drag-and-drop. Desktop sidebar bottom rows: Transfers summary and You. |
 | 17 | Platform background and entry points | 16 | Android foreground service + "Send with Synk" share target; macOS menu-bar lifetime and App Nap handling; save locations; deep-link registration (`synk://i/<token>`, later `https://<domain>/i/<token>`). |
 | 18 | Held-file wake-up | 10, 17 | FCM data message on Android (owner creates a free Firebase project); macOS fetches over its own connection while in the menu bar. |

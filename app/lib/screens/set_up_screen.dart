@@ -1,0 +1,230 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../components/components.dart';
+import '../engine/error_text.dart';
+import '../engine/models.dart';
+import '../engine/providers.dart';
+import '../l10n/app_localizations.dart';
+import '../lock/lock_screen.dart';
+import '../state/platform_info.dart';
+import '../theme/tokens.dart';
+import '../theme/tone.dart';
+import '../theme/typography.dart';
+
+/// Set up (mockup screen 1): pick a username, one button that triggers the
+/// native unlock and registers.
+class SetUpScreen extends ConsumerStatefulWidget {
+  const SetUpScreen({super.key});
+
+  @override
+  ConsumerState<SetUpScreen> createState() => _SetUpScreenState();
+}
+
+class _SetUpScreenState extends ConsumerState<SetUpScreen> {
+  final _controller = TextEditingController();
+
+  /// The server said this name is taken.
+  String? _taken;
+
+  /// Another registration error, as a sentence.
+  String? _error;
+
+  /// The device has no screen lock / login password.
+  bool _noScreenLock = false;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  UsernameCheck get _check =>
+      ref.read(identityRepositoryProvider).validate(_controller.text);
+
+  void _changed(String _) => setState(() {
+    _taken = null;
+    _error = null;
+  });
+
+  Future<void> _submit() async {
+    final check = _check;
+    final name = check.normalized;
+    if (!check.valid || name == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _taken = null;
+      _error = null;
+    });
+    try {
+      await ref.read(identityRepositoryProvider).register(name);
+      // The root switches to the app once the identity changes.
+      if (mounted) setState(() => _noScreenLock = false);
+    } on EngineError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        switch (e.code) {
+          case EngineErrorCode.usernameTaken:
+            _taken = name;
+          case EngineErrorCode.unlockCancelled:
+            break;
+          case EngineErrorCode.keyUnavailable:
+            _noScreenLock = true;
+          default:
+            _error = errorSentence(e.message);
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final macOS = ref.watch(isMacOSProvider);
+    final biometrics = ref.watch(deviceInfoProvider).value?.biometrics ?? true;
+    final check = _check;
+    final text = _controller.text.trim();
+
+    final String? problem;
+    if (_taken case final taken?) {
+      problem = l10n.usernameTaken(taken);
+    } else if (text.isNotEmpty && !check.valid) {
+      problem = l10n.usernameRule;
+    } else {
+      problem = _error;
+    }
+
+    final buttonLabel = !biometrics
+        ? l10n.continuePlain
+        : macOS
+        ? l10n.continueTouchId
+        : l10n.continueFingerprint;
+
+    final action = _noScreenLock
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              NoScreenLockNotice(macOS: macOS),
+              const SizedBox(height: SynkSpace.s18),
+              SecondaryButton(
+                label: l10n.tryAgain,
+                onPressed: _busy ? null : _submit,
+              ),
+            ],
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PrimaryButton(
+                label: buttonLabel,
+                onPressed: check.valid && !_busy ? _submit : null,
+              ),
+              const SizedBox(height: SynkSpace.s18),
+              Text(
+                l10n.setUpFootnote,
+                textAlign: TextAlign.center,
+                style: SynkText.caption,
+              ),
+            ],
+          );
+
+    final top = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(l10n.appTitle, style: SynkText.wordmark),
+        const SizedBox(height: SynkSpace.s18),
+        Semantics(
+          header: true,
+          child: Text(l10n.setUpTitle, style: SynkText.display),
+        ),
+        const SizedBox(height: SynkSpace.s6),
+        Text(
+          l10n.setUpSubtitle,
+          style: SynkText.body.copyWith(color: SynkColors.textMuted),
+        ),
+        const SizedBox(height: SynkSpace.s18),
+        SynkTextField(
+          controller: _controller,
+          prefix: '@',
+          hintText: l10n.usernamePlaceholder,
+          semanticLabel: l10n.usernameLabel,
+          autofocus: true,
+          onChanged: _changed,
+          onSubmitted: (_) => _submit(),
+          textInputAction: TextInputAction.done,
+        ),
+        if (problem != null) ...[
+          const SizedBox(height: SynkSpace.s8),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              problem,
+              style: SynkText.caption.copyWith(color: SynkTone.failed.color),
+            ),
+          ),
+        ],
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: SynkColors.canvas,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= SynkSizes.desktopBreakpoint;
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: SynkSizes.formColumn,
+                ),
+                child: wide
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.all(SynkSpace.gutter),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            top,
+                            const SizedBox(height: SynkSpace.s32),
+                            action,
+                          ],
+                        ),
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          SynkSpace.gutter,
+                          SynkSpace.s72,
+                          SynkSpace.gutter,
+                          SynkSpace.gutter,
+                        ),
+                        child: CustomScrollView(
+                          slivers: [
+                            SliverFillRemaining(
+                              hasScrollBody: false,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  top,
+                                  const Spacer(),
+                                  const SizedBox(height: SynkSpace.s18),
+                                  action,
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

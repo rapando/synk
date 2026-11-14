@@ -10,6 +10,7 @@ class SynkTextField extends StatelessWidget {
     this.controller,
     this.focusNode,
     this.hintText,
+    this.prefix,
     this.trailing,
     this.onChanged,
     this.onSubmitted,
@@ -22,6 +23,9 @@ class SynkTextField extends StatelessWidget {
   final TextEditingController? controller;
   final FocusNode? focusNode;
   final String? hintText;
+
+  /// Fixed text before the input ("@").
+  final String? prefix;
   final Widget? trailing;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -33,6 +37,7 @@ class SynkTextField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trail = trailing;
+    final pre = prefix;
     return Container(
       padding: const EdgeInsets.symmetric(
         vertical: SynkSpace.s12,
@@ -46,6 +51,13 @@ class SynkTextField extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (pre != null)
+            ExcludeSemantics(
+              child: Text(
+                pre,
+                style: SynkText.monoLarge.copyWith(color: SynkColors.textMuted),
+              ),
+            ),
           Expanded(
             child: Material(
               type: MaterialType.transparency,

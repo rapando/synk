@@ -18,4 +18,6 @@ export 'status_dot.dart';
 export 'synk_icon.dart';
 export 'tappable.dart';
 export 'text_field.dart';
+export 'toast.dart';
 export 'toggle.dart';
+export 'top_bar.dart';

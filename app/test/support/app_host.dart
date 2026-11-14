@@ -1,0 +1,102 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:synk/app.dart';
+import 'package:synk/engine/fake_engine.dart';
+import 'package:synk/engine/models.dart';
+import 'package:synk/engine/providers.dart';
+import 'package:synk/state/clock.dart';
+import 'package:synk/screens/navigation.dart';
+import 'package:synk/state/platform_info.dart';
+
+/// Fixed "now" for screens and the fake engine (Saturday 14 Nov 2026, 15:00).
+final testNow = DateTime(2026, 11, 14, 15);
+
+const phoneSize = Size(390, 844);
+const desktopSize = Size(1280, 800);
+
+/// Everything the app reads from outside, in a test.
+class AppHarness {
+  AppHarness(this.engine);
+
+  final FakeEngine engine;
+
+  /// Texts handed to the share sheet.
+  final List<String> shared = [];
+
+  /// Completes the engine start (see [pumpApp] `startNow: false`).
+  final Completer<StartedEngine> start = Completer();
+
+  StartedEngine get started =>
+      StartedEngine(backend: engine, saveDir: '/Users/sam/Downloads/Synk');
+}
+
+/// Pumps [SynkApp] at [size] with [engine] behind it. With `startNow: false`
+/// the engine start waits for `harness.start` (the splash stays up).
+Future<AppHarness> pumpApp(
+  WidgetTester tester,
+  FakeEngine engine, {
+  Size size = phoneSize,
+  bool startNow = true,
+  bool biometrics = true,
+  bool macOS = false,
+  String deviceName = 'Pixel 9',
+  Map<String, Object> prefs = const {},
+  EngineStarter? starter,
+}) async {
+  SharedPreferences.setMockInitialValues(prefs);
+  EditableText.debugDeterministicCursor = true;
+  addTearDown(() => EditableText.debugDeterministicCursor = false);
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final harness = AppHarness(engine);
+  if (startNow) harness.start.complete(harness.started);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: (_, _) => null,
+      overrides: [
+        engineStarterProvider.overrideWithValue(
+          starter ?? () => harness.start.future,
+        ),
+        deviceInfoProvider.overrideWith(
+          (ref) async => DeviceInfo(name: deviceName, biometrics: biometrics),
+        ),
+        isMacOSProvider.overrideWithValue(macOS),
+        clockProvider.overrideWithValue(() => testNow),
+        shareTextProvider.overrideWithValue((text) async {
+          harness.shared.add(text);
+        }),
+      ],
+      child: const SynkApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return harness;
+}
+
+/// A fake engine whose clock is [testNow].
+FakeEngine unregisteredEngine() => FakeEngine(clock: () => testNow);
+
+FakeEngine registeredEngine({
+  List<Contact> contacts = const [],
+  List<Transfer> transfers = const [],
+}) => FakeEngine.registered(
+  'sam.pixel',
+  contacts: contacts,
+  transfers: transfers,
+  clock: () => testNow,
+);
+
+/// Opens an invite link the way task 17's deep-link handler will.
+void openInviteLink(WidgetTester tester, String link) {
+  final container = ProviderScope.containerOf(
+    tester.element(find.byType(SynkApp)),
+  );
+  openInvite(container.read, link);
+}

@@ -325,4 +325,254 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rotatePromptReason => 'renew your Synk keys';
+
+  @override
+  String get startFailed => 'Synk couldn\'t start.';
+
+  @override
+  String get tryAgain => 'Try again';
+
+  @override
+  String get setUpTitle => 'Pick a username';
+
+  @override
+  String get setUpSubtitle => 'This is how people find this device.';
+
+  @override
+  String get usernameLabel => 'Username';
+
+  @override
+  String get usernameRule => '3–24 characters: a–z, 0–9, dot and underscore.';
+
+  @override
+  String usernameTaken(String name) {
+    return '@$name is taken.';
+  }
+
+  @override
+  String get continueFingerprint => 'Continue with fingerprint';
+
+  @override
+  String get continueTouchId => 'Continue with Touch ID';
+
+  @override
+  String get continuePlain => 'Continue';
+
+  @override
+  String get setUpFootnote => 'No password. Your key never leaves this device.';
+
+  @override
+  String get noScreenLock => 'Set a screen lock to use Synk.';
+
+  @override
+  String get noScreenLockMac =>
+      'Set a login password in System Settings to use Synk.';
+
+  @override
+  String get noScreenLockDetail =>
+      'Synk uses your PIN, pattern or fingerprint to protect your key.';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get searchHint => 'Search';
+
+  @override
+  String get addPerson => 'Add a person';
+
+  @override
+  String get myDevices => 'My devices';
+
+  @override
+  String get people => 'People';
+
+  @override
+  String get chatsEmptyTitle => 'No one here yet';
+
+  @override
+  String get chatsEmptyBody =>
+      'Add someone by username or send them an invite link.';
+
+  @override
+  String keyChanged(String name) {
+    return 'Key changed. Check with @$name before sending.';
+  }
+
+  @override
+  String get markMyDevice => 'Mark as my device';
+
+  @override
+  String get unmarkMyDevice => 'Unmark';
+
+  @override
+  String get remove => 'Remove';
+
+  @override
+  String get timeNow => 'now';
+
+  @override
+  String fileCount(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n files',
+      one: '1 file',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get fileCancelled => 'Cancelled';
+
+  @override
+  String get byUsername => 'By username';
+
+  @override
+  String get usernameHint => '@username';
+
+  @override
+  String get usernamePlaceholder => 'username';
+
+  @override
+  String get add => 'Add';
+
+  @override
+  String get addWaiting => 'You are connected once they add you too.';
+
+  @override
+  String connectedWith(String name) {
+    return 'Connected with @$name';
+  }
+
+  @override
+  String get inviteSection => 'Or invite with a link';
+
+  @override
+  String get shareInvite => 'Share invite link';
+
+  @override
+  String get copy => 'Copy';
+
+  @override
+  String get share => 'Share';
+
+  @override
+  String get linkCopied => 'Link copied';
+
+  @override
+  String inviteNote(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return 'Works once. Expires in $_temp0.';
+  }
+
+  @override
+  String get cancelLink => 'Cancel link';
+
+  @override
+  String get inviteLinkLabel => 'Invite link';
+
+  @override
+  String get pasteInviteHint => 'Paste an invite link';
+
+  @override
+  String get open => 'Open';
+
+  @override
+  String get waiting => 'Waiting';
+
+  @override
+  String get waitingForThem => 'Waiting for them to add you';
+
+  @override
+  String connectTitle(String name) {
+    return 'Connect with @$name?';
+  }
+
+  @override
+  String get connectBody => 'You will be able to send each other files.';
+
+  @override
+  String get alreadyConnected => 'You are already connected.';
+
+  @override
+  String get thisIsMyDevice => 'This is my device';
+
+  @override
+  String get connect => 'Connect';
+
+  @override
+  String get notNow => 'Not now';
+
+  @override
+  String get inviteUsed => 'This link was already used.';
+
+  @override
+  String get inviteExpired => 'This link has expired. Ask for a new one.';
+
+  @override
+  String get inviteOwn => 'This is your own link.';
+
+  @override
+  String get inviteNotFound => 'This link doesn\'t work. Ask for a new one.';
+
+  @override
+  String get showCode => 'Show code';
+
+  @override
+  String inviteCodeLabel(String name) {
+    return 'Invite code for @$name';
+  }
+
+  @override
+  String get thisDevice => 'This device';
+
+  @override
+  String thisDeviceNamed(String name) {
+    return 'This device · $name';
+  }
+
+  @override
+  String get saveDevice => 'Save a device';
+
+  @override
+  String get transfersSection => 'Transfers';
+
+  @override
+  String get useMobileData => 'Use mobile data';
+
+  @override
+  String get mobileDataOff => 'Off: wait for Wi-Fi';
+
+  @override
+  String get compress => 'Compress when it helps';
+
+  @override
+  String get saveFilesTo => 'Save files to';
+
+  @override
+  String get resetDevice => 'Reset this device';
+
+  @override
+  String get resetTitle => 'Reset this device?';
+
+  @override
+  String get resetBody =>
+      'Your username, key and contacts are removed from this device. Received files stay.';
+
+  @override
+  String get reset => 'Reset';
+
+  @override
+  String get transfersNone => 'No transfers';
+
+  @override
+  String transfersActive(int n) {
+    return '$n active';
+  }
 }

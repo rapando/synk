@@ -1,40 +1,48 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:synk/engine/providers.dart';
 
-import 'package:synk/app.dart';
-import 'package:synk/engine/engine_repository.dart';
-import 'package:synk/gallery/gallery_screen.dart';
+import 'support/app_host.dart';
 
 void main() {
-  // The native library is not loaded in unit tests, so the engine string is
-  // overridden here. The real call is exercised by running the app.
-  testWidgets('home screen shows the engine string', (tester) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          engineVersionProvider.overrideWithValue('Synk engine test'),
-        ],
-        child: const SynkApp(),
-      ),
-    );
+  testWidgets('splash until the engine is up, then Set up', (tester) async {
+    final h = await pumpApp(tester, unregisteredEngine(), startNow: false);
+    expect(find.text('Synk'), findsOneWidget);
+    expect(find.text('Pick a username'), findsNothing);
 
-    expect(find.text('Synk engine test'), findsOneWidget);
+    h.start.complete(h.started);
+    await tester.pumpAndSettle();
+    expect(find.text('Pick a username'), findsOneWidget);
   });
 
-  testWidgets('home opens the component gallery in debug builds', (
+  testWidgets('a failed start says so and Try again starts again', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          engineVersionProvider.overrideWithValue('Synk engine test'),
-        ],
-        child: const SynkApp(),
-      ),
+    final engine = unregisteredEngine();
+    var attempts = 0;
+    await pumpApp(
+      tester,
+      engine,
+      starter: () async {
+        attempts++;
+        if (attempts == 1) {
+          throw const EngineStartFailure('cannot open the engine store');
+        }
+        return StartedEngine(backend: engine, saveDir: '/tmp/Synk');
+      },
     );
+    expect(find.text("Synk couldn't start."), findsOneWidget);
+    expect(find.text('Cannot open the engine store.'), findsOneWidget);
 
-    await tester.tap(find.text('Component gallery'));
+    await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(find.byType(GalleryScreen), findsOneWidget);
+    expect(attempts, 2);
+    expect(find.text('Pick a username'), findsOneWidget);
+  });
+
+  testWidgets('a registered device opens in Chats', (tester) async {
+    await pumpApp(tester, registeredEngine());
+    expect(find.text('Chats'), findsWidgets);
+    expect(find.text('No one here yet'), findsOneWidget);
+    expect(find.text('Pick a username'), findsNothing);
   });
 }

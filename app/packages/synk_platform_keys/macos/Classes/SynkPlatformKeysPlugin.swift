@@ -68,6 +68,15 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
       work(reply) { self.unwrap(data) }
     case "unlock":
       authenticate(reason: Self.reason(args)) { outcome, _ in reply(outcome) }
+    case "deviceInfo":
+      // The computer name from Sharing settings; Touch ID enrolled or not.
+      let biometrics = LAContext().canEvaluatePolicy(
+        .deviceOwnerAuthenticationWithBiometrics, error: nil)
+      reply([
+        "status": "ok",
+        "name": Host.current().localizedName ?? "Mac",
+        "biometrics": biometrics,
+      ])
     default:
       result(FlutterMethodNotImplemented)
     }

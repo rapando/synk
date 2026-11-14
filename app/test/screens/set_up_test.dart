@@ -1,0 +1,130 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:synk/engine/models.dart';
+
+import '../support/app_host.dart';
+
+void main() {
+  const rule = '3–24 characters: a–z, 0–9, dot and underscore.';
+
+  testWidgets('splash → Set up → register → Chats', (tester) async {
+    final engine = unregisteredEngine();
+    final h = await pumpApp(tester, engine, startNow: false);
+    expect(find.text('Synk'), findsOneWidget);
+
+    h.start.complete(h.started);
+    await tester.pumpAndSettle();
+    expect(find.text('Pick a username'), findsOneWidget);
+    expect(find.text('This is how people find this device.'), findsOneWidget);
+    expect(
+      find.text('No password. Your key never leaves this device.'),
+      findsOneWidget,
+    );
+
+    await tester.enterText(find.byType(TextField), 'S!');
+    await tester.pump();
+    expect(find.text(rule), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Sam.Pixel');
+    await tester.pump();
+    expect(find.text(rule), findsNothing);
+
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(engine.calls, contains('register:sam.pixel'));
+    expect(find.text('Pick a username'), findsNothing);
+    expect(find.text('No one here yet'), findsOneWidget);
+  });
+
+  testWidgets('a taken username is named under the field', (tester) async {
+    final engine = unregisteredEngine()..takenUsernames.add('sam');
+    await pumpApp(tester, engine);
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(find.text('@sam is taken.'), findsOneWidget);
+    expect(find.text('Pick a username'), findsOneWidget);
+  });
+
+  testWidgets('a cancelled unlock changes nothing', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine);
+    engine.failNext = const EngineError(
+      EngineErrorCode.unlockCancelled,
+      'the unlock was cancelled',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(find.text('The unlock was cancelled.'), findsNothing);
+    expect(find.text('Continue with fingerprint'), findsOneWidget);
+  });
+
+  testWidgets('no screen lock replaces the button with the notice', (
+    tester,
+  ) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyUnavailable,
+      'no screen lock is set',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set a screen lock to use Synk.'), findsOneWidget);
+    expect(
+      find.text(
+        'Synk uses your PIN, pattern or fingerprint to protect your key.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Continue with fingerprint'), findsNothing);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(engine.state.identity.isRegistered, isTrue);
+  });
+
+  testWidgets('macOS wording', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine, macOS: true);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyUnavailable,
+      'no login password',
+    );
+    expect(find.text('Continue with Touch ID'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with Touch ID'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Set a login password in System Settings to use Synk.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('no biometrics: just Continue', (tester) async {
+    await pumpApp(tester, unregisteredEngine(), biometrics: false);
+    expect(find.text('Continue'), findsOneWidget);
+  });
+
+  testWidgets('other errors show the engine text as a sentence', (
+    tester,
+  ) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine);
+    engine.failNext = const EngineError(
+      EngineErrorCode.serverUnreachable,
+      'cannot reach the server: timed out',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cannot reach the server: timed out.'), findsOneWidget);
+  });
+}

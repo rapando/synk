@@ -92,3 +92,20 @@ class KeyValueGrid extends StatelessWidget {
     ],
   );
 }
+
+/// Opens [SynkSheet] content from [builder] as a modal bottom sheet.
+Future<T?> showSynkSheet<T>(BuildContext context, WidgetBuilder builder) =>
+    showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      elevation: 0,
+      backgroundColor: SynkColors.surface1,
+      barrierColor: SynkColors.scrim,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(SynkRadii.sheet),
+        ),
+      ),
+      builder: builder,
+    );
