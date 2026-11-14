@@ -5,6 +5,7 @@
 - `docs/SPEC.md` — what Synk is and how it must behave; change only with the owner's approval
 - `docs/PLAN.md` — ordered tasks, tiers, dependencies, status
 - `docs/PROTOCOL.md` — wire protocol, iroh usage, keys, chunking, resume state, held-file encryption, server API
+- `docs/SECURITY_REVIEW.md` — task 21 security review: findings by severity, areas examined and not examined, prioritised fix list
 - `designs/` — Google Stitch screens and `synk_protocol/DESIGN.md` tokens; reference only
 - `.claude/skills/` — per-area working rules
 - `.claude/agents/` — project agents (core, server, flutter, platform, network-tester, security-reviewer)
