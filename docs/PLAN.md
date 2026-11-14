@@ -19,7 +19,7 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 11 | Network test harness | heavy | 4, 8 | done |
 | 12 | FFI surface | careful | 4, 7, 22 | done |
 | 13 | App theme and components | medium | 1 | done |
-| 14 | Device key and unlock | careful | 12 | todo |
+| 14 | Device key and unlock | careful | 12 | done |
 | 15 | App onboarding, chats, contacts | medium | 13, 14 | todo |
 | 16 | App conversation and transfers | careful | 15 | todo |
 | 17 | Platform background and entry points | careful | 16 | todo |

@@ -304,4 +304,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sampleTimeTuesday => 'Tue';
+
+  @override
+  String get unlock => 'Unlock';
+
+  @override
+  String get unlockPromptTitle => 'Unlock Synk';
+
+  @override
+  String get unlockPromptReason => 'unlock Synk';
+
+  @override
+  String get registerPromptTitle => 'Create your Synk identity';
+
+  @override
+  String get registerPromptReason => 'create your Synk identity';
+
+  @override
+  String get rotatePromptTitle => 'Renew your Synk keys';
+
+  @override
+  String get rotatePromptReason => 'renew your Synk keys';
 }

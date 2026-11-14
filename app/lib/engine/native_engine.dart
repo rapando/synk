@@ -16,10 +16,13 @@ import 'models.dart';
 /// Every call runs on the engine's own runtime in Rust; nothing blocks the UI
 /// isolate. Errors arrive as [EngineError].
 class NativeEngine implements EngineBackend {
-  NativeEngine._(this._engine) : _info = _engine.info();
+  NativeEngine._(this._engine, [this._keys]) : _info = _engine.info();
 
   final rust.SynkEngine _engine;
   final rt.EngineInfo _info;
+
+  /// The platform keys this engine was started with (null: software keys).
+  final PlatformKeys? _keys;
 
   /// Starts the engine with the platform's hardware keys, or re-attaches to
   /// the one running for [config]'s data directory (hot restart, activity
@@ -35,7 +38,7 @@ class NativeEngine implements EngineBackend {
       wrap: (bytes) => _secret(() => keys.wrap(bytes)),
       unwrap: (bytes) => _secret(() => keys.unwrap(bytes)),
     );
-    return NativeEngine._(engine);
+    return NativeEngine._(engine, keys);
   });
 
   /// INSECURE development keys (plain files). Never in release builds: the
@@ -92,9 +95,23 @@ class NativeEngine implements EngineBackend {
   @override
   Future<void> login() => _guard(_engine.login);
 
+  /// Forgets the identity in the engine, then deletes the hardware device key
+  /// so the next registration creates a new one (the server still holds the
+  /// old key for the old username).
   @override
-  Future<Identity> wipeIdentity() =>
-      _guard(() async => _identity(await _engine.wipeIdentity()));
+  Future<Identity> wipeIdentity() => _guard(() async {
+    final identity = _identity(await _engine.wipeIdentity());
+    final keys = _keys;
+    if (keys != null) {
+      try {
+        await keys.deleteDeviceKey();
+      } catch (_) {
+        // Implementations do not throw; a failed delete leaves the old key,
+        // which the next registration then reuses.
+      }
+    }
+    return identity;
+  });
 
   @override
   Future<ContactsState> refreshContacts() =>

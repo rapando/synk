@@ -19,6 +19,11 @@ dependencies:
   # Cargokit glue that builds crates/synk-ffi for each platform.
   synk_ffi:
     path: rust_builder
+  # Native device key, key wrapping, and unlock (task 14).
+  synk_platform_keys:
+    path: packages/synk_platform_keys
+  # App data and save directories for the engine config.
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

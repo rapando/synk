@@ -110,5 +110,13 @@
   "@sampleParts": {"placeholders": {"done": {"type": "int"}, "total": {"type": "int"}}},
   "sampleWifi": "Wi-Fi",
   "sampleTimeToday": "14:02",
-  "sampleTimeTuesday": "Tue"
+  "sampleTimeTuesday": "Tue",
+
+  "unlock": "Unlock",
+  "unlockPromptTitle": "Unlock Synk",
+  "unlockPromptReason": "unlock Synk",
+  "registerPromptTitle": "Create your Synk identity",
+  "registerPromptReason": "create your Synk identity",
+  "rotatePromptTitle": "Renew your Synk keys",
+  "rotatePromptReason": "renew your Synk keys"
 }

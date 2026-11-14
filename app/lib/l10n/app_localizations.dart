@@ -615,6 +615,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tue'**
   String get sampleTimeTuesday;
+
+  /// No description provided for @unlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock'**
+  String get unlock;
+
+  /// No description provided for @unlockPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock Synk'**
+  String get unlockPromptTitle;
+
+  /// No description provided for @unlockPromptReason.
+  ///
+  /// In en, this message translates to:
+  /// **'unlock Synk'**
+  String get unlockPromptReason;
+
+  /// No description provided for @registerPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Create your Synk identity'**
+  String get registerPromptTitle;
+
+  /// No description provided for @registerPromptReason.
+  ///
+  /// In en, this message translates to:
+  /// **'create your Synk identity'**
+  String get registerPromptReason;
+
+  /// No description provided for @rotatePromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Renew your Synk keys'**
+  String get rotatePromptTitle;
+
+  /// No description provided for @rotatePromptReason.
+  ///
+  /// In en, this message translates to:
+  /// **'renew your Synk keys'**
+  String get rotatePromptReason;
 }
 
 class _AppLocalizationsDelegate

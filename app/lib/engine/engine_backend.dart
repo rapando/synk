@@ -180,6 +180,9 @@ enum SignPurpose { register, rotateKeys }
 ///   key that needs no user presence (Android Keystore AES-GCM; macOS
 ///   Keychain `…AfterFirstUnlockThisDeviceOnly`), so background work never
 ///   prompts.
+/// - [deleteDeviceKey]: delete the hardware device key ("Reset this device",
+///   called by `NativeEngine.wipeIdentity`), so the next registration makes a
+///   new one. True when deleted (or there was none).
 ///
 /// Implementations must not throw: answer with an outcome. (A throw is
 /// treated as `failed`.)
@@ -188,6 +191,7 @@ abstract interface class PlatformKeys {
   Future<SignResult> sign(SignPurpose purpose, List<Uint8List> messages);
   Future<SecretResult> wrap(Uint8List plaintext);
   Future<SecretResult> unwrap(Uint8List wrapped);
+  Future<bool> deleteDeviceKey();
 }
 
 enum DeviceKeyStatus { ready, missing, invalidated, unavailable }
