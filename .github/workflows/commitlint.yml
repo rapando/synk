@@ -1,0 +1,51 @@
+name: Commit messages
+
+# Conventional Commits drive the version and changelog (docs/RELEASING.md), so every
+# commit in a PR and the PR title (used as the squash-merge message) must follow them.
+# One rule set for both: commitlint.config.mjs. The commit check uses the commitlint
+# action; the title check runs the same commitlint config with the CLI, rather than a
+# separate title action whose type list would have to be kept in step by hand.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: commitlint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  COMMITLINT_VERSION: "19.8.1"
+
+jobs:
+  commits:
+    name: PR commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: wagoid/commitlint-github-action@v6
+        with:
+          configFile: commitlint.config.mjs
+
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install commitlint
+        run: >-
+          npm install --no-save --no-package-lock
+          "@commitlint/cli@${COMMITLINT_VERSION}"
+          "@commitlint/config-conventional@${COMMITLINT_VERSION}"
+      - name: Lint the PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$TITLE" | npx --no-install commitlint --config commitlint.config.mjs --verbose

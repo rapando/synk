@@ -1,0 +1,92 @@
+name: Release
+
+# Semver releases from Conventional Commit messages (docs/RELEASING.md).
+# On every push to main:
+#   1. release-please opens or updates the release PR (version bump + CHANGELOG.md).
+#   2. If that push merged the release PR, release-please tags v<version> and creates
+#      the GitHub Release; the app is built from the tag and attached to it as
+#      Synk-<version>-macos-arm64.zip and Synk-<version>-android.apk.
+#   3. Otherwise a dev build runs (Synk-<version>-dev.<run_number>+<sha> artifacts).
+# Both kinds of build run here, not in a separate push workflow, so github.run_number
+# (the --build-number) is one counter that only grows.
+#
+# Repository setting required: Settings > Actions > General > Workflow permissions >
+# "Allow GitHub Actions to create and approve pull requests" must be enabled, or
+# release-please cannot open its PR. Optional secret RELEASE_PLEASE_TOKEN (a PAT or
+# app token) makes CI and commitlint run on the release PR; with the default
+# GITHUB_TOKEN, GitHub does not start workflows for PRs it opens.
+on:
+  push:
+    branches: [main]
+
+# Never cancel a release run part-way; queued runs wait.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    name: release-please
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags, releases, the release branch
+      pull-requests: write # the release PR
+      issues: write # the release PR's "autorelease" labels
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  build-release:
+    name: Release build
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.release-please.outputs.version }}
+      label: ${{ needs.release-please.outputs.version }}
+      ref: ${{ needs.release-please.outputs.tag_name }}
+
+  attach:
+    name: Attach release assets
+    needs: [release-please, build-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload release assets
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: synk-*
+          merge-multiple: true
+          path: dist
+      - name: Upload to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+        run: |
+          ls -l dist
+          gh release upload "$TAG" \
+            "dist/Synk-${VERSION}-macos-arm64.zip" \
+            "dist/Synk-${VERSION}-android.apk" \
+            --clobber --repo "$GITHUB_REPOSITORY"
+
+  build-dev:
+    name: Dev build
+    needs: release-please
+    if: needs.release-please.outputs.release_created != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml

@@ -1,29 +1,80 @@
 name: Build
 
-# Builds the release app for macOS (arm64) and Android on every push to main
-# (i.e. on merge) and on demand.
+# Builds the release app for macOS (arm64) and Android. Called by release.yml on
+# every push to main (a dev build, or a tagged release build when release-please
+# creates a release), and runnable on demand. Version scheme: docs/RELEASING.md.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      version:
+        description: "Semver x.y.z for --build-name; empty = version in .release-please-manifest.json"
+        type: string
+        default: ""
+      label:
+        description: "Version in the file names; empty = <version>-dev.<run_number>+<short sha>"
+        type: string
+        default: ""
+      ref:
+        description: "Git ref to build (a release tag); empty = the triggering commit"
+        type: string
+        default: ""
   workflow_dispatch:
-
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   FLUTTER_VERSION: "3.50.0"
   ANDROID_NDK_VERSION: "28.2.13676358"
 
+permissions:
+  contents: read
+
 jobs:
+  meta:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      build_name: ${{ steps.v.outputs.build_name }}
+      build_number: ${{ steps.v.outputs.build_number }}
+      label: ${{ steps.v.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      # --build-name must be plain x.y.z: macOS CFBundleShortVersionString accepts only
+      # up to three dot-separated integers. --build-number is github.run_number (of the
+      # calling release.yml run), so it only grows for builds from main; it becomes the
+      # Android versionCode and macOS CFBundleVersion.
+      - id: v
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          IN_LABEL: ${{ inputs.label }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          name="${IN_VERSION:-$(jq -r '."."' .release-please-manifest.json)}"
+          if ! [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version '$name' is not x.y.z" >&2
+            exit 1
+          fi
+          label="${IN_LABEL:-${name}-dev.${RUN_NUMBER}+$(git rev-parse --short=7 HEAD)}"
+          {
+            echo "build_name=$name"
+            echo "build_number=$RUN_NUMBER"
+            echo "label=$label"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building $label (--build-name=$name --build-number=$RUN_NUMBER)"
+
   macos-arm64:
     name: macOS arm64 app
+    needs: meta
     # macos-15 is the Apple-silicon (arm64) image; macos-15-large is Intel.
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      ZIP: Synk-${{ needs.meta.outputs.label }}-macos-arm64.zip
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       # Default Xcode on the image is used; pin with
       # `sudo xcode-select -s /Applications/Xcode_<ver>.app` if it breaks.
       - name: Toolchain versions
@@ -45,21 +96,27 @@ jobs:
       # cargokit builds crates/synk-ffi as part of the Flutter build.
       - name: flutter build macos
         working-directory: app
-        run: flutter build macos --release
+        run: >-
+          flutter build macos --release
+          --build-name=${{ needs.meta.outputs.build_name }}
+          --build-number=${{ needs.meta.outputs.build_number }}
       # Ad-hoc signed only: not Developer ID signed and not notarized.
       - name: Package Synk.app
-        run: ditto -c -k --keepParent app/build/macos/Build/Products/Release/Synk.app Synk-macos-arm64.zip
+        run: ditto -c -k --keepParent app/build/macos/Build/Products/Release/Synk.app "$ZIP"
       - uses: actions/upload-artifact@v4
         with:
           name: synk-macos-arm64
-          path: Synk-macos-arm64.zip
+          path: ${{ env.ZIP }}
           retention-days: 14
           if-no-files-found: error
 
   android:
     name: Android APK
+    needs: meta
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      APK: Synk-${{ needs.meta.outputs.label }}-android.apk
     steps:
       # Rust for three ABIs plus Gradle needs more disk than the runner has free.
       - name: Free disk space
@@ -67,6 +124,8 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h /
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -92,10 +151,15 @@ jobs:
       # google-services.json is optional and absent in CI.
       - name: flutter build apk
         working-directory: app
-        run: flutter build apk --release
+        run: >-
+          flutter build apk --release
+          --build-name=${{ needs.meta.outputs.build_name }}
+          --build-number=${{ needs.meta.outputs.build_number }}
+      - name: Name the APK
+        run: cp app/build/app/outputs/flutter-apk/app-release.apk "$APK"
       - uses: actions/upload-artifact@v4
         with:
           name: synk-android-apk
-          path: app/build/app/outputs/flutter-apk/app-release.apk
+          path: ${{ env.APK }}
           retention-days: 14
           if-no-files-found: error
