@@ -4,9 +4,9 @@ Status on 2026-11-14. Task numbers match `docs/PLAN.md`; behaviour is defined in
 
 Owner decision (2026-11-14): finish writing the code first and test later. Workers compile and run the fast existing test suites only. Long soak loops, manual demos, real-device runs and network-matrix runs move to the "Testing later" list below. Where a device is needed, use the Android emulator (AVDs `Pixel_8`, `Pixel_9`); there is no physical phone for now.
 
-## Done (14 of 22, committed)
+## Done (15 of 22, committed)
 
-1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 10 Engine held route and encryption (code complete; testing deferred) · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link
+1 Scaffold · 2 Protocol and iroh spike · 3 Engine direct transfer · 4 Engine durable resume · 5 Compression and adaptive streams · 6 Server registry and login · 7 Server contacts and invites · 8 Server presence and relay · 9 Server hold store · 10 Engine held route and encryption (code complete; testing deferred) · 12 FFI surface (code complete; testing deferred) · 11 Network test harness · 13 App theme and components · 20 Vultr deployment config · 22 Engine server link
 
 ## In progress
 
@@ -15,12 +15,9 @@ Owner decision (2026-11-14): finish writing the code first and test later. Worke
 Tests written: `engine/hold_tests.rs` (in-memory hold store: round trip, kills both sides, outage, route switches, expiry, quota, cancel, tampering, replay, deferred offer, grace time, relay-less start) and `crates/synk-link-tests/tests/held.rs` (real server + PostgreSQL: the same cases end to end, ciphertext-only storage scan, storage empty afterwards, tampering storage, removed contact, partly delivered multi-file send).
 Left: see "Testing later"; the security review (task 21) of §7.1 and `hold_crypto.rs`; task 12 maps the new types.
 
-### 12. FFI surface (Rust ↔ Flutter bridge)
-Written so far: bridge API (`crates/synk-ffi/src/api/{synk,types}.rs`, `src/app/`), history store (`synk-core/src/history.rs`), Dart side (`app/lib/engine/*`: backend, store, fake engine, models, native engine, providers, repositories, UI mapping), generated bindings, tests under `app/test/engine/` and `app/test_native/`.
-Left to write:
-- Map the task 10 additions explicitly: `Route::Held`, `TransferState::Held { expires_at }`, `TransferState::Expired`, `TransferEvent::HoldProgress`, `ErrorCode::QuotaExceeded`, `HistoryOutcome::Expired`.
-- Re-run codegen once task 10's types settle; `just codegen-check` must pass.
-- Confirm `just check`, `flutter build macos --debug`, `just build-android`.
+### 12. FFI surface (Rust ↔ Flutter bridge) — DONE (code complete 2026-11-14, committed)
+Written: bridge API (`crates/synk-ffi/src/api/{synk,types}.rs`, `src/app/`), history store (`synk-core/src/history.rs`), Dart side (`app/lib/engine/*`), generated bindings, tests under `crates/synk-ffi`, `app/test/engine/`, `app/test_native/`. Task 10 mapped case by case (no catch-all arms): `Route::Held` → `RouteKind::Held`; `Held{expires_at}` → `Phase::Held` + `held_hours_left` (re-sent when the whole hours change, checked each minute) + details `held_expires_at`; `Expired` / `HistoryOutcome::Expired` → `Phase::Expired` (outgoing: `can_send_again` → `send_again`); `HoldProgress` / `Compression` → Transfer details; `QuotaExceeded` → Failed `quota_exceeded` with `error_message` naming the 5 GB / 20 GB limits; relay refusal → `LinkStatus.relay = Refused` + `relay_detail`. Fake engine simulates Held, Expired, hold progress, compression, quota, relay refusal. macOS podspec links SystemConfiguration (iroh netwatch). Checks run: fmt, clippy, `cargo test -p synk_ffi`, `synk-core --lib`, `just codegen-check`, `dart format`, `flutter analyze`, `flutter test`, `flutter build macos --debug`.
+Left (testing, deferred): `just test-app-engine` end to end, `just build-android`, full `just check`.
 
 ## Not started
 
@@ -49,7 +46,7 @@ Left to write:
 ## Testing later (deferred by owner decision)
 
 - Task 10: held-route integration suite ×10, manual 200 MB demo with kills on both sides, server storage empty afterwards, ciphertext scan of storage.
-- Task 12: `just test-app-engine` end to end through Dart; re-attach after isolate restart.
+- Task 12: `just test-app-engine` end to end through Dart; re-attach after isolate restart; `just build-android`.
 - Tasks 14–18: run on the Android emulator (`Pixel_8`/`Pixel_9`) and the Mac; later on a real phone (StrongBox, BiometricPrompt, background limits, FCM).
 - Task 19: full `tests/net` matrix and fault cases on the current engine, three runs each; record before/after.
 - Re-run the 1 GiB / 3 GiB large-file tests (`just test-large`).

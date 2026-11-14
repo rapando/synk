@@ -362,6 +362,9 @@ class FileView {
   /// Error code when this file failed on its own.
   final String? errorCode;
 
+  /// User-safe text for `error_code`.
+  final String? errorMessage;
+
   /// Verified bytes of this file. The engine reports progress per send; while the
   /// send moves, its verified bytes are attributed to unfinished files in order, so
   /// this is an estimate until the file is done.
@@ -377,6 +380,7 @@ class FileView {
     required this.phase,
     this.heldHoursLeft,
     this.errorCode,
+    this.errorMessage,
     required this.doneBytes,
     this.savedPath,
   });
@@ -389,6 +393,7 @@ class FileView {
       phase.hashCode ^
       heldHoursLeft.hashCode ^
       errorCode.hashCode ^
+      errorMessage.hashCode ^
       doneBytes.hashCode ^
       savedPath.hashCode;
 
@@ -403,6 +408,7 @@ class FileView {
           phase == other.phase &&
           heldHoursLeft == other.heldHoursLeft &&
           errorCode == other.errorCode &&
+          errorMessage == other.errorMessage &&
           doneBytes == other.doneBytes &&
           savedPath == other.savedPath;
 }
@@ -640,7 +646,8 @@ enum Phase {
   /// Not moving; `pause` says why. Resumes from the last verified part.
   paused,
 
-  /// Uploaded to the server for an offline receiver; `held_hours_left` (task 10).
+  /// Outgoing: waiting, encrypted, on the server for the offline receiver
+  /// ("Held · N h left": `held_hours_left`).
   held,
 
   /// Outgoing, verified and saved by the receiver.
@@ -649,7 +656,9 @@ enum Phase {
   /// Incoming, verified and saved here.
   saved,
 
-  /// The held copy expired before the receiver fetched it (task 10).
+  /// The held copy expired on the server. Terminal. Outgoing: unclaimed for 24 h;
+  /// "Send again" ([`crate::api::synk::SynkEngine::send_again`]) issues a new send.
+  /// Incoming: the copy expired while it was being fetched; partial data removed.
   expired,
 
   /// Stopped by an error; `error_code` says which.
@@ -688,7 +697,8 @@ enum RouteKind {
   /// Through the Synk relay.
   relayed,
 
-  /// Through the server's hold store (task 10).
+  /// Through the server's hold store, end-to-end encrypted (the receiver is
+  /// offline, or fetches what was held for it).
   held,
 }
 
@@ -1137,6 +1147,10 @@ class TransferStatus {
   /// `interrupted`, …) for `Failed` and `Paused`/`Error`.
   final String? errorCode;
 
+  /// User-safe text for `error_code` (e.g. `quota_exceeded` names the server's 5 GB
+  /// per file and 20 GB per sender hold limits). Never keys, tokens, or paths.
+  final String? errorMessage;
+
   /// `Cancelled` (or paused) on the other device.
   final bool byPeer;
 
@@ -1153,6 +1167,7 @@ class TransferStatus {
     required this.phase,
     required this.pause,
     this.errorCode,
+    this.errorMessage,
     required this.byPeer,
     this.heldHoursLeft,
     required this.needsDecision,
@@ -1164,6 +1179,7 @@ class TransferStatus {
       phase.hashCode ^
       pause.hashCode ^
       errorCode.hashCode ^
+      errorMessage.hashCode ^
       byPeer.hashCode ^
       heldHoursLeft.hashCode ^
       needsDecision.hashCode ^
@@ -1177,6 +1193,7 @@ class TransferStatus {
           phase == other.phase &&
           pause == other.pause &&
           errorCode == other.errorCode &&
+          errorMessage == other.errorMessage &&
           byPeer == other.byPeer &&
           heldHoursLeft == other.heldHoursLeft &&
           needsDecision == other.needsDecision &&

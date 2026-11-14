@@ -40,7 +40,18 @@ fn api(e: &ApiCallError, ctx: Ctx) -> SynkError {
                 (ApiErrorCode::Unauthorized, _) => C::Unauthorised,
                 (ApiErrorCode::Forbidden | ApiErrorCode::NotFound, _) => C::NotAContact,
                 (ApiErrorCode::BadRequest, _) => C::InvalidArgument,
-                _ => C::ServerError,
+                // Hold-store answers (`quota_exceeded`, `expired`) reach the person
+                // as transfer states, never through a bridge call.
+                (
+                    ApiErrorCode::Conflict
+                    | ApiErrorCode::Expired
+                    | ApiErrorCode::QuotaExceeded
+                    | ApiErrorCode::PayloadTooLarge
+                    | ApiErrorCode::UnsupportedVersion
+                    | ApiErrorCode::Internal
+                    | ApiErrorCode::Unknown,
+                    _,
+                ) => C::ServerError,
             };
             SynkError {
                 code: c,
@@ -124,6 +135,48 @@ pub(crate) fn code_name(code: ErrorCode) -> &'static str {
     }
 }
 
+/// History code for a send that was unfinished when the app stopped and that the
+/// engine no longer knows.
+pub(crate) const INTERRUPTED: &str = "interrupted";
+/// History code for an outcome this version cannot read.
+pub(crate) const UNKNOWN: &str = "unknown";
+
+/// User-safe text for a transfer's error code (`TransferStatus::error_message`). Same
+/// style as [`SynkError`] messages; never contains keys, tokens, or paths.
+pub(crate) fn code_text(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::ProtocolVersion => "the other device runs an incompatible version of Synk",
+        ErrorCode::BadCertificate => "the other device's identity could not be verified",
+        ErrorCode::NotContact => "this contact is no longer connected",
+        ErrorCode::BadMessage => "the other device sent something unexpected",
+        ErrorCode::Unsupported => "the other device does not support this",
+        ErrorCode::UnknownTransfer => "the other device no longer knows this send",
+        ErrorCode::Cancelled => "the send was cancelled",
+        ErrorCode::SourceChanged => "the file changed on the sending device",
+        ErrorCode::SourceUnavailable => "the file is no longer available on the sending device",
+        ErrorCode::StorageFull => "not enough storage on the receiving device",
+        ErrorCode::TooLarge => "the file is too large for the receiving device",
+        ErrorCode::VerificationFailed => "the received data did not verify",
+        ErrorCode::Busy => "the other device is busy",
+        ErrorCode::Paused => "paused on the other device",
+        ErrorCode::Internal => "something went wrong",
+        ErrorCode::QuotaExceeded => {
+            "too large to hold for an offline receiver: the server holds at most 5 GB per \
+             file and 20 GB per sender"
+        }
+        ErrorCode::Unknown => "the send stopped for an unknown reason",
+    }
+}
+
+/// User-safe text for the history-only codes ([`INTERRUPTED`], [`UNKNOWN`]).
+pub(crate) fn history_code_text(name: &str) -> &'static str {
+    if name == INTERRUPTED {
+        "the app stopped before this send finished"
+    } else {
+        "the send stopped for an unknown reason"
+    }
+}
+
 /// Failed with the key-change warning (PROTOCOL §4.5: `Block` disposition).
 pub(crate) fn is_key_warning(code: ErrorCode) -> bool {
     code.disposition() == Disposition::Block
@@ -199,5 +252,12 @@ mod tests {
         assert!(is_key_warning(ErrorCode::BadCertificate));
         assert!(is_key_warning(ErrorCode::NotContact));
         assert!(!is_key_warning(ErrorCode::SourceChanged));
+    }
+
+    #[test]
+    fn quota_text_names_the_hold_limits() {
+        let t = code_text(ErrorCode::QuotaExceeded);
+        assert!(t.contains("5 GB per file") && t.contains("20 GB"), "{t}");
+        assert_eq!(code_name(ErrorCode::QuotaExceeded), "quota_exceeded");
     }
 }

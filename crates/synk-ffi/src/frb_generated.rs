@@ -2517,6 +2517,7 @@ impl SseDecode for crate::api::types::FileView {
         let mut var_phase = <crate::api::types::Phase>::sse_decode(deserializer);
         let mut var_heldHoursLeft = <Option<u32>>::sse_decode(deserializer);
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
+        let mut var_errorMessage = <Option<String>>::sse_decode(deserializer);
         let mut var_doneBytes = <i64>::sse_decode(deserializer);
         let mut var_savedPath = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::FileView {
@@ -2526,6 +2527,7 @@ impl SseDecode for crate::api::types::FileView {
             phase: var_phase,
             held_hours_left: var_heldHoursLeft,
             error_code: var_errorCode,
+            error_message: var_errorMessage,
             done_bytes: var_doneBytes,
             saved_path: var_savedPath,
         };
@@ -3170,6 +3172,7 @@ impl SseDecode for crate::api::types::TransferStatus {
         let mut var_phase = <crate::api::types::Phase>::sse_decode(deserializer);
         let mut var_pause = <crate::api::types::PauseKind>::sse_decode(deserializer);
         let mut var_errorCode = <Option<String>>::sse_decode(deserializer);
+        let mut var_errorMessage = <Option<String>>::sse_decode(deserializer);
         let mut var_byPeer = <bool>::sse_decode(deserializer);
         let mut var_heldHoursLeft = <Option<u32>>::sse_decode(deserializer);
         let mut var_needsDecision = <bool>::sse_decode(deserializer);
@@ -3178,6 +3181,7 @@ impl SseDecode for crate::api::types::TransferStatus {
             phase: var_phase,
             pause: var_pause,
             error_code: var_errorCode,
+            error_message: var_errorMessage,
             by_peer: var_byPeer,
             held_hours_left: var_heldHoursLeft,
             needs_decision: var_needsDecision,
@@ -3666,6 +3670,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::FileView {
             self.phase.into_into_dart().into_dart(),
             self.held_hours_left.into_into_dart().into_dart(),
             self.error_code.into_into_dart().into_dart(),
+            self.error_message.into_into_dart().into_dart(),
             self.done_bytes.into_into_dart().into_dart(),
             self.saved_path.into_into_dart().into_dart(),
         ]
@@ -4209,6 +4214,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TransferStatus {
             self.phase.into_into_dart().into_dart(),
             self.pause.into_into_dart().into_dart(),
             self.error_code.into_into_dart().into_dart(),
+            self.error_message.into_into_dart().into_dart(),
             self.by_peer.into_into_dart().into_dart(),
             self.held_hours_left.into_into_dart().into_dart(),
             self.needs_decision.into_into_dart().into_dart(),
@@ -4528,6 +4534,7 @@ impl SseEncode for crate::api::types::FileView {
         <crate::api::types::Phase>::sse_encode(self.phase, serializer);
         <Option<u32>>::sse_encode(self.held_hours_left, serializer);
         <Option<String>>::sse_encode(self.error_code, serializer);
+        <Option<String>>::sse_encode(self.error_message, serializer);
         <i64>::sse_encode(self.done_bytes, serializer);
         <Option<String>>::sse_encode(self.saved_path, serializer);
     }
@@ -5113,6 +5120,7 @@ impl SseEncode for crate::api::types::TransferStatus {
         <crate::api::types::Phase>::sse_encode(self.phase, serializer);
         <crate::api::types::PauseKind>::sse_encode(self.pause, serializer);
         <Option<String>>::sse_encode(self.error_code, serializer);
+        <Option<String>>::sse_encode(self.error_message, serializer);
         <bool>::sse_encode(self.by_peer, serializer);
         <Option<u32>>::sse_encode(self.held_hours_left, serializer);
         <bool>::sse_encode(self.needs_decision, serializer);

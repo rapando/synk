@@ -631,3 +631,67 @@ fn the_held_route_maps_to_held_and_expired() {
     assert_eq!(v.status.error_code.as_deref(), Some("quota_exceeded"));
     assert!(!v.status.key_warning);
 }
+
+#[test]
+fn held_hours_count_down_and_failures_carry_text() {
+    let t0 = Instant::now();
+    let mut m = model();
+    m.apply(added(tid(1), Direction::Outgoing, &[10]), t0, 0);
+    let start = 1_000_000;
+    let expires = start + 3 * 3600;
+    m.apply(
+        state(
+            tid(1),
+            TransferState::Held {
+                expires_at: expires,
+            },
+        ),
+        t0,
+        start * 1000,
+    );
+    let _ = m.take_events(t0);
+    // Same hour: nothing to send.
+    m.refresh_held(start + 60);
+    assert!(updates(&m.take_events(t0 + MIN_EMIT_INTERVAL).0).is_empty());
+    // One hour later the UI gets the transfer again.
+    m.refresh_held(start + 3600);
+    assert_eq!(
+        updates(&m.take_events(t0 + MIN_EMIT_INTERVAL * 2).0).len(),
+        1
+    );
+    // A send that is not held is never re-marked.
+    m.apply(state(tid(1), TransferState::Sending), t0, start * 1000);
+    let _ = m.take_events(t0 + MIN_EMIT_INTERVAL * 3);
+    m.refresh_held(start + 7200);
+    assert!(updates(&m.take_events(t0 + MIN_EMIT_INTERVAL * 4).0).is_empty());
+
+    // Quota refusal: Failed, with the limits in the text, on the send and its files.
+    m.apply(added(tid(2), Direction::Outgoing, &[1, 2]), t0, 0);
+    m.apply(
+        state(tid(2), TransferState::Failed(ErrorCode::QuotaExceeded)),
+        t0,
+        1,
+    );
+    let v = m.view(&tid(2)).expect("view");
+    assert_eq!(v.status.phase, Phase::Failed);
+    let text = v.status.error_message.clone().expect("text");
+    assert!(
+        text.contains("5 GB per file") && text.contains("20 GB"),
+        "{text}"
+    );
+    assert_eq!(v.files[1].error_message.as_deref(), Some(text.as_str()));
+    // A paused send has no error text unless an error paused it.
+    m.apply(added(tid(3), Direction::Incoming, &[1]), t0, 0);
+    m.apply(
+        state(tid(3), TransferState::Paused(PauseReason::Offline)),
+        t0,
+        1,
+    );
+    assert!(
+        m.view(&tid(3))
+            .expect("view")
+            .status
+            .error_message
+            .is_none()
+    );
+}

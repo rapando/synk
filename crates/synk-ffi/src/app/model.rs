@@ -29,7 +29,9 @@ use synk_proto::ids::TransferId;
 use synk_proto::peer::{DeferReason, ErrorCode};
 use synk_proto::username::Username;
 
-use super::errors::{code_name, is_key_warning};
+use super::errors::{
+    INTERRUPTED, UNKNOWN, code_name, code_text, history_code_text, is_key_warning,
+};
 use crate::api::types::{
     AppEvent, AppEventKind, AppSnapshot, ContactList, ContactStatusKind, ContactView, FileView,
     IdentityKind, IdentityStatus, LinkStateKind, LinkStatus, PauseKind, Phase, RelayStateKind,
@@ -111,6 +113,8 @@ pub(crate) struct Entry {
     pub hold: Option<(u64, u64)>,
     /// Held: Unix milliseconds the held copy is deleted.
     pub held_expires_at: Option<i64>,
+    /// Held: the hours left last marked for the UI ([`Model::refresh_held`]).
+    pub held_hours_shown: Option<u32>,
     pub speed: Speed,
     pub updated_at: i64,
 }
@@ -261,6 +265,7 @@ impl Model {
                     compression: None,
                     hold: None,
                     held_expires_at: None,
+                    held_hours_shown: None,
                     speed: Speed::default(),
                     updated_at,
                 },
@@ -304,6 +309,7 @@ impl Model {
                 compression: None,
                 hold: None,
                 held_expires_at: None,
+                held_hours_shown: None,
                 speed: Speed::default(),
                 updated_at: at,
             });
@@ -353,10 +359,19 @@ impl Model {
             TransferEvent::Added { .. } => false,
             TransferEvent::State { state, .. } => {
                 entry.state = Some(state);
-                entry.held_expires_at = match state {
-                    TransferState::Held { expires_at } => Some(expires_at.saturating_mul(1000)),
-                    _ => None,
+                let held = match state {
+                    TransferState::Held { expires_at } => Some(expires_at),
+                    TransferState::Sending
+                    | TransferState::Receiving
+                    | TransferState::Paused(_)
+                    | TransferState::Delivered
+                    | TransferState::Saved
+                    | TransferState::Failed(_)
+                    | TransferState::Expired
+                    | TransferState::Cancelled { .. } => None,
                 };
+                entry.held_expires_at = held.map(|e| e.saturating_mul(1000));
+                entry.held_hours_shown = held.map(|e| held_hours_left(e, at / 1000));
                 if !matches!(state, TransferState::Sending | TransferState::Receiving) {
                     entry.speed.reset();
                 }
@@ -431,6 +446,22 @@ impl Model {
             vec![entry.rec.clone()]
         } else {
             Vec::new()
+        }
+    }
+
+    /// "Held · N h left" counts down without engine events: marks the held sends whose
+    /// whole hours left changed since they were last marked (`now`: Unix seconds).
+    /// Called about once a minute.
+    pub(crate) fn refresh_held(&mut self, now: i64) {
+        for (id, e) in &mut self.transfers {
+            let Some(TransferState::Held { expires_at }) = e.state.filter(|_| e.live) else {
+                continue;
+            };
+            let hours = held_hours_left(expires_at, now);
+            if e.held_hours_shown != Some(hours) {
+                e.held_hours_shown = Some(hours);
+                self.out.mark(*id);
+            }
         }
     }
 
@@ -694,6 +725,7 @@ impl Model {
             },
             pause: PauseKind::None,
             error_code: None,
+            error_message: None,
             by_peer: false,
             held_hours_left: None,
             needs_decision: false,
@@ -702,6 +734,7 @@ impl Model {
         let failed = |st: &mut TransferStatus, code: ErrorCode| {
             st.phase = Phase::Failed;
             st.error_code = Some(code_name(code).to_owned());
+            st.error_message = Some(code_text(code).to_owned());
             st.key_warning = is_key_warning(code);
         };
         match (e.live, e.state, e.rec.outcome) {
@@ -725,6 +758,7 @@ impl Model {
                         }
                         PauseReason::Error(code) => {
                             st.error_code = Some(code_name(code).to_owned());
+                            st.error_message = Some(code_text(code).to_owned());
                             PauseKind::Error
                         }
                     };
@@ -759,11 +793,13 @@ impl Model {
             (_, _, HistoryOutcome::Expired) => st.phase = Phase::Expired,
             (_, _, HistoryOutcome::Interrupted) => {
                 st.phase = Phase::Failed;
-                st.error_code = Some("interrupted".to_owned());
+                st.error_code = Some(INTERRUPTED.to_owned());
+                st.error_message = Some(history_code_text(INTERRUPTED).to_owned());
             }
             (_, _, HistoryOutcome::Unknown) => {
                 st.phase = Phase::Failed;
-                st.error_code = Some("unknown".to_owned());
+                st.error_code = Some(UNKNOWN.to_owned());
+                st.error_message = Some(history_code_text(UNKNOWN).to_owned());
             }
         }
         // `needs_decision` is the mobile-data question; it no longer applies on Wi-Fi.
@@ -793,23 +829,30 @@ impl Model {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let (phase, done, code) = match f.outcome {
-                    FileOutcome::Done => (done_phase, f.size, None),
-                    FileOutcome::Failed { code } => {
-                        (Phase::Failed, 0, Some(code_name(code).to_owned()))
-                    }
+                let (phase, done, code, message) = match f.outcome {
+                    FileOutcome::Done => (done_phase, f.size, None, None),
+                    FileOutcome::Failed { code } => (
+                        Phase::Failed,
+                        0,
+                        Some(code_name(code).to_owned()),
+                        Some(code_text(code).to_owned()),
+                    ),
                     FileOutcome::Pending | FileOutcome::Unknown => {
                         if matches!(status.phase, Phase::Delivered | Phase::Saved) {
-                            (status.phase, f.size, None)
+                            (status.phase, f.size, None, None)
                         } else {
                             let d = remaining.min(f.size);
                             remaining -= d;
-                            let code = if status.phase == Phase::Failed {
-                                status.error_code.clone()
+                            if status.phase == Phase::Failed {
+                                (
+                                    status.phase,
+                                    d,
+                                    status.error_code.clone(),
+                                    status.error_message.clone(),
+                                )
                             } else {
-                                None
-                            };
-                            (status.phase, d, code)
+                                (status.phase, d, None, None)
+                            }
                         }
                     }
                 };
@@ -820,6 +863,7 @@ impl Model {
                     phase,
                     held_hours_left: status.held_hours_left.filter(|_| phase == Phase::Held),
                     error_code: code,
+                    error_message: message,
                     done_bytes: to_i64(done),
                     saved_path: f
                         .saved_path

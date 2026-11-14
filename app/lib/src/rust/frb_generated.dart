@@ -2036,8 +2036,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FileView dco_decode_file_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return FileView(
       index: dco_decode_u_32(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -2045,8 +2045,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       phase: dco_decode_phase(arr[3]),
       heldHoursLeft: dco_decode_opt_box_autoadd_u_32(arr[4]),
       errorCode: dco_decode_opt_String(arr[5]),
-      doneBytes: dco_decode_i_64(arr[6]),
-      savedPath: dco_decode_opt_String(arr[7]),
+      errorMessage: dco_decode_opt_String(arr[6]),
+      doneBytes: dco_decode_i_64(arr[7]),
+      savedPath: dco_decode_opt_String(arr[8]),
     );
   }
 
@@ -2417,16 +2418,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransferStatus dco_decode_transfer_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return TransferStatus(
       phase: dco_decode_phase(arr[0]),
       pause: dco_decode_pause_kind(arr[1]),
       errorCode: dco_decode_opt_String(arr[2]),
-      byPeer: dco_decode_bool(arr[3]),
-      heldHoursLeft: dco_decode_opt_box_autoadd_u_32(arr[4]),
-      needsDecision: dco_decode_bool(arr[5]),
-      keyWarning: dco_decode_bool(arr[6]),
+      errorMessage: dco_decode_opt_String(arr[3]),
+      byPeer: dco_decode_bool(arr[4]),
+      heldHoursLeft: dco_decode_opt_box_autoadd_u_32(arr[5]),
+      needsDecision: dco_decode_bool(arr[6]),
+      keyWarning: dco_decode_bool(arr[7]),
     );
   }
 
@@ -2797,6 +2799,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_phase = sse_decode_phase(deserializer);
     var var_heldHoursLeft = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_errorMessage = sse_decode_opt_String(deserializer);
     var var_doneBytes = sse_decode_i_64(deserializer);
     var var_savedPath = sse_decode_opt_String(deserializer);
     return FileView(
@@ -2806,6 +2809,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       phase: var_phase,
       heldHoursLeft: var_heldHoursLeft,
       errorCode: var_errorCode,
+      errorMessage: var_errorMessage,
       doneBytes: var_doneBytes,
       savedPath: var_savedPath,
     );
@@ -3332,6 +3336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_phase = sse_decode_phase(deserializer);
     var var_pause = sse_decode_pause_kind(deserializer);
     var var_errorCode = sse_decode_opt_String(deserializer);
+    var var_errorMessage = sse_decode_opt_String(deserializer);
     var var_byPeer = sse_decode_bool(deserializer);
     var var_heldHoursLeft = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_needsDecision = sse_decode_bool(deserializer);
@@ -3340,6 +3345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       phase: var_phase,
       pause: var_pause,
       errorCode: var_errorCode,
+      errorMessage: var_errorMessage,
       byPeer: var_byPeer,
       heldHoursLeft: var_heldHoursLeft,
       needsDecision: var_needsDecision,
@@ -3769,6 +3775,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_phase(self.phase, serializer);
     sse_encode_opt_box_autoadd_u_32(self.heldHoursLeft, serializer);
     sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_opt_String(self.errorMessage, serializer);
     sse_encode_i_64(self.doneBytes, serializer);
     sse_encode_opt_String(self.savedPath, serializer);
   }
@@ -4235,6 +4242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_phase(self.phase, serializer);
     sse_encode_pause_kind(self.pause, serializer);
     sse_encode_opt_String(self.errorCode, serializer);
+    sse_encode_opt_String(self.errorMessage, serializer);
     sse_encode_bool(self.byPeer, serializer);
     sse_encode_opt_box_autoadd_u_32(self.heldHoursLeft, serializer);
     sse_encode_bool(self.needsDecision, serializer);
@@ -4446,7 +4454,12 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
     note: note,
   );
 
-  /// "Send again": a new send with the same files, note, and contact. Returns its id.
+  /// "Send again" (the resend): a new send with the same files, note, and contact,
+  /// read again from the paths recorded when the send was issued. Allowed for an
+  /// outgoing send that ended Failed, Cancelled, or Expired (the engine itself keeps
+  /// nothing to resend from an expired hold, PROTOCOL §4.4) whose source paths are
+  /// known: `TransferView::can_send_again`. Returns the new send's id; otherwise
+  /// `NotAllowed` (or `UnknownTransfer`), and the UI offers a fresh send instead.
   Future<String> sendAgain({required String id}) =>
       RustLib.instance.api.crateApiSynkSynkEngineSendAgain(that: this, id: id);
 

@@ -53,6 +53,10 @@ abstract interface class EngineBackend {
   Future<void> resume(String id);
   Future<void> cancel(String id);
   Future<void> retry(String id);
+
+  /// "Send again" for an outgoing send that ended Failed, Cancelled, or
+  /// Expired ([Transfer.canSendAgain]): the same files, note, and contact as a
+  /// new send. Returns the new id.
   Future<String> sendAgain(String id);
   Future<void> pauseAll();
   Future<void> resumeAll();

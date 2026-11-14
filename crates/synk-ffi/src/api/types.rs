@@ -231,13 +231,16 @@ pub enum Phase {
     Receiving,
     /// Not moving; `pause` says why. Resumes from the last verified part.
     Paused,
-    /// Uploaded to the server for an offline receiver; `held_hours_left` (task 10).
+    /// Outgoing: waiting, encrypted, on the server for the offline receiver
+    /// ("Held · N h left": `held_hours_left`).
     Held,
     /// Outgoing, verified and saved by the receiver.
     Delivered,
     /// Incoming, verified and saved here.
     Saved,
-    /// The held copy expired before the receiver fetched it (task 10).
+    /// The held copy expired on the server. Terminal. Outgoing: unclaimed for 24 h;
+    /// "Send again" ([`crate::api::synk::SynkEngine::send_again`]) issues a new send.
+    /// Incoming: the copy expired while it was being fetched; partial data removed.
     Expired,
     /// Stopped by an error; `error_code` says which.
     Failed,
@@ -274,7 +277,8 @@ pub enum RouteKind {
     Direct,
     /// Through the Synk relay.
     Relayed,
-    /// Through the server's hold store (task 10).
+    /// Through the server's hold store, end-to-end encrypted (the receiver is
+    /// offline, or fetches what was held for it).
     Held,
 }
 
@@ -288,6 +292,9 @@ pub struct TransferStatus {
     /// Stable snake_case error code (`not_contact`, `source_changed`, `storage_full`,
     /// `interrupted`, …) for `Failed` and `Paused`/`Error`.
     pub error_code: Option<String>,
+    /// User-safe text for `error_code` (e.g. `quota_exceeded` names the server's 5 GB
+    /// per file and 20 GB per sender hold limits). Never keys, tokens, or paths.
+    pub error_message: Option<String>,
     /// `Cancelled` (or paused) on the other device.
     pub by_peer: bool,
     /// `Held`: hours until the server deletes the copy.
@@ -313,6 +320,8 @@ pub struct FileView {
     pub held_hours_left: Option<u32>,
     /// Error code when this file failed on its own.
     pub error_code: Option<String>,
+    /// User-safe text for `error_code`.
+    pub error_message: Option<String>,
     /// Verified bytes of this file. The engine reports progress per send; while the
     /// send moves, its verified bytes are attributed to unfinished files in order, so
     /// this is an estimate until the file is done.

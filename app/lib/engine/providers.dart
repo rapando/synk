@@ -90,6 +90,16 @@ final transferProvider = Provider.family<Transfer?, String>(
   (ref, id) => ref.watch(_stateProvider.select((s) => s.transfer(id))),
 );
 
+/// Transfer details (speed, route, compression, bytes via the hold store,
+/// held expiry) for one send, read again whenever the send changes. The engine
+/// re-sends a send when its details change (progress, hold progress,
+/// compression), at most ten times a second.
+final transferDetailsProvider = FutureProvider.autoDispose
+    .family<TransferDetails, String>((ref, id) {
+      ref.watch(transferProvider(id));
+      return ref.watch(transfersRepositoryProvider).details(id);
+    });
+
 /// The conversation with one contact, oldest first.
 final conversationProvider = Provider.family<List<Transfer>, String>(
   (ref, username) => ref

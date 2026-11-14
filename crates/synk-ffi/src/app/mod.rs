@@ -1021,9 +1021,14 @@ impl App {
     }
 }
 
+/// How often "Held · N h left" is re-checked ([`Model::refresh_held`]).
+const HELD_REFRESH: Duration = Duration::from_secs(60);
+
 async fn pump(app: Arc<App>, mut rx: mpsc::UnboundedReceiver<Input>) {
     let mut stop = app.stop.subscribe();
     let mut next: Option<Instant> = None;
+    let mut held_tick = tokio::time::interval(HELD_REFRESH);
+    held_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let due = async {
             match next {
@@ -1048,6 +1053,7 @@ async fn pump(app: Arc<App>, mut rx: mpsc::UnboundedReceiver<Input>) {
             },
             () = app.kick.notified() => {}
             () = due => {}
+            _ = held_tick.tick() => app.model().refresh_held(now_ms() / 1000),
         }
         next = app.flush();
     }

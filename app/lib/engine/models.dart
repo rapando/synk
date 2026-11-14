@@ -69,7 +69,16 @@ enum LinkConnection {
   stopped,
 }
 
-enum RelayConnection { unknown, disabled, connecting, connected, refused }
+enum RelayConnection {
+  unknown,
+  disabled,
+  connecting,
+  connected,
+
+  /// The relay does not accept this device ([LinkInfo.relayDetail] says why):
+  /// only direct paths and the hold store are used until it does.
+  refused,
+}
 
 /// Server, relay, and engine state (connection banner).
 @immutable
@@ -289,12 +298,34 @@ enum TransferPhase {
   sending,
   receiving,
   paused,
+
+  /// Outgoing: waiting, encrypted, on the server for the offline receiver
+  /// ("Held · N h left": [TransferStatus.heldHoursLeft]).
   held,
   delivered,
   saved,
+
+  /// The held copy expired on the server. Terminal. Outgoing: "Send again"
+  /// ([Transfer.canSendAgain]) issues a new send. Incoming: partial data was
+  /// removed.
   expired,
   failed,
   cancelled,
+}
+
+extension TransferPhaseTerminal on TransferPhase {
+  /// No further change follows (Delivered, Saved, Expired, Failed, Cancelled).
+  bool get isFinished => switch (this) {
+    TransferPhase.sending ||
+    TransferPhase.receiving ||
+    TransferPhase.paused ||
+    TransferPhase.held => false,
+    TransferPhase.delivered ||
+    TransferPhase.saved ||
+    TransferPhase.expired ||
+    TransferPhase.failed ||
+    TransferPhase.cancelled => true,
+  };
 }
 
 enum PauseKind {
@@ -307,6 +338,8 @@ enum PauseKind {
   error,
 }
 
+/// How the bytes travel: Direct, Relayed, or Held (through the server's hold
+/// store, end-to-end encrypted).
 enum TransferRoute { unknown, direct, relayed, held }
 
 @immutable
@@ -315,6 +348,7 @@ class TransferStatus {
     required this.phase,
     this.pause = PauseKind.none,
     this.errorCode,
+    this.errorMessage,
     this.byPeer = false,
     this.heldHoursLeft,
     this.needsDecision = false,
@@ -324,9 +358,16 @@ class TransferStatus {
   final TransferPhase phase;
   final PauseKind pause;
 
-  /// Stable snake_case code (`not_contact`, `storage_full`, `interrupted`, …).
+  /// Stable snake_case code (`not_contact`, `storage_full`, `quota_exceeded`,
+  /// `interrupted`, …).
   final String? errorCode;
+
+  /// User-safe text for [errorCode] from the engine (`quota_exceeded` names
+  /// the server's 5 GB per file and 20 GB per sender hold limits).
+  final String? errorMessage;
   final bool byPeer;
+
+  /// [TransferPhase.held]: whole hours until the server deletes the copy.
   final int? heldHoursLeft;
 
   /// Incoming send waiting for the mobile-data answer ("Send now" / "Wait for
@@ -336,14 +377,7 @@ class TransferStatus {
   /// Failed because of a key change or a removed contact.
   final bool keyWarning;
 
-  bool get isFinished => switch (phase) {
-    TransferPhase.delivered ||
-    TransferPhase.saved ||
-    TransferPhase.expired ||
-    TransferPhase.failed ||
-    TransferPhase.cancelled => true,
-    _ => false,
-  };
+  bool get isFinished => phase.isFinished;
 
   @override
   bool operator ==(Object other) =>
@@ -351,6 +385,7 @@ class TransferStatus {
       other.phase == phase &&
       other.pause == pause &&
       other.errorCode == errorCode &&
+      other.errorMessage == errorMessage &&
       other.byPeer == byPeer &&
       other.heldHoursLeft == heldHoursLeft &&
       other.needsDecision == needsDecision &&
@@ -361,6 +396,7 @@ class TransferStatus {
     phase,
     pause,
     errorCode,
+    errorMessage,
     byPeer,
     heldHoursLeft,
     needsDecision,
@@ -380,6 +416,7 @@ class TransferFile {
     required this.phase,
     this.heldHoursLeft,
     this.errorCode,
+    this.errorMessage,
     required this.doneBytes,
     this.savedPath,
   });
@@ -390,6 +427,9 @@ class TransferFile {
   final TransferPhase phase;
   final int? heldHoursLeft;
   final String? errorCode;
+
+  /// User-safe text for [errorCode].
+  final String? errorMessage;
 
   /// Verified bytes; an estimate until the file is done (the engine reports
   /// progress per send).
@@ -407,6 +447,7 @@ class TransferFile {
       other.phase == phase &&
       other.heldHoursLeft == heldHoursLeft &&
       other.errorCode == errorCode &&
+      other.errorMessage == errorMessage &&
       other.doneBytes == doneBytes &&
       other.savedPath == savedPath;
 
@@ -418,6 +459,7 @@ class TransferFile {
     phase,
     heldHoursLeft,
     errorCode,
+    errorMessage,
     doneBytes,
     savedPath,
   );
@@ -532,11 +574,24 @@ class TransferDetails {
   final Duration? timeLeft;
   final TransferRoute route;
   final DateTime? routeSince;
+
+  /// Leaf bytes moved in this run, uncompressed (compression telemetry).
   final int? rawBytes;
+
+  /// The same bytes as they went over the network.
   final int? wireBytes;
+
+  /// Bytes compression saved in this run.
   final int? compressionSavedBytes;
+
+  /// Held route: bytes uploaded to (outgoing) or downloaded from (incoming)
+  /// the server's hold store.
   final int? holdDoneBytes;
+
+  /// Held route: bytes to move through the hold store.
   final int? holdTotalBytes;
+
+  /// [TransferPhase.held]: when the server deletes the held copy.
   final DateTime? heldExpiresAt;
   final int verifiedBytes;
   final int verifiedParts;

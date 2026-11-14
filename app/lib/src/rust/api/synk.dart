@@ -131,7 +131,12 @@ abstract class SynkEngine implements RustOpaqueInterface {
     String? note,
   });
 
-  /// "Send again": a new send with the same files, note, and contact. Returns its id.
+  /// "Send again" (the resend): a new send with the same files, note, and contact,
+  /// read again from the paths recorded when the send was issued. Allowed for an
+  /// outgoing send that ended Failed, Cancelled, or Expired (the engine itself keeps
+  /// nothing to resend from an expired hold, PROTOCOL §4.4) whose source paths are
+  /// known: `TransferView::can_send_again`. Returns the new send's id; otherwise
+  /// `NotAllowed` (or `UnknownTransfer`), and the UI offers a fresh send instead.
   Future<String> sendAgain({required String id});
 
   /// The network is metered (mobile data) or not. Back on Wi-Fi, incoming sends that

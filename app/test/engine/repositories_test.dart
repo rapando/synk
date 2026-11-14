@@ -213,6 +213,64 @@ void main() {
       },
     );
 
+    test('held route: held, hold progress, expired, send again', () async {
+      final engine = FakeEngine.registered(
+        'sam',
+        contacts: [FakeEngine.contact('bob', online: false)],
+      );
+      engine.fileSizes['/tmp/a.zip'] = 4000;
+      final c = await _container(engine);
+      final transfers = c.read(transfersRepositoryProvider);
+      final id = await transfers.send('bob', ['/tmp/a.zip']);
+
+      engine.simulateRoute(id, TransferRoute.held);
+      engine.simulateHoldProgress(id, 1000, 4000);
+      engine.simulateCompression(id, 0, 0);
+      var d = await transfers.details(id);
+      expect(d.route, TransferRoute.held);
+      expect((d.holdDoneBytes, d.holdTotalBytes), (1000, 4000));
+      expect(d.compressionSavedBytes, 0);
+
+      engine.simulateHeld(id, hoursLeft: 23);
+      await pumpEventQueue();
+      var t = c.read(transferProvider(id))!;
+      expect(t.status.phase, TransferPhase.held);
+      expect(t.status.heldHoursLeft, 23);
+      expect(t.files.single.heldHoursLeft, 23);
+      expect(t.status.isFinished, isFalse);
+      d = await transfers.details(id);
+      expect(d.heldExpiresAt, isNotNull);
+
+      engine.simulateExpired(id);
+      await pumpEventQueue();
+      t = c.read(transferProvider(id))!;
+      expect(t.status.phase, TransferPhase.expired);
+      expect(t.status.isFinished, isTrue);
+      expect(t.canSendAgain, isTrue);
+      expect((await transfers.details(id)).heldExpiresAt, isNull);
+      final again = await transfers.sendAgain(id);
+      await pumpEventQueue();
+      expect(c.read(transferProvider(again))?.files.single.name, 'a.zip');
+
+      // The hold store's quota refusal: Failed with the engine's text.
+      engine.simulateQuotaExceeded(again);
+      await pumpEventQueue();
+      t = c.read(transferProvider(again))!;
+      expect(t.status.phase, TransferPhase.failed);
+      expect(t.status.errorCode, 'quota_exceeded');
+      expect(t.status.errorMessage, contains('5 GB per file'));
+    });
+
+    test('a refused relay shows in the link state', () async {
+      final engine = FakeEngine.registered('sam');
+      final c = await _container(engine);
+      engine.simulateRelay(RelayConnection.refused, detail: 'not allowed');
+      await pumpEventQueue();
+      final link = c.read(linkInfoProvider);
+      expect(link.relay, RelayConnection.refused);
+      expect(link.relayDetail, 'not allowed');
+    });
+
     test('errors keep their codes', () async {
       final engine = FakeEngine.registered('sam');
       final c = await _container(engine);

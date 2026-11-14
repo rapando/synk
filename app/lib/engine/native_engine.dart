@@ -197,7 +197,7 @@ class NativeEngine implements EngineBackend {
       transfer: _transfer(d.transfer),
       speedBytesPerSecond: d.speedBytesPerSec,
       timeLeft: d.etaSecs == null ? null : Duration(seconds: d.etaSecs!),
-      route: TransferRoute.values.byName(d.route.name),
+      route: _route(d.route),
       routeSince: _timeOrNull(d.routeSince),
       rawBytes: d.rawBytes,
       wireBytes: d.wireBytes,
@@ -271,7 +271,7 @@ Identity _identity(rt.IdentityStatus s) => Identity(
 
 LinkInfo _link(rt.LinkStatus l) => LinkInfo(
   connection: LinkConnection.values.byName(l.state.name),
-  relay: RelayConnection.values.byName(l.relay.name),
+  relay: _relay(l.relay),
   relayDetail: l.relayDetail,
   engineRunning: l.engineRunning,
   engineError: l.engineError == null ? null : mapSynkError(l.engineError!),
@@ -293,7 +293,46 @@ ContactsState _contacts(rt.ContactList l) => ContactsState(
   ],
 );
 
-TransferPhase _phase(rt.Phase p) => TransferPhase.values.byName(p.name);
+// Transfer states, routes, and the relay state are mapped case by case (no
+// name lookup), so a new engine state fails analysis here instead of at run
+// time.
+
+TransferPhase _phase(rt.Phase p) => switch (p) {
+  rt.Phase.sending => TransferPhase.sending,
+  rt.Phase.receiving => TransferPhase.receiving,
+  rt.Phase.paused => TransferPhase.paused,
+  rt.Phase.held => TransferPhase.held,
+  rt.Phase.delivered => TransferPhase.delivered,
+  rt.Phase.saved => TransferPhase.saved,
+  rt.Phase.expired => TransferPhase.expired,
+  rt.Phase.failed => TransferPhase.failed,
+  rt.Phase.cancelled => TransferPhase.cancelled,
+};
+
+PauseKind _pause(rt.PauseKind p) => switch (p) {
+  rt.PauseKind.none => PauseKind.none,
+  rt.PauseKind.offline => PauseKind.offline,
+  rt.PauseKind.user => PauseKind.user,
+  rt.PauseKind.peerPaused => PauseKind.peerPaused,
+  rt.PauseKind.waitingForWifi => PauseKind.waitingForWifi,
+  rt.PauseKind.lowStorage => PauseKind.lowStorage,
+  rt.PauseKind.error => PauseKind.error,
+};
+
+TransferRoute _route(rt.RouteKind r) => switch (r) {
+  rt.RouteKind.unknown => TransferRoute.unknown,
+  rt.RouteKind.direct => TransferRoute.direct,
+  rt.RouteKind.relayed => TransferRoute.relayed,
+  rt.RouteKind.held => TransferRoute.held,
+};
+
+RelayConnection _relay(rt.RelayStateKind r) => switch (r) {
+  rt.RelayStateKind.unknown => RelayConnection.unknown,
+  rt.RelayStateKind.disabled => RelayConnection.disabled,
+  rt.RelayStateKind.connecting => RelayConnection.connecting,
+  rt.RelayStateKind.connected => RelayConnection.connected,
+  rt.RelayStateKind.refused => RelayConnection.refused,
+};
 
 Transfer _transfer(rt.TransferView t) => Transfer(
   id: t.id,
@@ -301,8 +340,9 @@ Transfer _transfer(rt.TransferView t) => Transfer(
   direction: TransferDirection.values.byName(t.direction.name),
   status: TransferStatus(
     phase: _phase(t.status.phase),
-    pause: PauseKind.values.byName(t.status.pause.name),
+    pause: _pause(t.status.pause),
     errorCode: t.status.errorCode,
+    errorMessage: t.status.errorMessage,
     byPeer: t.status.byPeer,
     heldHoursLeft: t.status.heldHoursLeft,
     needsDecision: t.status.needsDecision,
@@ -317,12 +357,13 @@ Transfer _transfer(rt.TransferView t) => Transfer(
         phase: _phase(f.phase),
         heldHoursLeft: f.heldHoursLeft,
         errorCode: f.errorCode,
+        errorMessage: f.errorMessage,
         doneBytes: f.doneBytes,
         savedPath: f.savedPath,
       ),
   ],
   note: t.note,
-  route: TransferRoute.values.byName(t.route.name),
+  route: _route(t.route),
   doneBytes: t.doneBytes,
   totalBytes: t.totalBytes,
   createdAt: _time(t.createdAt),
@@ -444,12 +485,12 @@ final nativeEnumChecks = <String, void Function()>{
   },
   'pause': () {
     for (final p in rt.PauseKind.values) {
-      PauseKind.values.byName(p.name);
+      _pause(p);
     }
   },
   'route': () {
     for (final p in rt.RouteKind.values) {
-      TransferRoute.values.byName(p.name);
+      _route(p);
     }
   },
   'direction': () {
@@ -472,7 +513,7 @@ final nativeEnumChecks = <String, void Function()>{
       LinkConnection.values.byName(p.name);
     }
     for (final p in rt.RelayStateKind.values) {
-      RelayConnection.values.byName(p.name);
+      _relay(p);
     }
   },
   'error': () {

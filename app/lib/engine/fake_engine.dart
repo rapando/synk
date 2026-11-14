@@ -95,6 +95,14 @@ class FakeEngine implements EngineBackend {
 
   bool _shutDown = false;
 
+  /// Transfer-details telemetry set by the `simulate…` calls, by transfer id.
+  final Map<String, _Telemetry> _telemetry = {};
+
+  /// The engine's text for `quota_exceeded` (the server's hold limits).
+  static const quotaExceededMessage =
+      'too large to hold for an offline receiver: the server holds at most '
+      '5 GB per file and 20 GB per sender';
+
   /// Current state (what a snapshot would return).
   EngineState get state => _state;
 
@@ -148,19 +156,16 @@ class FakeEngine implements EngineBackend {
     TransferPhase phase, {
     PauseKind pause = PauseKind.none,
     String? errorCode,
+    String? errorMessage,
     bool byPeer = false,
     int? heldHoursLeft,
     bool keepDoneFiles = true,
   }) {
     final now = _clock();
-    final finished = switch (phase) {
-      TransferPhase.delivered ||
-      TransferPhase.saved ||
-      TransferPhase.expired ||
-      TransferPhase.failed ||
-      TransferPhase.cancelled => true,
-      _ => false,
-    };
+    final finished = phase.isFinished;
+    final message =
+        errorMessage ??
+        (errorCode == 'quota_exceeded' ? quotaExceededMessage : null);
     final done =
         phase == TransferPhase.delivered || phase == TransferPhase.saved;
     return Transfer(
@@ -171,6 +176,7 @@ class FakeEngine implements EngineBackend {
         phase: phase,
         pause: pause,
         errorCode: errorCode,
+        errorMessage: message,
         byPeer: byPeer,
         heldHoursLeft: heldHoursLeft,
         needsDecision:
@@ -182,22 +188,19 @@ class FakeEngine implements EngineBackend {
       ),
       files: [
         for (final f in t.files)
-          TransferFile(
-            index: f.index,
-            name: f.name,
-            size: f.size,
-            phase:
-                keepDoneFiles &&
+          _file(
+            f,
+            keepDoneFiles &&
                     (f.phase == TransferPhase.delivered ||
                         f.phase == TransferPhase.saved)
                 ? f.phase
                 : phase,
-            heldHoursLeft: heldHoursLeft,
-            errorCode: errorCode,
-            doneBytes: done ? f.size : f.doneBytes,
-            savedPath: done && !t.isOutgoing
-                ? (f.savedPath ?? '/Downloads/Synk/${f.name}')
-                : f.savedPath,
+            phase,
+            heldHoursLeft,
+            errorCode,
+            message,
+            done,
+            t.isOutgoing,
           ),
       ],
       note: t.note,
@@ -213,6 +216,33 @@ class FakeEngine implements EngineBackend {
           (phase == TransferPhase.failed ||
               phase == TransferPhase.cancelled ||
               phase == TransferPhase.expired),
+    );
+  }
+
+  /// One file after the send moved to [phase] (the file is in [filePhase]).
+  static TransferFile _file(
+    TransferFile f,
+    TransferPhase filePhase,
+    TransferPhase phase,
+    int? heldHoursLeft,
+    String? errorCode,
+    String? errorMessage,
+    bool done,
+    bool outgoing,
+  ) {
+    final same = filePhase == phase;
+    return TransferFile(
+      index: f.index,
+      name: f.name,
+      size: f.size,
+      phase: filePhase,
+      heldHoursLeft: filePhase == TransferPhase.held ? heldHoursLeft : null,
+      errorCode: same ? errorCode : null,
+      errorMessage: same ? errorMessage : null,
+      doneBytes: done ? f.size : f.doneBytes,
+      savedPath: done && !outgoing
+          ? (f.savedPath ?? '/Downloads/Synk/${f.name}')
+          : f.savedPath,
     );
   }
 
@@ -372,6 +402,7 @@ class FakeEngine implements EngineBackend {
             phase: f.phase,
             heldHoursLeft: f.heldHoursLeft,
             errorCode: f.errorCode,
+            errorMessage: f.errorMessage,
             doneBytes: d,
             savedPath: f.savedPath,
           );
@@ -404,6 +435,7 @@ class FakeEngine implements EngineBackend {
     TransferPhase phase, {
     PauseKind pause = PauseKind.none,
     String? errorCode,
+    String? errorMessage,
     bool byPeer = false,
     int? heldHoursLeft,
   }) => _putTransfer(
@@ -412,10 +444,88 @@ class FakeEngine implements EngineBackend {
       phase,
       pause: pause,
       errorCode: errorCode,
+      errorMessage: errorMessage,
       byPeer: byPeer,
       heldHoursLeft: heldHoursLeft,
     ),
   );
+
+  /// Outgoing to an offline receiver: the files went to the server's hold
+  /// store (route Held) and wait there "Held · [hoursLeft] h left".
+  void simulateHeld(String id, {int hoursLeft = 24}) {
+    simulateRoute(id, TransferRoute.held);
+    final t = _need(id);
+    final tel = _telemetry.putIfAbsent(id, _Telemetry.new);
+    tel.heldExpiresAt = _clock().add(Duration(hours: hoursLeft));
+    tel.holdDone ??= t.totalBytes;
+    tel.holdTotal ??= t.totalBytes;
+    _putTransfer(_withPhase(t, TransferPhase.held, heldHoursLeft: hoursLeft));
+  }
+
+  /// The held copy expired on the server (terminal). Outgoing sends with known
+  /// files offer Send again; incoming ones lose their partial data.
+  void simulateExpired(String id) {
+    _telemetry[id]?.heldExpiresAt = null;
+    _putTransfer(_withPhase(_need(id), TransferPhase.expired));
+  }
+
+  /// The hold store refused the send (over 5 GB per file or 20 GB per sender):
+  /// Failed with `quota_exceeded` and the engine's text.
+  void simulateQuotaExceeded(String id) =>
+      simulatePhase(id, TransferPhase.failed, errorCode: 'quota_exceeded');
+
+  /// Bytes through the hold store (Transfer details), like the engine's
+  /// `HoldProgress` event.
+  void simulateHoldProgress(String id, int doneBytes, int totalBytes) {
+    final tel = _telemetry.putIfAbsent(id, _Telemetry.new);
+    tel.holdDone = doneBytes;
+    tel.holdTotal = totalBytes;
+    _touch(id);
+  }
+
+  /// Compression savings (Transfer details), like the engine's `Compression`
+  /// event: [rawBytes] leaf bytes went over the network as [wireBytes].
+  void simulateCompression(String id, int rawBytes, int wireBytes) {
+    final tel = _telemetry.putIfAbsent(id, _Telemetry.new);
+    tel.rawBytes = rawBytes;
+    tel.wireBytes = wireBytes;
+    _touch(id);
+  }
+
+  /// The relay connection changed ([RelayConnection.refused] with the
+  /// relay's reason in [detail]).
+  void simulateRelay(RelayConnection relay, {String? detail}) => setLink(
+    LinkInfo(
+      connection: _state.link.connection,
+      relay: relay,
+      relayDetail: relay == RelayConnection.refused ? detail : null,
+      engineRunning: _state.link.engineRunning,
+      engineError: _state.link.engineError,
+    ),
+  );
+
+  /// The engine re-sends a transfer whose details changed.
+  void _touch(String id) {
+    final t = _need(id);
+    _putTransfer(
+      Transfer(
+        id: t.id,
+        peer: t.peer,
+        direction: t.direction,
+        status: t.status,
+        files: t.files,
+        note: t.note,
+        route: t.route,
+        doneBytes: t.doneBytes,
+        totalBytes: t.totalBytes,
+        createdAt: t.createdAt,
+        updatedAt: _clock(),
+        finishedAt: t.finishedAt,
+        live: t.live,
+        canSendAgain: t.canSendAgain,
+      ),
+    );
+  }
 
   /// Delivered (outgoing) or Saved (incoming).
   void simulateComplete(String id) {
@@ -828,9 +938,20 @@ class FakeEngine implements EngineBackend {
     _check('transferDetails:$id');
     final t = _need(id);
     const leaf = 256 * 1024;
+    final tel = _telemetry[id];
+    final raw = tel?.rawBytes;
+    final wire = tel?.wireBytes;
     return TransferDetails(
       transfer: t,
       route: t.route,
+      rawBytes: raw,
+      wireBytes: wire,
+      compressionSavedBytes: raw == null || wire == null ? null : raw - wire,
+      holdDoneBytes: tel?.holdDone,
+      holdTotalBytes: tel?.holdTotal,
+      heldExpiresAt: t.status.phase == TransferPhase.held
+          ? tel?.heldExpiresAt
+          : null,
       verifiedBytes: t.doneBytes,
       verifiedParts: t.doneBytes ~/ leaf,
       totalParts: (t.totalBytes + leaf - 1) ~/ leaf,
@@ -847,6 +968,7 @@ class FakeEngine implements EngineBackend {
       _state = _state.copyWith(
         transfers: List.unmodifiable(_state.transfers.where((x) => x.id != id)),
       );
+      _telemetry.remove(id);
       _emit((seq) => TransferRemoved(seq, id));
       n++;
     }
@@ -879,4 +1001,13 @@ class FakeEngine implements EngineBackend {
   /// Closes the event stream (end of a test).
   @visibleForTesting
   Future<void> close() => _events.close();
+}
+
+/// Transfer-details numbers the fake engine was told about.
+class _Telemetry {
+  int? rawBytes;
+  int? wireBytes;
+  int? holdDone;
+  int? holdTotal;
+  DateTime? heldExpiresAt;
 }
