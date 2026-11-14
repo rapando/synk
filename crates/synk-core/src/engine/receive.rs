@@ -1440,9 +1440,11 @@ impl Task {
             recover_files(&inner, sh).await?;
             persist(&inner, &t, sh, false).await
         };
-        let ready = tokio::select! {
-            r = setup => r,
-            end = self.until_hold_interrupted() => return end,
+        let stop =
+            |me: &mut Self| (me.paused || me.open_session().is_some()).then_some(PullEnd::Again);
+        let ready = match self.set_up(setup, stop).await {
+            Ok(r) => r,
+            Err(end) => return end,
         };
         if let Err(e) = ready {
             return PullEnd::Error(e);
@@ -1539,20 +1541,51 @@ impl Task {
         }
     }
 
-    /// Handles messages until one stops a pull from the hold store.
-    async fn until_hold_interrupted(&mut self) -> PullEnd {
+    /// Runs `setup` (what a pull does before its first request) while handling messages;
+    /// `Err` when a message stops the pull: one that ends the transfer, or one after
+    /// which `stop` says so.
+    ///
+    /// A message taken from the queue is always handled to the end, and `setup` keeps
+    /// running meanwhile (both may wait for the same checkpoint). Before, the setup
+    /// finishing first dropped a handler halfway: a hold whose manifest was still being
+    /// stored was never attached, and the transfer waited for its sender with the file
+    /// on the server.
+    async fn set_up<T>(
+        &mut self,
+        setup: impl Future<Output = T>,
+        stop: impl Fn(&mut Self) -> Option<PullEnd>,
+    ) -> Result<T, PullEnd> {
+        tokio::pin!(setup);
         loop {
-            let Some(msg) = self.rx.recv().await else {
-                return PullEnd::End(End::Gone);
+            let msg = tokio::select! {
+                r = &mut setup => return Ok(r),
+                msg = self.rx.recv() => msg,
             };
-            match self.on_msg(msg).await {
-                Flow::End(end) => return PullEnd::End(end),
+            let Some(msg) = msg else {
+                return Err(PullEnd::End(End::Gone));
+            };
+            let mut done = None;
+            let flow = {
+                let handled = self.on_msg(msg);
+                tokio::pin!(handled);
+                loop {
+                    tokio::select! {
+                        flow = &mut handled => break flow,
+                        r = &mut setup, if done.is_none() => done = Some(r),
+                    }
+                }
+            };
+            match flow {
+                Flow::End(end) => return Err(PullEnd::End(end)),
                 Flow::Wake => {
-                    if self.paused || self.open_session().is_some() {
-                        return PullEnd::Again;
+                    if let Some(end) = stop(self) {
+                        return Err(end);
                     }
                 }
                 Flow::Ignore => {}
+            }
+            if let Some(r) = done {
+                return Ok(r);
             }
         }
     }
@@ -1697,24 +1730,6 @@ impl Task {
             .map(|code| PullEnd::Error(TransferError::Peer(code)))
     }
 
-    /// Handles messages until one stops the pull.
-    async fn until_interrupted(&mut self, s: &Arc<Session>) -> PullEnd {
-        loop {
-            let Some(msg) = self.rx.recv().await else {
-                return PullEnd::End(End::Gone);
-            };
-            match self.on_msg(msg).await {
-                Flow::End(end) => return PullEnd::End(end),
-                Flow::Wake => {
-                    if let Some(end) = self.interrupted(s) {
-                        return end;
-                    }
-                }
-                Flow::Ignore => {}
-            }
-        }
-    }
-
     /// One pull on one session: recover what the disk holds, fetch missing manifests,
     /// then request leaves until every file is saved or something interrupts.
     async fn pull(&mut self, sh: &Arc<Shared>, s: &Arc<Session>) -> PullEnd {
@@ -1739,9 +1754,9 @@ impl Task {
             fetch_manifests(&inner, sh, s.conn(), plan.depth.max(2)).await?;
             persist(&inner, &t, sh, false).await
         };
-        let ready = tokio::select! {
-            r = setup => r,
-            end = self.until_interrupted(s) => return end,
+        let ready = match self.set_up(setup, |me| me.interrupted(s)).await {
+            Ok(r) => r,
+            Err(end) => return end,
         };
         if let Err(e) = ready {
             return PullEnd::Error(e);

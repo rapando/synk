@@ -31,7 +31,7 @@ use crate::identity::{
     DeviceSigner, HoldSecret, LocalIdentity, SoftwareDeviceSigner, TransportSecret,
 };
 use crate::names::PART_SUFFIX;
-use crate::store::{FileStore, StoredTransfer};
+use crate::store::{FaultHook, FileStore, StoredTransfer, WriteStep};
 
 const LEAF: u64 = 1 << LEAF_LOG2_V1;
 const SEGMENT: u64 = 16 * LEAF;
@@ -781,13 +781,22 @@ impl Dev {
     /// Starts (or restarts) the engine and links it to the cloud. The device is not
     /// announced as online: see [`Dev::appear`].
     async fn start(&mut self) {
+        self.start_with(None).await;
+    }
+
+    /// [`Dev::start`], optionally with a fault hook in the store's atomic writes.
+    async fn start_with(&mut self, fault: Option<FaultHook>) {
         assert!(self.engine.is_none(), "{} already runs", self.tag);
         let mut cfg = EngineConfig::new(
             self.identity(),
             self.dir.clone(),
             self.save.path().to_path_buf(),
         );
-        cfg.store = Arc::new(FileStore::open(self.state.path()).expect("store opens"));
+        let mut store = FileStore::open(self.state.path()).expect("store opens");
+        if let Some(hook) = fault {
+            store = store.with_fault_hook(hook);
+        }
+        cfg.store = Arc::new(store);
         cfg.checkpoint = Checkpointing {
             interval: Duration::from_millis(40),
             bytes: 1 << 20,
@@ -1155,6 +1164,66 @@ async fn offline_receiver_fetches_held_files() {
     got.dedup();
     assert_eq!(got.len(), n);
     assert_eq!(n as u64, (2 * 16 + 4) + 1 + 16);
+}
+
+/// A hold that reaches the transfer while its first pull from the hold store sets up is
+/// fetched too. The first file's hold starts the pull; the second file's hold arrives
+/// during the pull's setup, and storing its manifest is slow here (it can be on a busy
+/// disk). Before, the setup finishing first dropped that hold halfway through being
+/// attached: the file never got a source, the other files were fetched, and the
+/// transfer waited Paused(Offline) for its sender with the file still on the server
+/// (CI run 43633471571, `offline_receiver_fetches_held_files`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_attached_while_the_pull_sets_up_is_fetched() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = devices(&cloud);
+    let src = TempDir::new("src");
+    let files = vec![
+        write_file(src.path(), "one.txt", 1, "one"),
+        write_file(src.path(), "segment.bin", SEGMENT, "segment"),
+    ];
+    a.start().await;
+    let id = a
+        .engine()
+        .send(b.device, files.clone(), None)
+        .await
+        .expect("send");
+    let sent = a.until_state(id, is_held).await;
+    never_failed(&sent);
+    // The receiver stores the second file's manifest (the hold's, `m1.cvs`) slowly.
+    let slowed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook: FaultHook = {
+        let slowed = slowed.clone();
+        Arc::new(move |path: &Path, step: WriteStep| {
+            if step == WriteStep::TempWritten
+                && path.file_name().is_some_and(|n| n == "m1.cvs")
+                && !slowed.swap(true, Ordering::SeqCst)
+            {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            Ok(())
+        })
+    };
+    b.start_with(Some(hook)).await;
+    assert_eq!(b.incoming().await, id);
+    let (state, received) = b.until_terminal(id).await;
+    assert_eq!(state, TransferState::Saved, "{received:#?}");
+    assert!(
+        slowed.load(Ordering::SeqCst),
+        "the manifest write was not slowed"
+    );
+    for f in &files {
+        let name = f.file_name().expect("name").to_string_lossy().into_owned();
+        assert_eq!(
+            file_hash(&b.save.path().join(&name)),
+            file_hash(f),
+            "{name}"
+        );
+    }
+    let (state, sent) = a.until_terminal(id).await;
+    assert_eq!(state, TransferState::Delivered, "{sent:#?}");
+    assert_eq!(cloud.states(), vec![HoldState::Delivered; 2]);
+    assert!(lock(&a.counts.served).is_empty());
 }
 
 /// The sender is killed in the middle of the upload and started again: it asks the
