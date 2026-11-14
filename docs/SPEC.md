@@ -161,7 +161,7 @@ _Filled in by the scaffold and spike tasks._
 | Android SDK | compileSdk 36, targetSdk 36, minSdk 24 (Flutter defaults); build-tools 36.0.0 | `flutter.*` in `app/android/app/build.gradle.kts` |
 | Android NDK | 28.2.13676358 (Flutter default; cargokit installs it via sdkmanager on first build) | `flutter.ndkVersion` |
 | Gradle / AGP / Kotlin | 9.5.0 / 9.3.1 / 2.4.20 | `app/android/gradle/wrapper`, `app/android/settings.gradle.kts` |
-| JDK | 17.0.21 (Homebrew `openjdk@17`, set with `flutter config --jdk-dir`) | developer machine |
+| JDK | 21 or newer to run Gradle (CI: Temurin 21). Bytecode targets Java 17. AGP 9.3.1's lint uses JDK 21 APIs: on JDK 17 release builds fail in `lintVitalAnalyzeRelease` (2026-11-14). The developer machine's `flutter config --jdk-dir` still points at Homebrew `openjdk@17` and must move to JDK 21+ (Temurin 27 is installed and passes lint) | `.github/workflows/build.yml`, developer machine |
 | Xcode | 27.2 (27B52), macOS 27.0 host | developer machine |
 | CocoaPods | 1.17.0 | developer machine |
 

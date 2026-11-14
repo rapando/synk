@@ -149,10 +149,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+      # Gradle runs on JDK 21: release builds run lintVital on every plugin module,
+      # and the lint in AGP 9.3 calls List.removeLast() (a JDK 21 API), so on JDK 17
+      # it crashes (NoSuchMethodError in JavaDocParser, :file_selector_android).
+      # The app still compiles to Java 17 bytecode (app/android/app/build.gradle.kts).
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       # rustup reads rust-toolchain.toml; add the Android targets explicitly too.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
