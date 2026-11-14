@@ -11,8 +11,12 @@ import 'package:synk/engine/providers.dart';
 import 'package:synk/state/clock.dart';
 import 'package:synk/screens/navigation.dart';
 import 'package:synk/platform/file_actions.dart';
+import 'package:synk/platform/connectivity.dart';
 import 'package:synk/platform/file_picker.dart';
+import 'package:synk/platform/synk_platform.dart';
 import 'package:synk/state/platform_info.dart';
+
+import 'fake_platform.dart';
 
 /// Fixed "now" for screens and the fake engine (Saturday 14 Nov 2026, 15:00).
 final testNow = DateTime(2026, 11, 14, 15);
@@ -38,6 +42,12 @@ class AppHarness {
   /// Open / Show in folder / Share calls on received files.
   final RecordingFileActions files = RecordingFileActions();
 
+  /// The native side (`synk/platform`).
+  final FakeSynkPlatform platform = FakeSynkPlatform();
+
+  /// Connectivity.
+  final FakeNetworkSource network = FakeNetworkSource();
+
   /// Completes the engine start (see [pumpApp] `startNow: false`).
   final Completer<StartedEngine> start = Completer();
 
@@ -57,6 +67,8 @@ Future<AppHarness> pumpApp(
   String deviceName = 'Pixel 9',
   Map<String, Object> prefs = const {},
   EngineStarter? starter,
+  List<PlatformEntry> initialEntries = const [],
+  void Function(AppHarness harness)? setUp,
 }) async {
   SharedPreferences.setMockInitialValues(prefs);
   EditableText.debugDeterministicCursor = true;
@@ -66,6 +78,8 @@ Future<AppHarness> pumpApp(
   addTearDown(tester.view.reset);
 
   final harness = AppHarness(engine);
+  harness.platform.initial = initialEntries;
+  setUp?.call(harness);
   if (startNow) harness.start.complete(harness.started);
 
   await tester.pumpWidget(
@@ -80,6 +94,8 @@ Future<AppHarness> pumpApp(
         ),
         isMacOSProvider.overrideWithValue(macOS),
         clockProvider.overrideWithValue(() => testNow),
+        synkPlatformProvider.overrideWithValue(harness.platform),
+        networkSourceProvider.overrideWithValue(harness.network),
         shareTextProvider.overrideWithValue((text) async {
           harness.shared.add(text);
         }),

@@ -50,7 +50,7 @@ use crate::files::{self, Mtime};
 use crate::net::{RecvHalf, SendHalf};
 use crate::store::{
     CancelRecord, HoldUpload, ManifestRead, OutgoingRecord, OutgoingState, OutgoingStatus,
-    SourceFile, SourceRef, StoreError, TransferStore,
+    SendIntent, SourceFile, SourceRef, StoreError, TransferStore,
 };
 use crate::wire::{read_lane_request, write_lane_frame};
 
@@ -225,7 +225,7 @@ fn source_error(e: std::io::Error) -> TransferError {
     }
 }
 
-fn unix_now() -> i64 {
+pub(super) fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -310,6 +310,49 @@ pub(crate) fn restore(
         note: record.offer.note.as_ref().map(|n| n.as_str().to_string()),
     });
     inner.spawn(run(inner.clone(), t, rx, Start::Stored { record, state }));
+}
+
+/// Continues a send that was stopped while its files were being hashed (only its
+/// intent was stored): the files are hashed again and offered (PROTOCOL §6 "Sender").
+/// A file that is gone by now fails the send as during the first attempt.
+pub(crate) fn restore_intent(inner: &Arc<Inner>, id: TransferId, intent: SendIntent) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let t = Arc::new(OutgoingTransfer::new(id, intent.peer, tx));
+    lock(&inner.outgoing).insert(id, t.clone());
+    let inner2 = inner.clone();
+    inner.spawn(async move {
+        // A source this version cannot resolve is an empty path: hashing it fails.
+        let paths: Vec<PathBuf> = intent
+            .sources
+            .iter()
+            .map(|s| s.path.clone().unwrap_or_default())
+            .collect();
+        let mut summaries = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let size = tokio::fs::metadata(path)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            summaries.push(FileSummary {
+                name: offered_name(path),
+                size,
+            });
+        }
+        inner2.emit(TransferEvent::Added {
+            id,
+            direction: Direction::Outgoing,
+            peer: intent.peer,
+            files: summaries.clone(),
+            note: intent.note.as_ref().map(|n| n.as_str().to_string()),
+        });
+        inner2.emit_state(id, TransferState::Sending);
+        let start = Start::New {
+            paths,
+            summaries,
+            note: intent.note,
+        };
+        run(inner2.clone(), t, rx, start).await;
+    });
 }
 
 /// Runs one outgoing transfer to its end.

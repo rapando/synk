@@ -583,6 +583,7 @@ fn unfinished_sends(state_dir: &Path) -> Result<Vec<TransferId>> {
             {
                 Some(id)
             }
+            StoredTransfer::Preparing { id, .. } => Some(id),
             _ => None,
         })
         .collect())

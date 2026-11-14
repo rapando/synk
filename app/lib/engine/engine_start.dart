@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../platform/save_location.dart';
+import '../platform/send_sources.dart';
+import '../platform/synk_platform.dart';
 import '../src/rust/frb_generated.dart';
 import 'engine_backend.dart';
 import 'models.dart';
@@ -31,9 +34,19 @@ bool _rustLoaded = false;
 /// Loads the native library (once) and starts the engine with the hardware
 /// [keys] (or the insecure software keys when [useSoftwareKeys]).
 ///
+/// Save folder: Android, the app's own external `Download/Synk` (the
+/// verified files are then published to the public `Download/Synk`,
+/// `platform/saved_files.dart`); macOS, the real `~/Downloads/Synk` or the
+/// folder chosen on You. On macOS the stored bookmarks of files being sent
+/// are resolved first, so the engine can re-open them when it resumes those
+/// sends (PROTOCOL §11 R4).
+///
 /// Throws [EngineStartFailure] with a detail that is safe to show (an engine
 /// error's message, or the error's type; never keys or tokens).
-Future<StartedEngine> startEngine({required PlatformKeys keys}) async {
+Future<StartedEngine> startEngine({
+  required PlatformKeys keys,
+  required SynkPlatform platform,
+}) async {
   if (_serverUrl.isEmpty) {
     throw const EngineStartFailure('SYNK_SERVER_URL is not set');
   }
@@ -43,10 +56,18 @@ Future<StartedEngine> startEngine({required PlatformKeys keys}) async {
       _rustLoaded = true;
     }
     final support = await getApplicationSupportDirectory();
-    final downloads = await getDownloadsDirectory();
     final sep = Platform.pathSeparator;
     final dataDir = Directory('${support.path}${sep}engine');
-    final saveDir = Directory('${(downloads ?? support).path}${sep}Synk');
+    String? savePath;
+    if (Platform.isMacOS) {
+      await SendSources(platform: platform, macOS: true).restoreAccess();
+      savePath = await resolveMacSaveDir(platform);
+    }
+    if (savePath == null) {
+      final downloads = await getDownloadsDirectory();
+      savePath = '${(downloads ?? support).path}${sep}Synk';
+    }
+    final saveDir = Directory(savePath);
     await dataDir.create(recursive: true);
     await saveDir.create(recursive: true);
     final config = EngineConfig(

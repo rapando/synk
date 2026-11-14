@@ -7,6 +7,7 @@ import '../engine/error_text.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../platform/save_location.dart';
 import '../state/clock.dart';
 import '../state/invites.dart';
 import '../state/platform_info.dart';
@@ -31,7 +32,12 @@ class YouScreen extends ConsumerWidget {
     final devices = ref.watch(contactsProvider.select((c) => c.myDevices));
     final settings = ref.watch(settingsProvider).value ?? const SynkSettings();
     final notifier = ref.read(settingsProvider.notifier);
-    final saveDir = ref.watch(saveDirProvider);
+    final macOS = ref.watch(isMacOSProvider);
+    // Android: fixed public folder. macOS: the engine's folder, or the one
+    // just chosen (it applies from the next start).
+    final saveDir = macOS
+        ? ref.watch(chosenSaveFolderProvider) ?? ref.watch(saveDirProvider)
+        : androidSaveLocation;
 
     return ColoredBox(
       color: SynkColors.canvas,
@@ -114,6 +120,11 @@ class YouScreen extends ConsumerWidget {
                   SynkListRow(
                     title: l10n.saveFilesTo,
                     subtitle: saveDir == null ? null : shortPath(saveDir),
+                    onTap: macOS
+                        ? () => ref
+                              .read(chosenSaveFolderProvider.notifier)
+                              .choose()
+                        : null,
                   ),
                   const SizedBox(height: SynkSpace.s24),
                   SynkListRow(

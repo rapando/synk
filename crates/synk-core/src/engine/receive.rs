@@ -60,7 +60,7 @@ use super::compress::{LeafDecoder, max_wire_len};
 use super::hold::{self, HoldAttach};
 use super::hold_recv::{self, Source};
 use super::policy::{Plan, Policy, Sample};
-use super::send::verified_bytes;
+use super::send::{unix_now, verified_bytes};
 use super::session::{self, Session};
 use super::{AcceptDecision, Checkpointing, Inner, TransferError, lock};
 use crate::events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
@@ -1209,6 +1209,46 @@ impl Task {
         }
     }
 
+    /// Paused on a full disk (PROTOCOL §4.5 `storage_full`): nothing is requested
+    /// again until the save directory has room for the next reservation window (or for
+    /// all that is still missing, if less). A retry into a disk that is still full would
+    /// only fetch the requests in flight again and drop them. Free space is checked
+    /// after `first`, then with backoff up to `Retry::error_max`, and after anything
+    /// that wakes the task; a sender met on a new connection is told again that this
+    /// side is paused. `None` when there is room (or the free space cannot be read),
+    /// the user paused, or every file got saved meanwhile.
+    async fn wait_for_space(&mut self, sh: &Arc<Shared>, first: Duration) -> Option<End> {
+        let max = self.inner.cfg.retry.error_max;
+        let mut delay = first;
+        let mut told = self.open_session();
+        loop {
+            if let Some(end) = self.wait_retry(delay).await {
+                return Some(end);
+            }
+            if self.paused || sh.all_done() {
+                return None;
+            }
+            let need = sh.space_needed();
+            let sh2 = sh.clone();
+            let free = self
+                .inner
+                .blocking(move || sh2.free_space())
+                .await
+                .ok()
+                .and_then(Result::ok);
+            if free.is_none_or(|free| free >= need) {
+                return None;
+            }
+            if let Some(s) = self.open_session()
+                && !told.as_ref().is_some_and(|t| Arc::ptr_eq(t, &s))
+            {
+                s.send_error(Some(self.id()), ErrorCode::StorageFull, "receiver paused");
+                told = Some(s);
+            }
+            delay = (delay * 2).min(max);
+        }
+    }
+
     /// The accepted transfer: find a route (a connection to the sender, or the hold
     /// store), agree where to continue, pull; repeat after every interruption until
     /// all files are saved.
@@ -1323,7 +1363,12 @@ impl Task {
                     if started.elapsed() > retry.error_max {
                         delay = retry.error_min;
                     }
-                    if let Some(end) = self.wait_retry(delay).await {
+                    let waited = if e.code() == Some(ErrorCode::StorageFull) {
+                        self.wait_for_space(&sh, delay).await
+                    } else {
+                        self.wait_retry(delay).await
+                    };
+                    if let Some(end) = waited {
                         return end;
                     }
                     delay = (delay * 2).min(retry.error_max);
@@ -1744,9 +1789,31 @@ impl Task {
     }
 
     /// Every file is saved or failed: report, then keep telling the sender until it
-    /// acknowledges (PROTOCOL §4.4 "Delivery").
+    /// acknowledges (PROTOCOL §4.4 "Delivery"), for at most
+    /// `EngineConfig::delivered_ack_wait` from when the last file settled (PROTOCOL §6
+    /// "Receiver"): the files are saved, only the state that waits for the sender is
+    /// dropped then.
     async fn saved(&mut self, sh: &Arc<Shared>) -> End {
+        let settled_at = {
+            let mut s = lock(&sh.sched);
+            match s.settled_at {
+                Some(at) => at,
+                None => {
+                    let now = unix_now();
+                    s.settled_at = Some(now);
+                    s.changed = true;
+                    now
+                }
+            }
+        };
         let _ = persist(&self.inner, &self.t, sh, true).await;
+        let waited = u64::try_from(unix_now().saturating_sub(settled_at)).unwrap_or(0);
+        let deadline = tokio::time::Instant::now()
+            + self
+                .inner
+                .cfg
+                .delivered_ack_wait
+                .saturating_sub(Duration::from_secs(waited));
         self.set_state(match sh.first_failure() {
             Some(code) => TransferState::Failed(code),
             None => TransferState::Saved,
@@ -1785,9 +1852,15 @@ impl Task {
                     None => session::want_session(&self.inner, self.t.peer),
                 },
             }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                // The sender never came back for its acknowledgement.
+                tracing::info!("no delivery acknowledgement in time; dropping resume state");
+                return End::Complete;
+            }
             // The control stream is reliable, so an answer is only lost with its
             // connection; asking again now and then covers what that leaves open.
-            let again = self.inner.cfg.retry.error_max;
+            let again = self.inner.cfg.retry.error_max.min(deadline - now);
             let msg = match tokio::time::timeout(again, self.rx.recv()).await {
                 Ok(Some(msg)) => msg,
                 Ok(None) => return End::Gone,
@@ -2138,6 +2211,9 @@ struct Sched {
     low_water: u64,
     /// The transfer ended: the finisher must not save anything more.
     stopped: bool,
+    /// When every file was saved or failed (Unix seconds; durable): the wait for the
+    /// sender's `DeliveredAck` is counted from here.
+    settled_at: Option<i64>,
 }
 
 impl Sched {
@@ -2159,6 +2235,7 @@ impl Sched {
                 .collect(),
             paused: self.paused,
             cancel: None,
+            settled_at: self.settled_at,
         }
     }
 
@@ -2274,6 +2351,7 @@ impl Shared {
             sched: Mutex::new(Sched {
                 files: scheds,
                 paused: state.paused,
+                settled_at: state.settled_at,
                 ..Sched::default()
             }),
             work: Notify::new(),
@@ -2285,6 +2363,33 @@ impl Shared {
             quota,
         });
         Ok((shared, complete_rx))
+    }
+
+    /// Bytes that can still be written to the save directory (blocking).
+    fn free_space(&self) -> std::io::Result<u64> {
+        let free = files::available_space(&self.dir)?;
+        Ok(match &self.quota {
+            Some(q) => free.min(q.remaining()),
+            None => free,
+        })
+    }
+
+    /// Room a pull needs before it starts again after a full disk: the next
+    /// reservation window, or all that is still missing if that is less.
+    fn space_needed(&self) -> u64 {
+        let s = lock(&self.sched);
+        let missing: u64 = self
+            .files
+            .iter()
+            .zip(&s.files)
+            .filter(|(_, f)| !f.settled())
+            .map(|(pf, f)| {
+                pf.layout
+                    .size()
+                    .saturating_sub(verified_bytes(&pf.layout, &f.verified))
+            })
+            .sum();
+        missing.min(self.cfg.reserve_window)
     }
 
     /// Every file is saved (and announced) or failed.

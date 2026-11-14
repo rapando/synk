@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../platform/send_sources.dart';
+
 import 'engine_backend.dart';
 import 'engine_store.dart';
 import 'models.dart';
@@ -101,6 +103,7 @@ final transfersRepositoryProvider = Provider<TransfersRepository>(
   (ref) => TransfersRepository(
     ref.watch(engineBackendProvider),
     ref.watch(engineStoreProvider),
+    observer: ref.watch(sendSourcesProvider),
   ),
 );
 
@@ -140,8 +143,8 @@ final transfersProvider = Provider<List<Transfer>>(
 );
 
 /// This device is on a metered network (mobile data). The app tells the
-/// engine through `EngineLifecycle.setMetered` (task 17 wires the platform's
-/// connectivity); false until then.
+/// engine through `EngineLifecycle.setMetered` from the platform's
+/// connectivity (`platform/platform_integration.dart`).
 final meteredProvider = Provider<bool>(
   (ref) => ref.watch(_stateProvider.select((s) => s.metered)),
 );

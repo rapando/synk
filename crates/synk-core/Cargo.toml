@@ -12,6 +12,8 @@ publish.workspace = true
 synk-proto = { workspace = true, features = ["verify"] }
 # iroh may be used only in src/net/ (see that module's docs and CLAUDE.md).
 iroh.workspace = true
+# iroh's QUIC (congestion controllers); like iroh, only in src/net/.
+noq-proto.workspace = true
 n0-future.workspace = true
 blake3.workspace = true
 tokio = { workspace = true, features = ["net"] }

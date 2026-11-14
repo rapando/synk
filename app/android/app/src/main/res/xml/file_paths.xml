@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider roots for Open/Share of received files (SynkPlatform.kt).
+     Only the save folders: never the engine's state or the copies of files
+     being sent. -->
+<paths>
+    <!-- The engine's save folder: <app external files>/Download/Synk. -->
+    <external-files-path name="saved" path="Download/Synk/"/>
+    <!-- Android 7-9: published files in the public Download/Synk. -->
+    <external-path name="public" path="Download/Synk/"/>
+</paths>

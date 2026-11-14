@@ -47,3 +47,10 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // NotificationCompat/ServiceCompat, FileProvider, IntentCompat (task 17).
+    implementation("androidx.core:core:1.13.1")
+    // registerForActivityResult (document picker, permission requests).
+    implementation("androidx.activity:activity:1.8.1")
+}

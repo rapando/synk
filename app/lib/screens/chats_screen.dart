@@ -152,7 +152,16 @@ class ChatList extends ConsumerWidget {
     this.compact = false,
     this.selected,
     this.padding = EdgeInsets.zero,
+    this.onSelect,
+    this.shrinkWrap = false,
   });
+
+  /// Picker mode ("Send with Synk"): a tap calls this instead of opening the
+  /// chat, and only contacts that can be sent to are listed.
+  final void Function(String username)? onSelect;
+
+  /// Size to the rows (inside a sheet).
+  final bool shrinkWrap;
 
   /// Filters by username.
   final String query;
@@ -177,7 +186,9 @@ class ChatList extends ConsumerWidget {
 
     var q = query.trim().toLowerCase();
     if (q.startsWith('@')) q = q.substring(1);
-    bool matches(Contact c) => q.isEmpty || c.username.contains(q);
+    final picking = onSelect != null;
+    bool matches(Contact c) =>
+        (q.isEmpty || c.username.contains(q)) && (!picking || c.canSend);
 
     DateTime activity(Contact c) => last[c.username]?.updatedAt ?? c.since;
     final devices = [
@@ -194,10 +205,15 @@ class ChatList extends ConsumerWidget {
       last: last[c.username],
       compact: compact,
       selected: c.username == selected,
+      onTap: switch (onSelect) {
+        final select? => () => select(c.username),
+        null => null,
+      },
     );
 
     return ListView(
       padding: padding,
+      shrinkWrap: shrinkWrap,
       children: [
         if (devices.isNotEmpty) ...[
           SectionLabel(l10n.myDevices, first: true, inset: compact),
@@ -221,9 +237,13 @@ class ChatRow extends ConsumerWidget {
     this.last,
     this.compact = false,
     this.selected = false,
+    this.onTap,
   });
 
   final Contact contact;
+
+  /// Instead of opening the chat (contact picker).
+  final VoidCallback? onTap;
 
   /// The newest send with this contact.
   final Transfer? last;
@@ -238,8 +258,12 @@ class ChatRow extends ConsumerWidget {
     final size = compact ? SynkAvatarSize.compact : SynkAvatarSize.regular;
     final sent = last;
     return GestureDetector(
-      onLongPress: () => showChatMenu(context, ref, contact),
-      onSecondaryTap: () => showChatMenu(context, ref, contact),
+      onLongPress: onTap == null
+          ? () => showChatMenu(context, ref, contact)
+          : null,
+      onSecondaryTap: onTap == null
+          ? () => showChatMenu(context, ref, contact)
+          : null,
       child: SynkListRow(
         inset: compact,
         selected: selected,
@@ -254,7 +278,7 @@ class ChatRow extends ConsumerWidget {
         trailing: sent == null || compact
             ? null
             : SynkRowTime(rowTime(l10n, sent.updatedAt, now)),
-        onTap: () => openChat(context, ref, contact.username),
+        onTap: onTap ?? () => openChat(context, ref, contact.username),
       ),
     );
   }

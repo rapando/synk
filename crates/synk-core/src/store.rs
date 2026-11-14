@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use synk_proto::chunking::{CV_LEN, IndexSet};
 use synk_proto::identity::{DeviceKey, HoldKey};
 use synk_proto::ids::{HoldId, TransferId};
-use synk_proto::peer::{CancelReason, DeferReason, ErrorCode, Offer};
+use synk_proto::peer::{CancelReason, DeferReason, ErrorCode, Note, Offer};
 
 pub use file::{FaultHook, FileStore, WriteStep, tmp_path};
 
@@ -140,6 +140,20 @@ pub struct OutgoingRecord {
     pub peer: DeviceKey,
     /// One entry per file of the offer (`source.cbor`).
     pub sources: Vec<SourceFile>,
+}
+
+/// A send that was asked for and is still being hashed (`intent.cbor`, PROTOCOL §6
+/// "Sender"): enough to start it again after a kill. Written before hashing starts;
+/// replaced by the [`OutgoingRecord`] once the offer exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendIntent {
+    /// Receiver device key.
+    pub peer: DeviceKey,
+    /// One entry per file, in the order of the send.
+    pub sources: Vec<SourceRef>,
+    /// The note, if any.
+    #[serde(default)]
+    pub note: Option<Note>,
 }
 
 /// Sender-side lifecycle.
@@ -340,6 +354,10 @@ pub struct IncomingState {
     /// Tombstone: cancelled here, `CancelAck` outstanding.
     #[serde(default)]
     pub cancel: Option<CancelRecord>,
+    /// When every file was saved or failed (Unix seconds): the start of the wait for
+    /// the sender's `DeliveredAck`, which is bounded (PROTOCOL §6 "Receiver").
+    #[serde(default)]
+    pub settled_at: Option<i64>,
 }
 
 impl IncomingState {
@@ -349,6 +367,7 @@ impl IncomingState {
             files: vec![IncomingFileState::default(); files],
             paused: false,
             cancel: None,
+            settled_at: None,
         }
     }
 }
@@ -375,13 +394,23 @@ pub enum StoredTransfer {
         /// Last state written.
         state: Option<IncomingState>,
     },
+    /// One of this device's sends that was still being hashed (no offer yet): it is
+    /// hashed again and offered.
+    Preparing {
+        /// The send.
+        id: TransferId,
+        /// Receiver, sources, and note.
+        intent: SendIntent,
+    },
 }
 
 impl StoredTransfer {
     /// The send.
     pub fn id(&self) -> TransferId {
         match self {
-            StoredTransfer::Outgoing { id, .. } | StoredTransfer::Incoming { id, .. } => *id,
+            StoredTransfer::Outgoing { id, .. }
+            | StoredTransfer::Incoming { id, .. }
+            | StoredTransfer::Preparing { id, .. } => *id,
         }
     }
 }
@@ -405,7 +434,11 @@ pub trait ManifestRead: Send + Sync + fmt::Debug {
 /// Transfer state storage. Calls block (file-backed stores fsync); the engine runs them
 /// on the blocking pool. Each transfer is written by one task at a time.
 pub trait TransferStore: Send + Sync + fmt::Debug {
-    /// Writes a sender record.
+    /// Writes a send's intent before it is hashed: from here on the send survives a
+    /// kill ([`StoredTransfer::Preparing`]).
+    fn save_send_intent(&self, id: TransferId, intent: &SendIntent) -> Result<(), StoreError>;
+    /// Writes a sender record. The record is the commit point of the offer and
+    /// replaces the send's intent, if any.
     fn save_outgoing(&self, id: TransferId, record: &OutgoingRecord) -> Result<(), StoreError>;
     /// Writes (replaces) a sender state.
     fn save_outgoing_state(&self, id: TransferId, state: &OutgoingState) -> Result<(), StoreError>;
@@ -456,6 +489,7 @@ pub trait TransferStore: Send + Sync + fmt::Debug {
 
 #[derive(Debug, Default)]
 struct MemoryState {
+    intents: HashMap<TransferId, SendIntent>,
     outgoing: HashMap<TransferId, (OutgoingRecord, Option<OutgoingState>)>,
     incoming: HashMap<TransferId, (IncomingRecord, Option<IncomingState>)>,
     manifests: HashMap<(TransferId, u32), Arc<Vec<u8>>>,
@@ -484,6 +518,7 @@ impl MemoryStore {
             .outgoing
             .keys()
             .chain(s.incoming.keys())
+            .chain(s.intents.keys())
             .chain(s.manifests.keys().map(|(id, _)| id))
             .copied()
             .collect();
@@ -514,8 +549,14 @@ impl ManifestRead for MemoryManifest {
 }
 
 impl TransferStore for MemoryStore {
+    fn save_send_intent(&self, id: TransferId, intent: &SendIntent) -> Result<(), StoreError> {
+        self.with(|s| s.intents.insert(id, intent.clone()));
+        Ok(())
+    }
+
     fn save_outgoing(&self, id: TransferId, record: &OutgoingRecord) -> Result<(), StoreError> {
         self.with(|s| {
+            s.intents.remove(&id);
             let state = s.outgoing.remove(&id).and_then(|(_, state)| state);
             s.outgoing.insert(id, (record.clone(), state));
         });
@@ -569,6 +610,7 @@ impl TransferStore for MemoryStore {
 
     fn remove(&self, id: TransferId) -> Result<(), StoreError> {
         self.with(|s| {
+            s.intents.remove(&id);
             s.outgoing.remove(&id);
             s.incoming.remove(&id);
             s.manifests.retain(|(t, _), _| *t != id);
@@ -594,6 +636,15 @@ impl TransferStore for MemoryStore {
                             state: state.clone(),
                         }
                     }))
+                    .chain(
+                        s.intents
+                            .iter()
+                            .filter(|(id, _)| !s.outgoing.contains_key(id))
+                            .map(|(id, intent)| StoredTransfer::Preparing {
+                                id: *id,
+                                intent: intent.clone(),
+                            }),
+                    )
                     .collect();
             out.sort_by_key(StoredTransfer::id);
             out

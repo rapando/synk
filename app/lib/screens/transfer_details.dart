@@ -8,7 +8,9 @@ import '../engine/models.dart';
 import '../engine/providers.dart';
 import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
+import '../platform/connectivity.dart';
 import '../platform/file_actions.dart';
+import '../platform/saved_files.dart';
 import '../state/clock.dart';
 import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
@@ -85,7 +87,12 @@ class TransferDetailsView extends ConsumerWidget {
     final details = ref.watch(transferDetailsProvider(id)).value;
     final now = ref.watch(clockProvider)();
     final files = ref.watch(fileActionsProvider);
+    final wifi = ref.watch(networkKindProvider).value == NetworkKind.wifi;
     final index = fileIndex;
+    final saved = savedPathOf(t, index);
+    final published = saved == null
+        ? null
+        : ref.watch(publishedFileProvider(saved));
     final title = index != null && index < t.files.length
         ? t.files[index].name
         : transferTitle(l10n, t);
@@ -109,9 +116,10 @@ class TransferDetailsView extends ConsumerWidget {
         ),
       ),
       ..._state(l10n, t, details, now),
-      if (_grid(l10n, t, details) case final entries when entries.isNotEmpty)
+      if (_grid(l10n, t, details, wifi: wifi) case final entries
+          when entries.isNotEmpty)
         KeyValueGrid(entries: entries),
-      ..._outcome(l10n, t, index),
+      ..._outcome(l10n, t, index, published?.displayPath),
       ?_actions(context, ref, l10n, t, index, files, run),
     ];
 
@@ -247,8 +255,9 @@ class TransferDetailsView extends ConsumerWidget {
   List<(String, String)> _grid(
     AppLocalizations l10n,
     Transfer t,
-    TransferDetails? d,
-  ) {
+    TransferDetails? d, {
+    required bool wifi,
+  }) {
     if (d == null) return const [];
     final speed = d.speedBytesPerSecond;
     final left = d.timeLeft;
@@ -262,7 +271,8 @@ class TransferDetailsView extends ConsumerWidget {
         (l10n.detailsSpeed, l10n.speed(formatBytes(l10n, speed.round()))),
       if (moving && left != null)
         (l10n.detailsTimeLeft, formatDuration(l10n, left)),
-      if (_route(l10n, d.route) case final route?) (l10n.detailsRoute, route),
+      if (_route(l10n, d.route, wifi: wifi) case final route?)
+        (l10n.detailsRoute, route),
       if (raw != null && wire != null && raw > 0)
         (l10n.detailsCompression, _compression(l10n, raw, wire)),
       if (d.totalParts > 0)
@@ -282,15 +292,21 @@ class TransferDetailsView extends ConsumerWidget {
     ];
   }
 
-  /// "Direct", "Relayed", "Held on server". The network type ("Direct ·
-  /// Wi-Fi") needs the platform's connectivity (task 17).
-  static String? _route(AppLocalizations l10n, TransferRoute route) =>
-      switch (route) {
-        TransferRoute.direct => l10n.routeDirect,
-        TransferRoute.relayed => l10n.routeRelayed,
-        TransferRoute.held => l10n.routeHeld,
-        TransferRoute.unknown => null,
-      };
+  /// "Direct" ("Direct · Wi-Fi" while this device is on Wi-Fi), "Relayed",
+  /// "Held on server".
+  static String? _route(
+    AppLocalizations l10n,
+    TransferRoute route, {
+    required bool wifi,
+  }) => switch (route) {
+    TransferRoute.direct =>
+      wifi
+          ? [l10n.routeDirect, l10n.networkWifi].join(l10n.statusSeparator)
+          : l10n.routeDirect,
+    TransferRoute.relayed => l10n.routeRelayed,
+    TransferRoute.held => l10n.routeHeld,
+    TransferRoute.unknown => null,
+  };
 
   static String _compression(AppLocalizations l10n, int raw, int wire) {
     final saved = ((raw - wire) * 100 / raw).round();
@@ -298,8 +314,15 @@ class TransferDetailsView extends ConsumerWidget {
   }
 
   /// Where a received file was saved; why a send failed.
-  List<Widget> _outcome(AppLocalizations l10n, Transfer t, int? index) {
-    final path = savedPathOf(t, index);
+  /// [published]: where Android published the file ("Download/Synk/…").
+  List<Widget> _outcome(
+    AppLocalizations l10n,
+    Transfer t,
+    int? index,
+    String? published,
+  ) {
+    final saved = savedPathOf(t, index);
+    final path = published != null && published.isNotEmpty ? published : saved;
     final status = t.status;
     String? error;
     if (status.phase == TransferPhase.failed) {

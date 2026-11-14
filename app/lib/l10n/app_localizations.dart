@@ -1347,6 +1347,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Nothing moving.'**
   String get nothingMoving;
+
+  /// No description provided for @bgSending.
+  ///
+  /// In en, this message translates to:
+  /// **'Sending {files}'**
+  String bgSending(String files);
+
+  /// No description provided for @bgReceiving.
+  ///
+  /// In en, this message translates to:
+  /// **'Receiving {files}'**
+  String bgReceiving(String files);
+
+  /// No description provided for @openSynk.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Synk'**
+  String get openSynk;
+
+  /// No description provided for @quit.
+  ///
+  /// In en, this message translates to:
+  /// **'Quit'**
+  String get quit;
+
+  /// No description provided for @networkWifi.
+  ///
+  /// In en, this message translates to:
+  /// **'Wi-Fi'**
+  String get networkWifi;
+
+  /// No description provided for @sendTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to'**
+  String get sendTo;
 }
 
 class _AppLocalizationsDelegate

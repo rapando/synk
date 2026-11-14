@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! <root>/transfers/<transfer id, hex>/offer.cbor    commit point: no offer.cbor = no transfer
+//!                                    /intent.cbor   sender only, while hashing (no offer.cbor yet)
 //!                                    /source.cbor   sender only, written before offer.cbor
 //!                                    /m<i>.cvs      manifest of file i (raw leaf CVs)
 //!                                    /state.cbor    replaced at every checkpoint
@@ -14,7 +15,10 @@
 //! Every file is written by [`FileStore::atomic_write`]: write `<file>.tmp`, fsync it,
 //! rename it over `<file>`, fsync the directory. A reader therefore sees the old file or
 //! the new one, never a mixture, whenever the process or the machine stops. Removal
-//! deletes `offer.cbor` first, so a half-removed directory is recognised as garbage.
+//! deletes `intent.cbor` and then `offer.cbor` first, so a half-removed directory is
+//! recognised as garbage. A send that is still being hashed exists through its
+//! `intent.cbor` alone; writing `offer.cbor` deletes the intent (a directory found with
+//! both is an offered send whose intent was not deleted yet).
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -33,11 +37,12 @@ use synk_proto::ids::{HoldId, TransferId};
 use synk_proto::peer::{DeferReason, Offer};
 
 use super::{
-    IncomingRecord, IncomingState, ManifestRead, OutgoingRecord, OutgoingState, SourceFile,
-    StoreError, StoredTransfer, TransferStore, path_bytes,
+    IncomingRecord, IncomingState, ManifestRead, OutgoingRecord, OutgoingState, SendIntent,
+    SourceFile, StoreError, StoredTransfer, TransferStore, path_bytes,
 };
 
 const OFFER_FILE: &str = "offer.cbor";
+const INTENT_FILE: &str = "intent.cbor";
 const SOURCE_FILE: &str = "source.cbor";
 const STATE_FILE: &str = "state.cbor";
 const TMP_SUFFIX: &str = ".tmp";
@@ -103,6 +108,13 @@ struct OfferDoc {
     names: Vec<String>,
     #[serde(default)]
     deferred: Option<DeferReason>,
+}
+
+/// `intent.cbor`.
+#[derive(Serialize, Deserialize)]
+struct IntentDoc {
+    version: u16,
+    intent: SendIntent,
 }
 
 /// `source.cbor`.
@@ -379,11 +391,8 @@ impl FileStore {
         clean: bool,
     ) -> io::Result<Option<StoredTransfer>> {
         let offer_path = dir.join(OFFER_FILE);
-        if !clean {
-            if !offer_path.exists() {
-                return Ok(None);
-            }
-        } else {
+        let intent_path = dir.join(INTENT_FILE);
+        if clean {
             // Leftovers of writes that never reached their rename.
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
@@ -391,12 +400,26 @@ impl FileStore {
                     fs::remove_file(&path)?;
                 }
             }
-            if !offer_path.exists() {
+        }
+        if !offer_path.exists() {
+            // A send killed while it was being hashed: hashed again and offered.
+            if let Some(doc) = decode::<IntentDoc>(&intent_path)? {
+                return Ok(Some(StoredTransfer::Preparing {
+                    id,
+                    intent: doc.intent,
+                }));
+            }
+            if clean {
                 // Never committed, or half removed.
                 fs::remove_dir_all(dir)?;
                 sync_dir(&self.transfers_dir())?;
-                return Ok(None);
             }
+            return Ok(None);
+        }
+        if clean && intent_path.exists() {
+            // Offered: the intent was about to be deleted.
+            fs::remove_file(&intent_path)?;
+            sync_dir(dir)?;
         }
         let Some(doc) = decode::<OfferDoc>(&offer_path)? else {
             return Ok(None);
@@ -460,6 +483,17 @@ impl ManifestRead for FileManifest {
 }
 
 impl TransferStore for FileStore {
+    fn save_send_intent(&self, id: TransferId, intent: &SendIntent) -> Result<(), StoreError> {
+        let dir = self.ensure_dir(id)?;
+        self.write_doc(
+            &dir.join(INTENT_FILE),
+            &IntentDoc {
+                version: FORMAT_VERSION,
+                intent: intent.clone(),
+            },
+        )
+    }
+
     fn save_outgoing(&self, id: TransferId, record: &OutgoingRecord) -> Result<(), StoreError> {
         let dir = self.ensure_dir(id)?;
         self.write_doc(
@@ -480,7 +514,15 @@ impl TransferStore for FileStore {
                 names: Vec::new(),
                 deferred: None,
             },
-        )
+        )?;
+        // The offer is the commit point now; the intent only said "hash this".
+        let intent = dir.join(INTENT_FILE);
+        match fs::remove_file(&intent) {
+            Ok(()) => sync_dir(&dir),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+        .map_err(|e| StoreError::io(&format!("removing {}", intent.display()), &e))
     }
 
     fn save_outgoing_state(&self, id: TransferId, state: &OutgoingState) -> Result<(), StoreError> {
@@ -540,9 +582,12 @@ impl TransferStore for FileStore {
             if !dir.exists() {
                 return Ok(());
             }
-            match fs::remove_file(dir.join(OFFER_FILE)) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
+            // The commit points first: what is left after a kill is garbage.
+            for name in [INTENT_FILE, OFFER_FILE] {
+                match fs::remove_file(dir.join(name)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
             }
             sync_dir(&dir)?;
             fs::remove_dir_all(&dir)?;
@@ -721,6 +766,7 @@ mod tests {
             }],
             paused: false,
             cancel: None,
+            settled_at: None,
         }
     }
 
@@ -941,5 +987,58 @@ mod tests {
             [StoredTransfer::Incoming { state: None, .. }] => {}
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A send exists from its intent on (while it is hashed), then from its offer; the
+    /// offer replaces the intent, and removal leaves nothing a restart could revive.
+    #[test]
+    fn a_send_intent_survives_until_the_offer_replaces_it() {
+        let dir = TempDir::new("intent");
+        let store = FileStore::open(&dir.0).expect("open");
+        let id = TransferId([8; 16]);
+        let intent = SendIntent {
+            peer: DeviceKey([4; 65]),
+            sources: vec![SourceRef {
+                path: Some(PathBuf::from("/tmp/a.bin")),
+                ..SourceRef::default()
+            }],
+            note: Some(synk_proto::peer::Note::new("hi".into()).expect("note")),
+        };
+        store.save_send_intent(id, &intent).expect("intent");
+        store
+            .save_manifest(id, 0, &[1; 64])
+            .expect("manifest while hashing");
+        let expected = StoredTransfer::Preparing {
+            id,
+            intent: intent.clone(),
+        };
+        assert_eq!(store.snapshot().expect("snapshot"), vec![expected.clone()]);
+        assert_eq!(store.load().expect("load"), vec![expected]);
+        // Offered: the record replaces the intent.
+        let record = OutgoingRecord {
+            offer: offer(id),
+            peer: intent.peer,
+            sources: Vec::new(),
+        };
+        store.save_outgoing(id, &record).expect("record");
+        assert!(!store.transfer_dir(id).join(INTENT_FILE).exists());
+        assert!(matches!(
+            store.load().expect("load").as_slice(),
+            [StoredTransfer::Outgoing { .. }]
+        ));
+        // Killed between writing the offer and deleting the intent: the offer wins.
+        fs::write(store.transfer_dir(id).join(INTENT_FILE), b"stale").expect("stale intent");
+        assert!(matches!(
+            store.load().expect("load").as_slice(),
+            [StoredTransfer::Outgoing { .. }]
+        ));
+        assert!(!store.transfer_dir(id).join(INTENT_FILE).exists());
+        store.remove(id).expect("remove");
+        assert!(store.load().expect("load").is_empty());
+        // Cancelled while hashing: nothing left.
+        store.save_send_intent(id, &intent).expect("intent");
+        store.remove(id).expect("remove");
+        assert!(store.load().expect("load").is_empty());
+        assert!(store.transfer_ids().is_empty());
     }
 }

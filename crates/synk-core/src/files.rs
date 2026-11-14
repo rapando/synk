@@ -38,6 +38,11 @@ impl WriteQuota {
             .fetch_add(i64::try_from(bytes).unwrap_or(i64::MAX), Ordering::SeqCst);
     }
 
+    /// Bytes left in the budget.
+    pub(crate) fn remaining(&self) -> u64 {
+        u64::try_from(self.0.load(Ordering::SeqCst)).unwrap_or(0)
+    }
+
     fn take(&self, bytes: usize) -> io::Result<()> {
         let n = i64::try_from(bytes).unwrap_or(i64::MAX);
         if self.0.fetch_sub(n, Ordering::SeqCst) < n {

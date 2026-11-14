@@ -39,7 +39,7 @@ pub use identity::{
 };
 pub use keystore::{FileSecretStore, KeyStore, KeyStoreError, MemorySecretStore, SecretStore};
 pub use link::{LinkConfig, LinkError, LinkEvent, LinkState, ServerLink};
-pub use net::{NetStatus, RelayState, TransportTuning};
+pub use net::{Congestion, NetStatus, RelayState, TransportTuning};
 pub use store::{FileStore, MemoryStore, StoredTransfer, TransferStore};
 
 /// Human-readable engine name and version, e.g. `"Synk engine 0.1.0"`.

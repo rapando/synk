@@ -130,6 +130,17 @@ pub struct Hello {
     /// is dead and the new one replaces it (`docs/PROTOCOL.md` §4.1).
     #[serde(default)]
     pub instance: u64,
+    /// Names this connection: a random non-zero value chosen by the side that dialled
+    /// it; the accepting side sends 0 (as do peers that predate the field). Both
+    /// devices know the session by the dialer's value (`docs/PROTOCOL.md` §4.1).
+    #[serde(default)]
+    pub session: u64,
+    /// Dialer only: the `session` of an earlier connection with this device that the
+    /// dialer has given up on (closed on its side, or left behind because the dialer's
+    /// address changed while it was the accepting side). A device that still holds
+    /// that connection replaces it with this one at once. 0 = none.
+    #[serde(default)]
+    pub replaces: u64,
 }
 
 /// One file in an [`Offer`].

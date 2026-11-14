@@ -3,6 +3,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'synk_platform.dart';
+
 /// A file chosen to send: its path for the engine, name and size for the
 /// composer tray and the mobile-data question.
 @immutable
@@ -34,24 +36,32 @@ Future<PickedFile> pickedFileOf(XFile file) async =>
 
 /// Opens the system file picker for several files. Empty when cancelled.
 ///
-/// `file_selector` (flutter.dev): an NSOpenPanel on macOS (needs the
-/// `files.user-selected` entitlement; access lasts for this run), the Storage
-/// Access Framework on Android (it copies each file into the app cache; see
-/// `pending.md`, task 17).
+/// - macOS: `file_selector`'s NSOpenPanel (the `files.user-selected`
+///   entitlement; access lasts for this run, and `SendSources` keeps a
+///   security-scoped bookmark of every file that is sent so the send resumes
+///   after a restart).
+/// - Android: the system document picker through `synk/platform`; each file
+///   is copied into app storage that the OS does not clear (the engine reads
+///   paths and re-opens them after a restart; a content URI cannot be
+///   re-opened by path). The copy is deleted once the send no longer needs
+///   it. See `pending.md` (task 17) for the space cost.
 typedef FilePicker = Future<List<PickedFile>> Function();
 
-final filePickerProvider = Provider<FilePicker>(
-  (ref) => () async {
+final filePickerProvider = Provider<FilePicker>((ref) {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    final platform = ref.watch(synkPlatformProvider);
+    return platform.pickFiles;
+  }
+  return () async {
     final files = await openFiles();
     return [for (final f in files) await pickedFileOf(f)];
-  },
-);
+  };
+});
 
 /// Files dropped from Finder. On macOS the sandbox grants access through
 /// each item's security-scoped bookmark: start it and keep it for this run,
-/// since the engine reads the file while it sends.
-///
-/// TODO(task 17): persist the bookmarks so a send resumes after a restart.
+/// since the engine reads the file while it sends. `SendSources` stores a
+/// bookmark of every sent file, so a send resumes after a restart.
 Future<List<PickedFile>> droppedFiles(List<DropItem> items) async {
   final out = <PickedFile>[];
   for (final item in items) {

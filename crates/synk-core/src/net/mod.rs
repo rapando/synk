@@ -19,17 +19,20 @@
 //! bytes read by an endpoint cross chosen offsets.
 //!
 //! Transport settings come from [`TransportTuning`] (PROTOCOL §2 "Transport tuning"):
-//! keep-alive every 2 s, a silent path is dropped after 6 s and the connection after
-//! 8 s, so a peer that vanished without closing (process kill, power loss) is noticed
-//! within about 6–8 s unless it reconnects first, which replaces the old connection at
+//! keep-alive every 2 s on the connection and 1 s on each path; a silent path is
+//! dropped after 3 s when another one (the relay) is left, and the connection after
+//! 15 s, so a peer that vanished without closing (process kill, power loss) is noticed
+//! within about 15 s unless it reconnects first, which replaces the old connection at
 //! once (engine `session`). noq never times out sooner than 3 × PTO, so slow,
 //! high-latency links (the `edge` profile) are not cut by these values. The selected
 //! path's statistics ([`Conn::path_sample`]) feed the engine's adaptive policy.
 //!
-//! Extension points: the server-backed address lookup (task 8) becomes an iroh
-//! `AddressLookup` built here from the engine's `AddressBook`, so reconnects can dial by
-//! id alone; `Endpoint::network_change` is exposed when the platform layer (task 17)
-//! reports connectivity changes.
+//! [`Node::address_losses`] tells the engine when one of this endpoint's addresses is
+//! gone, so it can replace connections it accepted (only a dialling side can move a
+//! QUIC connection to a new address).
+//!
+//! `Endpoint::network_change` is exposed for the platform layer (task 17: Android
+//! reports connectivity changes that iroh cannot see from native code).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -37,8 +40,9 @@ use std::time::Duration;
 
 use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, ConnectError, Connection, ConnectionError,
-    EndpointHooks, IdleTimeout, Incoming, PathEventStream, PathId, QuicTransportConfig, ReadError,
-    ReadExactError, RecvStream, SendStream, VarInt, WriteError, presets,
+    ControllerFactory, EndpointHooks, IdleTimeout, Incoming, PathEventStream, PathId,
+    QuicTransportConfig, ReadError, ReadExactError, RecvStream, SendStream, VarInt, WriteError,
+    presets,
 };
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use n0_future::StreamExt;
@@ -191,23 +195,49 @@ impl EndpointHooks for ContactHooks {
     }
 }
 
+/// Congestion controller of every connection (PROTOCOL §2 "Transport tuning").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Congestion {
+    /// CUBIC (RFC 9438), noq's default. Loss-based: under random loss its window
+    /// follows the Mathis limit (≈ 1.2 × MSS / (RTT × √loss)), which is what bounds
+    /// `4g` (1 %) and `lossy-wifi` (8 % bursty) in the task 11 baseline.
+    #[default]
+    Cubic,
+    /// NewReno (RFC 9002), the reference loss-based controller.
+    NewReno,
+    /// BBRv3: model-based, much less sensitive to random loss. Marked experimental in
+    /// noq 1.4.0; available for measurements (`--tuning congestion=bbr`) and not the
+    /// default until the network-testing profiles say so.
+    Bbr,
+}
+
 /// QUIC transport settings of the endpoint (PROTOCOL §2 "Transport tuning").
 ///
 /// Defaults are conservative and chosen for the network-testing profiles; task 19 tunes
 /// them with measurements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportTuning {
-    /// Keep-alive after this much silence on the connection and on each path. Must be
-    /// well below `path_idle`. 2 s: three keep-alives fit in `path_idle`, so a few lost
-    /// packets (5 % loss on `edge`) never end a healthy idle connection; costs one small
-    /// packet per 2 s only while nothing else is sent (iroh's default is 5 s).
+    /// Keep-alive after this much silence on the connection. 2 s: costs one small
+    /// packet per 2 s only while nothing else is sent (iroh's default is 5 s), and
+    /// several fit in `idle_timeout`.
     pub keep_alive: Duration,
-    /// A path that received nothing for this long is abandoned; when it was the last
-    /// one the connection closes. 6 s (iroh: 15 s, its maximum). noq waits at least
-    /// 3 × PTO anyway, so a link whose round trip balloons is not cut early.
+    /// Keep-alive after this much silence on each path. 1 s: three fit in `path_idle`,
+    /// so a few lost packets (5 % loss on `edge`) never abandon a healthy idle path.
+    pub path_keep_alive: Duration,
+    /// A path that received nothing for this long is abandoned when another path is
+    /// left (the relay): this is how long a dead direct path holds a transfer up before
+    /// the relay carries it. 3 s (task 5: 6 s; iroh: 15 s). noq waits at least 3 × PTO
+    /// anyway, so a link whose round trip balloons (`edge`, 500 ms plus queueing) is not
+    /// cut early, and noq never abandons the last path this way: a direct-only
+    /// connection is ended by `idle_timeout` alone, so short outages (`flapping`, 5 s)
+    /// do not cost it.
     pub path_idle: Duration,
-    /// The connection closes after this long without receiving anything. 8 s (iroh:
-    /// 30 s); same 3 × PTO floor.
+    /// The connection closes after this long without receiving anything on any path.
+    /// 15 s (task 5: 8 s; iroh: 30 s): when the relay is the only working path its leg
+    /// is TCP, and TCP under bursty loss backs off its retransmissions (200 ms doubling:
+    /// 6 lost in a row stall it for about 12.6 s); the connection must outlive that. A
+    /// peer that vanished is noticed this late at worst; a restarted one replaces the
+    /// connection at once, and so does a peer that gave up on it (engine `session`).
     pub idle_timeout: Duration,
     /// Flow-control credit per stream (one lane). 2 MiB: a lane's whole pipeline of the
     /// largest default request (2 × 4 leaves) is on the wire without waiting for a
@@ -220,17 +250,21 @@ pub struct TransportTuning {
     /// Bytes sent and not yet acknowledged, per connection. 16 MiB, matching the
     /// receive window (noq's default is 10 MB).
     pub send_window: u64,
+    /// Congestion controller. CUBIC (noq's default) until BBR is measured.
+    pub congestion: Congestion,
 }
 
 impl Default for TransportTuning {
     fn default() -> Self {
         Self {
             keep_alive: Duration::from_secs(2),
-            path_idle: Duration::from_secs(6),
-            idle_timeout: Duration::from_secs(8),
+            path_keep_alive: Duration::from_secs(1),
+            path_idle: Duration::from_secs(3),
+            idle_timeout: Duration::from_secs(15),
             stream_receive_window: 2 << 20,
             receive_window: 16 << 20,
             send_window: 16 << 20,
+            congestion: Congestion::Cubic,
         }
     }
 }
@@ -244,17 +278,26 @@ impl TransportTuning {
         let stream =
             VarInt::from_u64(self.stream_receive_window).map_err(|_| bad("stream window"))?;
         let conn = VarInt::from_u64(self.receive_window).map_err(|_| bad("receive window"))?;
-        if self.keep_alive.is_zero() || self.keep_alive >= self.path_idle {
+        if self.keep_alive.is_zero() || self.keep_alive >= self.idle_timeout {
             return Err(bad("keep_alive"));
         }
+        if self.path_keep_alive.is_zero() || self.path_keep_alive >= self.path_idle {
+            return Err(bad("path_keep_alive"));
+        }
+        let congestion: Arc<dyn ControllerFactory + Send + Sync> = match self.congestion {
+            Congestion::Cubic => Arc::new(noq_proto::congestion::CubicConfig::default()),
+            Congestion::NewReno => Arc::new(noq_proto::congestion::NewRenoConfig::default()),
+            Congestion::Bbr => Arc::new(noq_proto::congestion::Bbr3Config::default()),
+        };
         Ok(QuicTransportConfig::builder()
             .keep_alive_interval(self.keep_alive)
-            .default_path_keep_alive_interval(self.keep_alive)
+            .default_path_keep_alive_interval(self.path_keep_alive)
             .default_path_max_idle_timeout(self.path_idle)
             .max_idle_timeout(Some(idle))
             .stream_receive_window(stream)
             .receive_window(conn)
             .send_window(self.send_window)
+            .congestion_controller_factory(congestion)
             .build())
     }
 }
@@ -358,19 +401,26 @@ impl NetTestOptions {
 #[derive(Debug, Clone)]
 pub struct Node {
     ep: Endpoint,
-    /// A relay URL was configured.
-    relay_configured: bool,
+    /// The configured relay, if any.
+    relay: Option<RelayUrl>,
     #[cfg(test)]
     faults: Option<Arc<NetFaults>>,
 }
 
 impl Node {
-    /// Binds the endpoint. With a relay URL, waits up to `relay_wait` for the relay to
-    /// accept this endpoint, so the first address includes the relay. The relay never
-    /// makes this fail: unreachable (the server is away) or refusing this device ("not
-    /// a registered device", or its access check is down), the endpoint runs without
-    /// it, iroh keeps trying with backoff, and [`Node::status`] reports
-    /// [`RelayState::Connecting`] or [`RelayState::Refused`].
+    /// Binds the endpoint. With a relay URL, waits up to `relay_wait` (0 = not at all)
+    /// for the relay to accept this endpoint. Nothing needs that wait: dials go out on
+    /// direct addresses at once whatever the relay does, and [`Node::addr`] names the
+    /// configured relay before it is connected. It only makes the first status a
+    /// settled one. The relay never makes this fail: unreachable (the server is away)
+    /// or refusing this device ("not a registered device", or its access check is
+    /// down), the endpoint runs without it, iroh keeps trying with backoff, and
+    /// [`Node::status`] reports [`RelayState::Connecting`] or [`RelayState::Refused`].
+    ///
+    /// Why not wait by default: the relay is "online" only after iroh's first net
+    /// report, which waits up to 3 s for QUIC address discovery on the relay's UDP port
+    /// (more where UDP is blocked); a send started right after start-up would pay that
+    /// before its first byte (task 11 baseline: about 3 s with a relay configured).
     pub(crate) async fn bind(cfg: NetConfig) -> Result<Self, NetError> {
         let relay = match &cfg.relay_url {
             Some(url) => Some(
@@ -424,7 +474,7 @@ impl Node {
         }
         Ok(Self {
             ep,
-            relay_configured: relay.is_some(),
+            relay,
             #[cfg(test)]
             faults,
         })
@@ -435,8 +485,9 @@ impl Node {
         transport_key(&self.ep.id())
     }
 
-    /// Current address for brokering: endpoint id, home relay, direct addresses (plus
-    /// loopback for wildcard sockets, so two processes on one machine find each other).
+    /// Current address for brokering: endpoint id, home relay (the configured one
+    /// until iroh has chosen it: there is only one), direct addresses (plus loopback for
+    /// wildcard sockets, so two processes on one machine find each other).
     pub fn addr(&self) -> PeerAddr {
         let addr = self.ep.addr();
         let mut direct: Vec<SocketAddr> = addr.ip_addrs().copied().collect();
@@ -454,7 +505,11 @@ impl Node {
         }
         PeerAddr {
             transport_key: self.transport_key(),
-            relay_url: addr.relay_urls().next().map(|u| u.to_string()),
+            relay_url: addr
+                .relay_urls()
+                .next()
+                .or(self.relay.as_ref())
+                .map(|u| u.to_string()),
             direct_addrs: direct.iter().map(SocketAddr::to_string).collect(),
         }
     }
@@ -787,11 +842,81 @@ impl NetChanges {
     }
 }
 
+/// Notifications that an address of one of this device's own network interfaces is
+/// gone: the device left a network, or its address on it changed
+/// ([`Node::address_losses`]).
+pub(crate) struct AddressLosses {
+    addrs: std::pin::Pin<Box<dyn n0_future::Stream<Item = Vec<std::net::IpAddr>> + Send>>,
+    /// The advertised addresses that belonged to a local interface when last seen.
+    local: Vec<std::net::IpAddr>,
+}
+
+impl std::fmt::Debug for AddressLosses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AddressLosses")
+    }
+}
+
+/// True if `ip` is an address of one of this device's interfaces: a socket can be
+/// bound to it. Addresses learned from outside (QUIC address discovery behind a NAT,
+/// a port mapping) cannot, so a net report that misses one is never taken for a lost
+/// network.
+fn is_interface_addr(ip: std::net::IpAddr) -> bool {
+    std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
+}
+
+impl AddressLosses {
+    /// Waits until an interface address that was advertised is gone from the
+    /// advertised addresses and from the interfaces; `false` once the endpoint closed.
+    /// New addresses alone are no loss (a second network joined).
+    pub(crate) async fn next(&mut self) -> bool {
+        while let Some(now) = self.addrs.next().await {
+            let lost = self
+                .local
+                .iter()
+                .any(|ip| !now.contains(ip) && !is_interface_addr(*ip));
+            self.local = now
+                .into_iter()
+                .filter(|ip| is_interface_addr(*ip))
+                .collect();
+            if lost {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 impl Node {
+    /// Losses of this device's interface addresses from now on.
+    ///
+    /// iroh notices interface and address changes itself (netlink, the system's route
+    /// socket; Android needs [`Node::network_change`]) and lets the paths a *dialling*
+    /// side has move to the new address. An accepting side cannot open paths (QUIC
+    /// multipath: only the client may), so its peer keeps sending to the old address;
+    /// the engine then dials the peer to replace such connections (engine `session`).
+    /// Without a relay the advertised addresses update at once; with one, after iroh's
+    /// next net report.
+    pub(crate) fn address_losses(&self) -> AddressLosses {
+        use iroh::Watcher;
+        let ips = |addr: &EndpointAddr| -> Vec<std::net::IpAddr> {
+            addr.ip_addrs().map(SocketAddr::ip).collect()
+        };
+        let mut watcher = self.ep.watch_addr();
+        let local = ips(&watcher.get())
+            .into_iter()
+            .filter(|ip| is_interface_addr(*ip))
+            .collect();
+        AddressLosses {
+            addrs: Box::pin(watcher.stream_updates_only().map(move |a| ips(&a))),
+            local,
+        }
+    }
+
     /// Current address and relay connection.
     pub(crate) fn status(&self) -> NetStatus {
         use iroh::Watcher;
-        let relay = if !self.relay_configured {
+        let relay = if self.relay.is_none() {
             RelayState::Disabled
         } else {
             let statuses = self.ep.home_relay_status().get();

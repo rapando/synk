@@ -8,6 +8,7 @@ import 'engine/providers.dart';
 import 'l10n/app_localizations.dart';
 import 'lock/app_lock.dart';
 import 'lock/unlocker.dart';
+import 'platform/synk_platform.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +24,9 @@ void main() {
       reason: l10n.rotatePromptReason,
     ),
   );
+  // One handle for the `synk/platform` channel (entries that arrive before
+  // the first frame are queued natively until Dart takes them).
+  final platform = ChannelSynkPlatform();
   // The lock covers the UI only; the engine keeps running behind it.
   final lock = AppLock(
     unlocker: ChannelUnlocker(
@@ -38,7 +42,10 @@ void main() {
   runApp(
     ProviderScope(
       overrides: [
-        engineStarterProvider.overrideWithValue(() => startEngine(keys: keys)),
+        engineStarterProvider.overrideWithValue(
+          () => startEngine(keys: keys, platform: platform),
+        ),
+        synkPlatformProvider.overrideWithValue(platform),
       ],
       child: SynkApp(lock: lock),
     ),

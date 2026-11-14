@@ -729,4 +729,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get nothingMoving => 'Nothing moving.';
+
+  @override
+  String bgSending(String files) {
+    return 'Sending $files';
+  }
+
+  @override
+  String bgReceiving(String files) {
+    return 'Receiving $files';
+  }
+
+  @override
+  String get openSynk => 'Open Synk';
+
+  @override
+  String get quit => 'Quit';
+
+  @override
+  String get networkWifi => 'Wi-Fi';
+
+  @override
+  String get sendTo => 'Send to';
 }

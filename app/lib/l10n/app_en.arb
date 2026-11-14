@@ -262,5 +262,15 @@
   "sectionActive": "Active",
   "sectionWaiting": "Waiting",
   "sectionDoneToday": "Done today",
-  "nothingMoving": "Nothing moving."
+  "nothingMoving": "Nothing moving.",
+  "bgSending": "Sending {files}",
+  "@bgSending": {"placeholders": {"files": {"type": "String"}}},
+  "bgReceiving": "Receiving {files}",
+  "@bgReceiving": {"placeholders": {"files": {"type": "String"}}},
+  "percent": "{n}%",
+  "@percent": {"placeholders": {"n": {"type": "int"}}},
+  "openSynk": "Open Synk",
+  "quit": "Quit",
+  "networkWifi": "Wi-Fi",
+  "sendTo": "Send to"
 }

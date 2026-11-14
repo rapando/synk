@@ -30,3 +30,25 @@ impl TestRelay {
         self.url.clone()
     }
 }
+
+/// The default transport settings and every congestion controller build; keep-alives
+/// that could never fire in time are refused.
+#[test]
+fn transport_tuning_builds_and_checks_keep_alives() {
+    use std::time::Duration;
+
+    use super::{Congestion, TransportTuning};
+
+    let mut t = TransportTuning::default();
+    for c in [Congestion::Cubic, Congestion::NewReno, Congestion::Bbr] {
+        t.congestion = c;
+        assert!(t.quic_config().is_ok(), "{c:?}");
+    }
+    t.path_keep_alive = t.path_idle;
+    assert!(t.quic_config().is_err());
+    let t = TransportTuning {
+        keep_alive: Duration::from_secs(20),
+        ..TransportTuning::default()
+    };
+    assert!(t.quic_config().is_err());
+}

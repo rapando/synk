@@ -48,6 +48,12 @@ pub(crate) struct Session {
     pub peer: DeviceKey,
     /// The peer's process instance from its `Hello` (0 = not stated).
     peer_instance: u64,
+    /// The connection's name: the dialer's `Hello.session` (0 = the peer dialled and
+    /// did not name it).
+    id: u64,
+    /// The earlier session the dialer of this connection gave up on (`Hello.replaces`;
+    /// 0 = none).
+    replaces: u64,
     conn: Conn,
     tx: mpsc::UnboundedSender<ControlMessage>,
     route: std::sync::Mutex<Option<Route>>,
@@ -93,7 +99,7 @@ pub(crate) async fn accept_loop(inner: Arc<Inner>) {
         inner.spawn(async move {
             // A refused or failed handshake has no transfer to report to.
             if let Ok(conn) = incoming.finish().await {
-                let _ = establish(&inner2, conn, None).await;
+                let _ = establish(&inner2, conn, None, 0).await;
             }
         });
     }
@@ -115,6 +121,22 @@ pub(crate) async fn session_for(
     if let Some(s) = live(inner, &peer) {
         return Ok(s);
     }
+    let conn = dial(inner, peer).await?;
+    if let Some(s) = live(inner, &peer) {
+        // The peer connected to us while we were dialling. Its session is in use;
+        // finishing this one too would only make the two devices pick one of them
+        // and interrupt whatever runs on the other.
+        conn.close(CloseCode::Normal, "duplicate connection");
+        return Ok(s);
+    }
+    // Whatever session this device last had with the peer is gone here; the peer may
+    // not have noticed yet (PROTOCOL §4.1).
+    let replaces = lock(&inner.last_sessions).get(&peer).copied().unwrap_or(0);
+    establish(inner, conn, Some(peer), replaces).await
+}
+
+/// Looks the peer up and dials it (QUIC/TLS handshake, no `Hello` yet).
+async fn dial(inner: &Arc<Inner>, peer: DeviceKey) -> Result<Conn, TransferError> {
     // Removed or blocked contacts are never dialled (task 22): their transfers end.
     match inner.cfg.contacts.peer_status(&peer) {
         PeerStatus::Contact => {}
@@ -125,18 +147,68 @@ pub(crate) async fn session_for(
         inner.cfg.addresses.resolve(&peer).await.ok_or_else(|| {
             TransferError::Net(NetError::Connect("no address for contact".into()))
         })?;
-    let conn = match tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr)).await {
-        Ok(conn) => conn.map_err(TransferError::Net)?,
-        Err(_) => return Err(TransferError::Net(NetError::Connect("timed out".into()))),
-    };
-    if let Some(s) = live(inner, &peer) {
-        // The peer connected to us while we were dialling. Its session is in use;
-        // finishing this one too would only make the two devices pick one of them
-        // and interrupt whatever runs on the other.
-        conn.close(CloseCode::Normal, "duplicate connection");
-        return Ok(s);
+    match tokio::time::timeout(DIAL_TIMEOUT, inner.node.dial(&addr)).await {
+        Ok(conn) => conn.map_err(TransferError::Net),
+        Err(_) => Err(TransferError::Net(NetError::Connect("timed out".into()))),
     }
-    establish(inner, conn, Some(peer)).await
+}
+
+/// This device lost an address while it was the accepting side of `old`. Only the
+/// dialling side of a QUIC connection can move it to a new address: the peer would keep
+/// sending to the old one until a timeout. So this side dials the peer and the new
+/// connection replaces `old` on both devices (`Hello.replaces`, PROTOCOL §4.1). If the
+/// dial fails, `old` stays; should it die, the reconnect loop takes over.
+pub(crate) fn replace_session(inner: &Arc<Inner>, old: Arc<Session>) {
+    let inner2 = inner.clone();
+    inner.spawn(async move {
+        let inner = inner2;
+        let peer = old.peer;
+        let dial_lock = lock(&inner.dial_locks)
+            .entry(peer)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+        let _guard = dial_lock.lock().await;
+        // Replaced, or closed (the reconnect loop has it) in the meantime.
+        if !live(&inner, &peer).is_some_and(|s| Arc::ptr_eq(&s, &old)) {
+            return;
+        }
+        let conn = match dial(&inner, peer).await {
+            Ok(conn) => conn,
+            Err(e) => {
+                tracing::debug!("replacement dial failed: {e}");
+                return;
+            }
+        };
+        if !live(&inner, &peer).is_some_and(|s| Arc::ptr_eq(&s, &old)) {
+            // The peer dialled us meanwhile, or `old` closed and was replaced.
+            conn.close(CloseCode::Normal, "duplicate connection");
+            return;
+        }
+        let _ = establish(&inner, conn, Some(peer), old.id).await;
+    });
+}
+
+/// Replaces every session this device accepted and still needs, after it lost a local
+/// address (it left a network, or its address changed): see [`replace_session`].
+pub(crate) fn on_address_lost(inner: &Arc<Inner>) {
+    let accepted: Vec<Arc<Session>> = lock(&inner.sessions)
+        .values()
+        .filter(|s| s.is_open() && !s.conn.is_dialer())
+        .cloned()
+        .collect();
+    for s in accepted {
+        if wanted(inner, &s.peer) || !transfers_on(inner, &s).is_empty() {
+            replace_session(inner, s);
+        }
+    }
+}
+
+/// Watches this device's addresses until the endpoint closes; see [`on_address_lost`].
+pub(crate) async fn address_watch(inner: Arc<Inner>) {
+    let mut losses = inner.node.address_losses();
+    while losses.next().await {
+        on_address_lost(&inner);
+    }
 }
 
 /// True while something needs a connection to `peer`: a transfer waiting to continue,
@@ -234,7 +306,7 @@ fn live(inner: &Inner, peer: &DeviceKey) -> Option<Arc<Session>> {
         .cloned()
 }
 
-fn hello(inner: &Inner) -> Hello {
+fn hello(inner: &Inner, session: u64, replaces: u64) -> Hello {
     let mut app_version = crate::engine_version();
     app_version.truncate(64);
     Hello {
@@ -244,6 +316,8 @@ fn hello(inner: &Inner) -> Hello {
         app_version,
         features: Vec::new(),
         instance: inner.instance,
+        session,
+        replaces,
     }
 }
 
@@ -266,11 +340,13 @@ async fn refuse(
 }
 
 /// Runs the `Hello` exchange on a new connection and starts the session. `expected` is
-/// the device we dialled (`None` for incoming connections).
+/// the device we dialled (`None` for incoming connections); `replaces` is the session
+/// with it that this side gave up on (dialer only, 0 = none).
 async fn establish(
     inner: &Arc<Inner>,
     conn: Conn,
     expected: Option<DeviceKey>,
+    replaces: u64,
 ) -> Result<Arc<Session>, TransferError> {
     let remote = conn.remote();
     let Some(pinned) = inner.cfg.contacts.pinned_device(&remote) else {
@@ -282,6 +358,14 @@ async fn establish(
         return Err(TransferError::Refused(ErrorCode::BadCertificate));
     }
     let dialer = expected.is_some();
+    // The dialer names the connection.
+    let own_id = if dialer {
+        let bytes = crate::identity::random_bytes()
+            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+        u64::from_be_bytes(bytes).max(1)
+    } else {
+        0
+    };
     let exchange = async {
         let (mut send, mut recv) = if dialer {
             conn.open().await
@@ -290,7 +374,8 @@ async fn establish(
         }
         .map_err(TransferError::Net)?;
         if dialer {
-            write_frame(&mut send, &ControlMessage::Hello(hello(inner))).await?;
+            let hello = hello(inner, own_id, replaces);
+            write_frame(&mut send, &ControlMessage::Hello(hello)).await?;
         }
         let peer_hello = match read_control(&mut recv).await {
             Ok(Incoming::Msg(ControlMessage::Hello(h))) => h,
@@ -334,11 +419,11 @@ async fn establish(
         // reported yet) is kept by the contact policy.
         inner.cfg.contacts.cert_verified(&peer_hello.cert);
         if !dialer {
-            write_frame(&mut send, &ControlMessage::Hello(hello(inner))).await?;
+            write_frame(&mut send, &ControlMessage::Hello(hello(inner, 0, 0))).await?;
         }
-        Ok((send, recv, peer_hello.instance))
+        Ok((send, recv, peer_hello))
     };
-    let (send, recv, peer_instance) = match tokio::time::timeout(HELLO_TIMEOUT, exchange).await {
+    let (send, recv, peer_hello) = match tokio::time::timeout(HELLO_TIMEOUT, exchange).await {
         Ok(r) => r?,
         Err(_) => {
             conn.close(CloseCode::BadHello, "hello timed out");
@@ -346,10 +431,17 @@ async fn establish(
         }
     };
 
+    let (id, replaces) = if dialer {
+        (own_id, replaces)
+    } else {
+        (peer_hello.session, peer_hello.replaces)
+    };
     let (tx, rx) = mpsc::unbounded_channel();
     let session = Arc::new(Session {
         peer: pinned,
-        peer_instance,
+        peer_instance: peer_hello.instance,
+        id,
+        replaces,
         route: std::sync::Mutex::new(conn.route()),
         conn,
         tx,
@@ -361,11 +453,13 @@ async fn establish(
 
 /// Adds the session to the table and starts its tasks. Returns the session kept.
 ///
-/// If a live session with the same peer exists there are two cases (PROTOCOL §4.1):
+/// If a live session with the same peer exists there are three cases (PROTOCOL §4.1):
 /// the new connection comes from a restarted peer (its `Hello` carries another process
-/// instance), so the old connection is dead and the new one replaces it; or both sides
-/// dialled at once, and both devices keep the connection dialled by the lower transport
-/// key and close the other.
+/// instance), so the old connection is dead and the new one replaces it; its dialer
+/// names the old session as given up (`Hello.replaces`: the old one closed on the
+/// dialer's side without this side noticing, or the dialer moved to another address),
+/// so it replaces the old one too; or both sides dialled at once, and both devices keep
+/// the connection dialled by the lower transport key and close the other.
 fn register(
     inner: &Arc<Inner>,
     session: Arc<Session>,
@@ -379,18 +473,22 @@ fn register(
             let restarted = session.peer_instance != 0
                 && old.peer_instance != 0
                 && session.peer_instance != old.peer_instance;
+            let given_up = old.id != 0 && session.replaces == old.id;
             let lower_dials = inner.node.transport_key() < session.conn.remote();
-            if !restarted && session.conn.is_dialer() != lower_dials {
+            if !restarted && !given_up && session.conn.is_dialer() != lower_dials {
                 session.close_normal("duplicate connection");
                 return old;
             }
             old.close_normal(if restarted {
                 "replaced after restart"
+            } else if given_up {
+                "replaced"
             } else {
                 "duplicate connection"
             });
         }
         table.insert(session.peer, session.clone());
+        lock(&inner.last_sessions).insert(session.peer, session.id);
     }
     // Before the read loop starts, so these are ahead of anything the peer sends:
     // cancellations the peer has not acknowledged, then the news of the session.
@@ -608,6 +706,32 @@ async fn close_watch(inner: Arc<Inner>, s: Arc<Session>) {
 /// The live session with `peer`, if any.
 pub(crate) fn live_session(inner: &Inner, peer: &DeviceKey) -> Option<Arc<Session>> {
     live(inner, peer)
+}
+
+/// Test fault: this side's copy of every session times out while the peer's stays
+/// alive (a connection that died one way). The QUIC connection is left open; this side
+/// only stops using it, exactly as after its own idle timeout.
+#[cfg(test)]
+pub(crate) fn lose_sessions_one_way(inner: &Arc<Inner>) {
+    let sessions: Vec<Arc<Session>> = lock(&inner.sessions).drain().map(|(_, s)| s).collect();
+    for s in sessions {
+        s.closed.store(true, Ordering::SeqCst);
+        for t in inner.outgoing_with(&s.peer) {
+            t.send(OutMsg::ConnectionLost(s.clone()));
+        }
+        for t in inner.incoming_with(&s.peer) {
+            t.send(InMsg::ConnectionLost(s.clone()));
+        }
+        if wanted(inner, &s.peer) {
+            want_session(inner, s.peer);
+        }
+    }
+}
+
+/// True when this side dialled the live session with `peer`.
+#[cfg(test)]
+pub(crate) fn dialled_session_with(inner: &Inner, peer: &DeviceKey) -> Option<bool> {
+    live(inner, peer).map(|s| s.conn.is_dialer())
 }
 
 /// Binds a transfer to a session: stores it in `slot`, emits the current route, and

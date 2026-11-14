@@ -63,12 +63,21 @@ class ContactsRepository {
   Future<Contact> acceptInvite(String link) => _backend.acceptInvite(link);
 }
 
+/// Told about every send the app starts, with its source paths, so the
+/// platform layer can keep access to them across restarts (macOS bookmarks,
+/// Android copies; `platform/send_sources.dart`). Must not throw.
+abstract interface class SendObserver {
+  Future<void> sent(String id, List<String> paths);
+  Future<void> sentAgain(String oldId, String newId);
+}
+
 /// Sends, their state, history, and Transfer details.
 class TransfersRepository {
-  TransfersRepository(this._backend, this._store);
+  TransfersRepository(this._backend, this._store, {this.observer});
 
   final EngineBackend _backend;
   final EngineStore _store;
+  final SendObserver? observer;
 
   /// Every send (running and history), oldest first.
   List<Transfer> get current => _store.state.transfers;
@@ -86,8 +95,11 @@ class TransfersRepository {
 
   /// Sends [paths] (and an optional note, ≤ 500 characters) to [peer].
   /// Returns the transfer id; progress arrives through [watch].
-  Future<String> send(String peer, List<String> paths, {String? note}) =>
-      _backend.send(peer, paths, note: note);
+  Future<String> send(String peer, List<String> paths, {String? note}) async {
+    final id = await _backend.send(peer, paths, note: note);
+    await observer?.sent(id, paths);
+    return id;
+  }
 
   /// "Send now" for an incoming send waiting on mobile data.
   Future<void> accept(String id) => _backend.accept(id);
@@ -101,7 +113,12 @@ class TransfersRepository {
   Future<void> retry(String id) => _backend.retry(id);
 
   /// "Send again"; returns the new transfer id.
-  Future<String> sendAgain(String id) => _backend.sendAgain(id);
+  Future<String> sendAgain(String id) async {
+    final again = await _backend.sendAgain(id);
+    await observer?.sentAgain(id, again);
+    return again;
+  }
+
   Future<void> pauseAll() => _backend.pauseAll();
   Future<void> resumeAll() => _backend.resumeAll();
 

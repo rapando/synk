@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use synk_proto::api::PeerAddr;
 use synk_proto::chunking::{IndexSet, LEAF_LOG2_V1};
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::TransferId;
@@ -105,6 +106,8 @@ struct Peer {
     checkpoint: Option<Checkpointing>,
     /// Tuning other than the default.
     tuning: Option<Tuning>,
+    /// `EngineConfig::delivered_ack_wait` other than the default.
+    ack_wait: Option<Duration>,
     engine: Option<Engine>,
     events: Option<EventReceiver>,
 }
@@ -130,6 +133,7 @@ impl Peer {
             patience: WAIT,
             checkpoint: None,
             tuning: None,
+            ack_wait: None,
             engine: None,
             events: None,
         }
@@ -183,6 +187,9 @@ impl Peer {
         }
         if let Some(tuning) = self.tuning {
             cfg.tuning = tuning;
+        }
+        if let Some(wait) = self.ack_wait {
+            cfg.delivered_ack_wait = wait;
         }
         let (engine, events) = Engine::start(cfg).await.expect("engine starts");
         self.engine = Some(engine);
@@ -935,6 +942,188 @@ async fn sender_killed_while_creating_the_transfer() {
     }
 }
 
+/// A sender killed while it was still hashing (no offer existed yet) finds the send's
+/// intent at the next start, hashes the files again, and delivers them (PROTOCOL §6
+/// "Sender").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sender_killed_while_hashing_sends_after_restart() {
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    // The first file's manifest is written after it was hashed and before the second
+    // file is: the process "dies" there.
+    let tripped = Arc::new(AtomicBool::new(false));
+    let (flag, released) = (tripped.clone(), a.released.clone());
+    let hook: FaultHook = Arc::new(move |path: &Path, _: WriteStep| {
+        if flag.load(Ordering::SeqCst) || path.file_name().is_some_and(|n| n == "m0.cvs") {
+            flag.store(true, Ordering::SeqCst);
+            while !released.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            return Err(std::io::Error::other("injected kill"));
+        }
+        Ok(())
+    });
+    a.start_with(Some(hook)).await;
+    b.start().await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let one = write_file(src.path(), "one.bin", 3 * LEAF + 5, "first");
+    let two = write_file(src.path(), "two.bin", 2 * LEAF + 7, "second");
+    let id = a
+        .engine()
+        .send(
+            b.device,
+            vec![one.clone(), two.clone()],
+            Some("hashed twice".into()),
+        )
+        .await
+        .expect("send accepted");
+    until_tripped(&tripped).await;
+    a.kill().await;
+    match a.stored().as_slice() {
+        [StoredTransfer::Preparing { id: stored, intent }] => {
+            assert_eq!(*stored, id);
+            assert_eq!(intent.peer, b.device);
+            assert_eq!(intent.sources.len(), 2);
+        }
+        other => panic!("the send's intent, and nothing else, expected: {other:?}"),
+    }
+    restart(&mut a, &b).await;
+    let (sent, events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "{events:#?}");
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            TransferEvent::Added { note: Some(n), files, .. }
+                if n == "hashed twice" && files.len() == 2
+        )),
+        "announced again with its files and note: {events:#?}"
+    );
+    assert_eq!(b.until_terminal(id).await.0, TransferState::Saved);
+    assert_eq!(
+        b.saved_names(),
+        vec!["one.bin".to_string(), "two.bin".to_string()]
+    );
+    for f in [&one, &two] {
+        let name = f.file_name().expect("name");
+        assert_eq!(file_hash(f), file_hash(&b.save.path().join(name)));
+    }
+    a.store_drains().await;
+    b.store_drains().await;
+}
+
+/// A receiver whose files are saved waits for the sender's `DeliveredAck` only so
+/// long (counted from the save, across restarts); then it drops the transfer's state
+/// (PROTOCOL §6 "Receiver"). The saved files stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn receiver_stops_waiting_for_an_absent_sender() {
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    b.ack_wait = Some(Duration::from_secs(3));
+    a.start().await;
+    b.start().await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    b.hooks.cut_before_delivered.store(true, Ordering::SeqCst);
+    let (id, f) = start_send(&a, &b, &src, 4).await;
+    b.until(id, |ev| matches!(ev, TransferEvent::Added { .. }))
+        .await;
+    // Neither side can reach the other again once the connection is cut.
+    let nowhere = |peer: &Peer| PeerAddr {
+        transport_key: peer.engine().addr().transport_key,
+        relay_url: None,
+        direct_addrs: vec!["127.0.0.1:9".into()],
+    };
+    a.dir.insert(b.device, nowhere(&b));
+    b.dir.insert(a.device, nowhere(&a));
+    let (received, _) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved);
+    assert_eq!(b.stored_ids(), vec![id], "waiting for the acknowledgement");
+    // Both stop; the wait goes on from the save, not from the next start.
+    b.kill().await;
+    a.kill().await;
+    tokio::time::sleep(Duration::from_millis(3200)).await;
+    b.start().await;
+    let restarted = tokio::time::Instant::now();
+    while !b.stored_ids().is_empty() {
+        assert!(
+            restarted.elapsed() < Duration::from_millis(2000),
+            "the state outlived the wait"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(b.saved_names(), vec!["data.bin".to_string()]);
+    assert_eq!(file_hash(&f), file_hash(&b.save.path().join("data.bin")));
+}
+
+/// One side's copy of the connection timed out while the other's did not (a path that
+/// died one way; an address change the peer never saw): its reconnect names the old
+/// session as given up and replaces it on the peer at once, whoever dialled first and
+/// whatever the transport keys say (PROTOCOL §4.1). Before, the peer kept the stale
+/// connection (it was dialled by the lower key, as in a simultaneous dial) and refused
+/// every reconnect until its own copy timed out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reconnect_replaces_a_connection_only_the_peer_still_holds() {
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    // The sender dials and has the lower key: the simultaneous-dial rule alone would
+    // keep its connection.
+    while a.transport.public().expect("key") > b.transport.public().expect("key") {
+        a.transport = TransportSecret::generate().expect("transport");
+    }
+    a.start().await;
+    b.start().await;
+    a.knows(&b);
+    b.knows(&a);
+    b.patience = Duration::from_secs(20);
+    let src = TempDir::new("src");
+    let (id, f) = held_send(&mut a, &mut b, &src, 64, 16).await;
+    // b's copy dies; a's lives on (b's endpoint still answers its keep-alives).
+    b.engine().lose_connections_one_way();
+    a.release();
+    let (received, events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "{events:#?}");
+    assert_never_failed(&events);
+    assert_eq!(a.until_terminal(id).await.0, TransferState::Delivered);
+    assert_delivered(&a, &b, &f, 1).await;
+}
+
+/// The accepting side of a connection lost a local address (it left a network): only
+/// a dialling side can move a QUIC connection to a new address, so it dials the peer
+/// and the new connection replaces the old one on both devices (PROTOCOL §4.1). The
+/// transfer goes on at once, with at most the requests in flight sent again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accepting_side_that_lost_its_address_dials_and_replaces() {
+    let (mut a, mut b) = pair().await;
+    b.patience = Duration::from_secs(20);
+    let src = TempDir::new("src");
+    let (id, f) = held_send(&mut a, &mut b, &src, 64, 16).await;
+    assert_eq!(
+        b.engine().dialled_session_with(&a.device),
+        Some(false),
+        "the sender dialled"
+    );
+    b.engine().address_lost();
+    let mut moved = false;
+    for _ in 0..400 {
+        if b.engine().dialled_session_with(&a.device) == Some(true) {
+            moved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(moved, "the receiver dialled a replacement");
+    assert_eq!(a.engine().dialled_session_with(&b.device), Some(false));
+    a.release();
+    let (received, events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "{events:#?}");
+    assert_never_failed(&events);
+    assert_eq!(a.until_terminal(id).await.0, TransferState::Delivered);
+    assert_delivered(&a, &b, &f, 1).await;
+}
+
 /// Where a leaf of the partial file is, in terms of the receiver's stored state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Region {
@@ -1493,6 +1682,41 @@ async fn disk_full_pauses_then_continues() {
     assert_eq!(file_hash(&f), file_hash(&b.save.path().join(name)));
     a.store_drains().await;
     b.store_drains().await;
+}
+
+/// While the disk stays full the receiver asks for nothing: a retry into a full disk
+/// would fetch the requests in flight again and drop them (PROTOCOL §4.5). It polls
+/// free space and goes on once the next reservation window fits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disk_full_requests_nothing_until_there_is_room() {
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src");
+    let quota = Arc::new(WriteQuota::new(10 * LEAF));
+    *lock(&b.hooks.disk) = Some(quota.clone());
+    let (id, f) = start_send(&a, &b, &src, 48).await;
+    let full = TransferState::Paused(PauseReason::Error(ErrorCode::StorageFull));
+    b.until_state(id, full).await;
+    // What was in flight when the disk filled up may still arrive; then nothing.
+    let served = a.quiet().await;
+    // Several retry periods of the tests' retry timing (40 ms doubling to 200 ms).
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        a.served_bytes(),
+        served,
+        "nothing is fetched again while the disk is full"
+    );
+    // Room for less than one reservation window (2 MiB here) is not enough either.
+    quota.add(LEAF);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(a.served_bytes(), served, "still too little room");
+    assert_never_failed(&b.drain());
+    quota.add(1 << 30);
+    let (received, events) = b.until_terminal(id).await;
+    assert_eq!(received, TransferState::Saved, "{events:#?}");
+    assert_never_failed(&events);
+    assert_eq!(a.until_terminal(id).await.0, TransferState::Delivered);
+    // One interruption's worth of requests in flight, at most.
+    assert_delivered(&a, &b, &f, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -480,6 +480,15 @@ async fn send(
                         .collect();
                     Some((id, sources))
                 }
+                // Stopped while hashing: the engine hashes it again and offers it.
+                StoredTransfer::Preparing { id, intent } => {
+                    let sources = intent
+                        .sources
+                        .iter()
+                        .filter_map(|s| s.path.clone())
+                        .collect();
+                    Some((id, sources))
+                }
                 _ => None,
             })
             .collect(),
@@ -620,6 +629,14 @@ pub(crate) fn transfers(dir: &Path) -> Result<()> {
                     mib(total),
                     record.peer,
                     record.save_dir.display()
+                );
+            }
+            StoredTransfer::Preparing { id, intent } => {
+                println!(
+                    "{} send    {:>3} file(s)  stopped while hashing (hashed again at the next start)  to {:?}",
+                    hex(id.as_bytes()),
+                    intent.sources.len(),
+                    intent.peer
                 );
             }
         }

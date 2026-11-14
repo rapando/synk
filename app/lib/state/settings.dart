@@ -7,8 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SynkSettings {
   const SynkSettings({this.useMobileData = true, this.compress = true});
 
-  /// Off: wait for Wi-Fi. (Applied once the app knows the network type,
-  /// task 17; see `pending.md`.)
+  /// Off: wait for Wi-Fi. (Stored only: the network type is known since
+  /// task 17, but the engine has no switch to hold every transfer on mobile
+  /// data; see `pending.md`.)
   final bool useMobileData;
 
   /// Compress when it helps. (Stored only: the bridge exposes no compression

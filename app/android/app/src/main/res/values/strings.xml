@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The share-sheet entry (SPEC §7). -->
+    <string name="send_with_synk">Send with Synk</string>
+</resources>

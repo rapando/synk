@@ -1,4 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The engine talks to the server, the relay, and peers (debug builds got
+         this from src/debug only). -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Transfer service (task 17): a dataSync foreground service while a send
+         moves or a held download waits (targetSdk 34+ needs the type
+         permission; Android 15+ limits dataSync to 6 h a day: onTimeout). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- Android 13+: asked when the transfer notification is first needed. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Android 7-9 only: publishing received files to the public
+         Download/Synk. Android 10+ uses MediaStore without any permission. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
+
     <application
         android:label="Synk"
         android:name="${applicationName}"
@@ -20,11 +36,69 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Links are handled by SynkPlatform.kt and Dart's openInvite, not
+                 by Flutter's router (which would push "/i/<token>" as a route). -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- "Send with Synk": files of any type from another app's share sheet. -->
+            <intent-filter android:label="@string/send_with_synk">
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <intent-filter android:label="@string/send_with_synk">
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <!-- Invite links: synk://i/<token> (SPEC §5). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="synk" android:host="i"/>
+            </intent-filter>
+            <!-- https://<domain>/i/<token> as a verified App Link. Disabled until
+                 the owner has a domain: set SYNK_PUBLIC_DOMAIN, replace
+                 SYNK_PUBLIC_DOMAIN below (or move it to a manifest placeholder in
+                 build.gradle.kts), serve /.well-known/assetlinks.json with the
+                 release signing certificate's SHA-256, then uncomment.
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https"
+                      android:host="SYNK_PUBLIC_DOMAIN"
+                      android:pathPrefix="/i/"/>
+            </intent-filter>
+            -->
         </activity>
+
+        <!-- Keeps the process (engine and Dart) alive while sends run;
+             SynkPlatform.kt starts and stops it, TransferService.kt draws the
+             progress notification with Pause all. -->
+        <service
+            android:name=".TransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"/>
+
+        <!-- "Open" and "Share" on received files that are not (yet) in
+             MediaStore: only the Synk save folders are exposed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"/>
+        </provider>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

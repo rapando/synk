@@ -1,12 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../state/platform_info.dart';
+import 'saved_files.dart';
+import 'synk_platform.dart';
 
 /// What can be done with a received file: Open and Show in folder on macOS,
-/// Share on Android.
+/// Open and Share on Android.
 abstract interface class FileActions {
   bool get canOpen;
   bool get canReveal;
@@ -27,18 +28,26 @@ abstract interface class FileActions {
 /// - macOS: Open through `url_launcher` (NSWorkspace with a file URL); Show in
 ///   folder through `NSWorkspace.activateFileViewerSelecting` on the Runner's
 ///   `synk/file_actions` channel (`macos/Runner/MainFlutterWindow.swift`).
-/// - Android: Share through `share_plus` (its own FileProvider). Open needs a
-///   FileProvider for files in Downloads/Synk and is left to task 17, which
-///   owns the save locations (see `pending.md`).
+/// - Android: Open and Share through the `synk/platform` channel: the file's
+///   MediaStore entry once it is published to `Download/Synk`
+///   ([publishedFileProvider]), else the app's FileProvider.
 class PlatformFileActions implements FileActions {
-  const PlatformFileActions({required this.macOS});
+  const PlatformFileActions({
+    required this.macOS,
+    required this.platform,
+    required this.publishedUri,
+  });
 
   final bool macOS;
+  final SynkPlatform platform;
+
+  /// The published content URI of a saved path (Android), if any.
+  final String? Function(String path) publishedUri;
 
   static const _channel = MethodChannel('synk/file_actions');
 
   @override
-  bool get canOpen => macOS;
+  bool get canOpen => true;
 
   @override
   bool get canReveal => macOS;
@@ -47,18 +56,23 @@ class PlatformFileActions implements FileActions {
   bool get canShare => !macOS;
 
   @override
-  Future<bool> open(String path) => launchUrl(Uri.file(path));
+  Future<bool> open(String path) => macOS
+      ? launchUrl(Uri.file(path))
+      : platform.openFile(path: path, uri: publishedUri(path));
 
   @override
   Future<void> reveal(String path) =>
       _channel.invokeMethod<void>('reveal', {'path': path});
 
   @override
-  Future<void> share(String path) async {
-    await SharePlus.instance.share(ShareParams(files: [XFile(path)]));
-  }
+  Future<void> share(String path) =>
+      platform.shareFile(path: path, uri: publishedUri(path));
 }
 
 final fileActionsProvider = Provider<FileActions>(
-  (ref) => PlatformFileActions(macOS: ref.watch(isMacOSProvider)),
+  (ref) => PlatformFileActions(
+    macOS: ref.watch(isMacOSProvider),
+    platform: ref.watch(synkPlatformProvider),
+    publishedUri: (path) => ref.read(publishedFileProvider(path))?.uri,
+  ),
 );

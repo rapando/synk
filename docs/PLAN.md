@@ -22,9 +22,9 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 14 | Device key and unlock | careful | 12 | done |
 | 15 | App onboarding, chats, contacts | medium | 13, 14 | done |
 | 16 | App conversation and transfers | careful | 15 | done |
-| 17 | Platform background and entry points | careful | 16 | todo |
+| 17 | Platform background and entry points | careful | 16 | done |
 | 18 | Held-file wake-up | medium | 10, 17 | todo |
-| 19 | Tuning on bad networks | heavy | 5, 10, 11 | todo |
+| 19 | Tuning on bad networks | heavy | 5, 10, 11 | done |
 | 20 | Vultr deployment | medium | 8, 9 | done |
 | 21 | Security review | heavy | 18, 20 | todo |
 | 22 | Engine server link | careful | 4, 8 | done |

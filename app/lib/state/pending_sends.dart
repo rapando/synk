@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/models.dart';
 import '../engine/providers.dart';
+import '../platform/send_sources.dart';
 
 /// Sends over 100 MB on mobile data ask first ("Send now" / "Wait for
 /// Wi-Fi"); SPEC §7.
@@ -109,6 +110,11 @@ class PendingSendsNotifier extends AsyncNotifier<List<PendingSend>> {
   /// "Wait for Wi-Fi".
   Future<void> add(PendingSend send) async {
     final current = await future;
+    // Keep access to the files until the send goes out (macOS bookmarks,
+    // Android copies).
+    await ref
+        .read(sendSourcesProvider)
+        .record(SendSources.pendingKey(send.queuedAt), send.paths);
     await _save([...current, send]);
   }
 
@@ -123,12 +129,17 @@ class PendingSendsNotifier extends AsyncNotifier<List<PendingSend>> {
       if (queued.isEmpty || ref.read(meteredProvider)) return;
       final repo = ref.read(transfersRepositoryProvider);
       final keep = <PendingSend>[];
+      final sources = ref.read(sendSourcesProvider);
       for (final s in queued) {
         try {
           await repo.send(s.peer, s.paths, note: s.note);
         } on EngineError catch (e) {
-          if (_retryLater(e.code)) keep.add(s);
+          if (_retryLater(e.code)) {
+            keep.add(s);
+            continue;
+          }
         }
+        await sources.forget(SendSources.pendingKey(s.queuedAt));
       }
       // Keep anything queued while these were being sent.
       final added = [

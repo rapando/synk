@@ -61,6 +61,8 @@ fn all_control_messages() -> Vec<ControlMessage> {
             app_version: "0.1.0".into(),
             features: vec!["zstd".into()],
             instance: 0x0102_0304_0506_0708,
+            session: 0x1111_2222_3333_4444,
+            replaces: 0x5555_6666_7777_8888,
         }),
         ControlMessage::Offer(Offer {
             transfer_id: tid(),
@@ -183,6 +185,28 @@ fn hello_without_instance_and_new_error_codes_stay_compatible() {
         ErrorCode::Unknown.disposition(),
         ErrorCode::Paused.disposition()
     );
+}
+
+/// A `Hello` from a peer that predates connection naming decodes with `session` and
+/// `replaces` 0: nothing is replaced on its word, the old rules apply.
+#[test]
+fn hello_without_session_names_decodes_as_none() {
+    #[derive(Serialize)]
+    struct EarlierHello {
+        protocol_version: u16,
+        min_protocol_version: u16,
+        cert: crate::identity::DeviceCert,
+        instance: u64,
+    }
+    let earlier = to_cbor(&EarlierHello {
+        protocol_version: PROTOCOL_VERSION,
+        min_protocol_version: MIN_PROTOCOL_VERSION,
+        cert: sample_cert(),
+        instance: 7,
+    })
+    .expect("encodes");
+    let hello: Hello = from_cbor(&earlier).expect("decodes");
+    assert_eq!((hello.instance, hello.session, hello.replaces), (7, 0, 0));
 }
 
 #[test]

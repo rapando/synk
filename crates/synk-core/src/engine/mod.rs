@@ -52,7 +52,9 @@ use crate::contacts::{AddressBook, ContactPolicy};
 use crate::events::{Direction, FileSummary, TransferEvent, TransferState};
 use crate::identity::{LocalIdentity, random_bytes};
 use crate::net::{NetConfig, Node};
-use crate::store::{CancelRecord, MemoryStore, StoreError, StoredTransfer, TransferStore};
+use crate::store::{
+    CancelRecord, MemoryStore, SendIntent, SourceRef, StoreError, StoredTransfer, TransferStore,
+};
 
 pub use control::EngineControl;
 pub use error::{EngineError, TransferError};
@@ -196,11 +198,23 @@ pub struct EngineConfig {
     pub hold: Option<Arc<dyn HoldService>>,
     /// Timing and parallelism of the held route.
     pub held: HeldTuning,
-    /// How long [`Engine::start`] waits for the relay to accept this device, so that
-    /// the first address it reports includes the relay. Starting never fails for the
-    /// relay: when the time is up (server away) or the relay refuses the device, the
-    /// engine runs without it, keeps trying, and reports [`crate::RelayState`].
+    /// How long [`Engine::start`] waits for the relay to accept this device. 0 (the
+    /// default): not at all. Dials use direct addresses at once anyway, the address the
+    /// engine reports names the configured relay from the start, and the server link
+    /// publishes presence when the relay connects; waiting would only delay a send
+    /// started right after start-up (by iroh's first net report, about 3 s without
+    /// QUIC address discovery). Starting never fails for the relay: unreachable or
+    /// refusing the device, the engine runs without it, keeps trying, and reports
+    /// [`crate::RelayState`].
     pub relay_wait: Duration,
+    /// How long a receiver whose files are all saved keeps the transfer's state while
+    /// it waits for the sender's `DeliveredAck` (and keeps dialling the sender for it).
+    /// Counted from when the last file was saved, across restarts; then the state is
+    /// dropped (PROTOCOL §6 "Receiver"); the files stay saved. 30 days: far beyond any
+    /// outage worth waiting out (a held copy lives 24 h); a sender that comes back later
+    /// gets `Delivered` for its re-offer from a receiver with a hold service (the ended
+    /// list), or offers the files again.
+    pub delivered_ack_wait: Duration,
     /// Test-only fault injection.
     #[cfg(test)]
     pub(crate) hooks: Arc<TestHooks>,
@@ -231,7 +245,8 @@ impl EngineConfig {
             observer: None,
             hold: None,
             held: HeldTuning::default(),
-            relay_wait: Duration::from_secs(10),
+            relay_wait: Duration::ZERO,
+            delivered_ack_wait: Duration::from_secs(30 * 24 * 3600),
             #[cfg(test)]
             hooks: Arc::new(TestHooks::default()),
             #[cfg(test)]
@@ -364,6 +379,9 @@ pub(crate) struct Inner {
     tombstones: Mutex<HashMap<TransferId, Tombstone>>,
     /// Highest certificate generation seen per device key (cache of the store).
     generations: Mutex<HashMap<DeviceKey, u32>>,
+    /// The id of the last session registered with each peer (`Hello.session`): named
+    /// as given up in the next dial to that peer (`Hello.replaces`, PROTOCOL §4.1).
+    last_sessions: Mutex<HashMap<DeviceKey, u64>>,
     /// Peers with a running reconnect loop.
     reconnecting: Mutex<HashSet<DeviceKey>>,
     /// Wakes reconnect loops early ([`Engine::retry_now`]).
@@ -599,6 +617,7 @@ impl Engine {
             incoming: Mutex::new(HashMap::new()),
             tombstones: Mutex::new(HashMap::new()),
             generations: Mutex::new(HashMap::new()),
+            last_sessions: Mutex::new(HashMap::new()),
             reconnecting: Mutex::new(HashSet::new()),
             nudge: Notify::new(),
             peer_nudges: Mutex::new(HashMap::new()),
@@ -623,6 +642,9 @@ impl Engine {
                 StoredTransfer::Incoming { id, record, state } => {
                     receive::restore(&inner, id, record, state);
                 }
+                StoredTransfer::Preparing { id, intent } => {
+                    send::restore_intent(&inner, id, intent);
+                }
             }
         }
         if let Some(inbox) = hold_inbox {
@@ -632,6 +654,7 @@ impl Engine {
         }
         let accept = inner.clone();
         inner.spawn(async move { session::accept_loop(accept).await });
+        inner.spawn(session::address_watch(inner.clone()));
         Ok((Engine { inner }, rx))
     }
 
@@ -686,6 +709,33 @@ impl Engine {
             });
         }
         let id = TransferId(random_bytes()?);
+        // Recorded absolute, so a restart from another working directory finds them.
+        let files: Vec<PathBuf> = files
+            .into_iter()
+            .map(|p| std::path::absolute(&p).unwrap_or(p))
+            .collect();
+        // Durable before the send is reported, so a kill while the files are hashed does
+        // not lose it: the next start hashes them again and offers (PROTOCOL §6
+        // "Sender"). A store that cannot write it still lets the send run; it is then
+        // not continued after a kill before its offer exists.
+        let intent = SendIntent {
+            peer,
+            sources: files
+                .iter()
+                .map(|p| SourceRef {
+                    path: Some(p.clone()),
+                    ..SourceRef::default()
+                })
+                .collect(),
+            note: note.clone(),
+        };
+        if let Err(e) = self
+            .inner
+            .store_op(move |s| s.save_send_intent(id, &intent))
+            .await
+        {
+            tracing::warn!("send intent not recorded: {e}");
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let transfer = Arc::new(OutgoingTransfer::new(id, peer, tx));
         lock(&self.inner.outgoing).insert(id, transfer.clone());
@@ -837,6 +887,25 @@ impl Engine {
         let node = self.inner.node.clone();
         tokio::spawn(async move { node.close().await });
         self.wait_idle().await;
+    }
+
+    /// Test fault: this side's half of every connection times out while the peer's
+    /// stays up (see `session::lose_sessions_one_way`).
+    #[cfg(test)]
+    pub(crate) fn lose_connections_one_way(&self) {
+        session::lose_sessions_one_way(&self.inner);
+    }
+
+    /// Test stand-in for the endpoint losing a local address.
+    #[cfg(test)]
+    pub(crate) fn address_lost(&self) {
+        session::on_address_lost(&self.inner);
+    }
+
+    /// True when this side dialled its live session with `peer`.
+    #[cfg(test)]
+    pub(crate) fn dialled_session_with(&self, peer: &DeviceKey) -> Option<bool> {
+        session::dialled_session_with(&self.inner, peer)
     }
 
     /// Test fault: closes every connection (both sides see a lost connection).

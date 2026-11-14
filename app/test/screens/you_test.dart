@@ -20,7 +20,8 @@ void main() {
     expect(find.text('This device · Pixel 9'), findsOneWidget);
     expect(find.text('@sam.mac'), findsOneWidget);
     expect(find.text('Save a device'), findsOneWidget);
-    expect(find.text('Downloads / Synk'), findsOneWidget);
+    // Android: the fixed public folder the verified files are published to.
+    expect(find.text('Download / Synk'), findsOneWidget);
     expect(find.text('Off: wait for Wi-Fi'), findsNothing);
   });
 

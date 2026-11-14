@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,8 @@ import '../components/components.dart';
 import '../engine/error_text.dart';
 import '../engine/providers.dart';
 import '../l10n/app_localizations.dart';
+import '../platform/entry_points.dart';
+import '../platform/platform_integration.dart';
 import '../state/invites.dart';
 import '../state/shell.dart';
 import '../theme/tokens.dart';
@@ -12,16 +16,20 @@ import '../theme/typography.dart';
 import 'app_shell.dart';
 import 'navigation.dart';
 import 'set_up_screen.dart';
+import 'share_target_sheet.dart';
 
 /// The app's home: splash while the engine starts, the start error with Try
 /// again, then Set up (unregistered) or the app shell (registered). Shows the
 /// Invite confirmation for a link opened before the engine was up or before
-/// Set up (see `openInvite`).
+/// Set up (see `openInvite`), and the "Send with Synk" contact picker for
+/// files shared from another app.
 class SynkRoot extends ConsumerWidget {
   const SynkRoot({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Links and shares from the OS, from the first frame on.
+    ref.watch(platformEntriesProvider);
     final boot = ref.watch(engineBootProvider);
     return switch (boot) {
       AsyncData() => const _EngineReady(),
@@ -44,6 +52,8 @@ class _EngineReady extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ready = ref.watch(engineStateProvider.select((s) => s.hasValue));
     if (!ready) return const SplashScreen();
+    // Connectivity, background service / menu bar, saved-file publishing.
+    ref.watch(platformIntegrationProvider);
     final identity = ref.watch(identityProvider);
 
     // Reset (or an invalidated key): back to Set up with nothing on top.
@@ -60,6 +70,15 @@ class _EngineReady extends ConsumerWidget {
         if (!context.mounted) return;
         final link = ref.read(pendingInviteProvider.notifier).take();
         if (link != null) Navigator.of(context).push(inviteRoute(link));
+      });
+    }
+
+    final share = ref.watch(pendingShareProvider);
+    if (identity.isRegistered && share != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final files = ref.read(pendingShareProvider.notifier).take();
+        if (files != null) unawaited(showShareTarget(context, ref, files));
       });
     }
 

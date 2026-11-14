@@ -712,6 +712,86 @@ mod tests {
         }
     }
 
+    /// What a loss-based congestion controller (CUBIC, noq's default) lets through on
+    /// a path with random loss: the Mathis limit, 1.22 × MSS / (RTT × √loss). With
+    /// 1200-byte QUIC packets: `4g` ≈ 244 KB/s (2.0 Mbit/s; the task 11 baseline
+    /// measured 2.3–2.7 Mbit/s direct), `lossy-wifi` ≈ 172 KB/s for independent loss
+    /// (bursty loss costs fewer window reductions: 2.6–5 Mbit/s measured).
+    fn mathis(link: Link) -> f64 {
+        1.22 * 1200.0 / (link.rtt.as_secs_f64() * link.loss.sqrt())
+    }
+
+    /// Like [`run`], with the transport's congestion controller capping the rate at
+    /// `cap` bytes per second whatever the plan has in flight.
+    fn run_capped(p: &mut Policy, link: Link, cap: f64, steps: usize, seed: u64) -> Vec<Plan> {
+        let capped = Link {
+            bw: link.bw.min(cap),
+            ..link
+        };
+        run(p, capped, steps, seed)
+    }
+
+    /// Settles on `want` within `within` samples and holds it, for several seeds, with
+    /// the rate capped at `cap`; and what it keeps in flight always covers 1.25 × what
+    /// the transport can carry in one round trip, so the plan is never the limit.
+    fn settles_capped(link: Link, cap: f64, want: Plan, within: usize) {
+        for seed in [1, 7, 42, 1234, 99_999] {
+            let mut p = Policy::new(32);
+            let plans = run_capped(&mut p, link, cap, within + 200, seed);
+            assert_eq!(
+                plans[within - 1],
+                want,
+                "seed {seed}: plans {:?}",
+                &plans[..within]
+            );
+            assert_eq!(changes(&plans[within - 1..]), 0, "seed {seed}: oscillates");
+            let needed = 1.25 * cap * link.rtt.as_secs_f64();
+            for plan in &plans {
+                assert!(
+                    plan.in_flight() as f64 * LEAF_BYTES >= needed,
+                    "seed {seed}: {plan:?} keeps less than {needed} bytes in flight"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn four_g_under_cubic_is_limited_by_the_transport_not_the_plan() {
+        // 244 KB/s: the slow level, 2 lanes of single leaves, 1 MiB in flight against
+        // 18 KB per round trip the window allows.
+        let cap = mathis(Link::FOUR_G);
+        assert!((200e3..300e3).contains(&cap), "{cap}");
+        settles_capped(Link::FOUR_G, cap, plan(2, 1, 2), 12);
+    }
+
+    #[test]
+    fn lossy_wifi_under_cubic_is_limited_by_the_transport_not_the_plan() {
+        // 8 % loss marks the path lossy: the slow level's lanes doubled (after a
+        // minute: at this rate the receiver sends few packets to count losses on).
+        let link = Link {
+            bw: 50e6 / 8.0,
+            ..Link::LOSSY_WIFI
+        };
+        settles_capped(link, mathis(link), plan(4, 1, 2), 150);
+    }
+
+    #[test]
+    fn four_g_at_full_rate_keeps_the_bandwidth_delay_product_in_flight() {
+        // A transport that is not limited by random loss (BBR, `--tuning
+        // congestion=bbr`): 2.5 MB/s, the medium level, 4 MiB in flight against a
+        // bandwidth-delay product of 150 KB (525 KB with the profile's 150 ms queue).
+        let link = Link {
+            loss: 0.0,
+            ..Link::FOUR_G
+        };
+        settles_capped(link, link.bw, plan(4, 2, 2), 12);
+        let queued = Link {
+            rtt: Duration::from_millis(210),
+            ..link
+        };
+        settles_capped(queued, queued.bw, plan(4, 2, 2), 12);
+    }
+
     #[test]
     fn bounded_reduces_depth_then_size_then_lanes() {
         assert_eq!(plan(4, 4, 4).bounded(32), plan(4, 4, 2));
