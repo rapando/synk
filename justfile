@@ -250,3 +250,8 @@ deploy-down-local:
         --env-file local/local.env --profile s3local --profile smoke \
         down --volumes --remove-orphans
     rm -rf local/backups
+
+# Install the commit-msg hook that enforces Conventional Commits (docs/RELEASING.md).
+install-hooks:
+    install -m 0755 scripts/git-hooks/commit-msg "$(git rev-parse --git-path hooks)/commit-msg"
+    @echo "Installed commit-msg hook."

@@ -84,6 +84,20 @@ impl EngineControl {
         }
     }
 
+    /// A contact rotated its keys (`ContactCertRotated`, or a newer certificate from the
+    /// contact list): a live session with it that still runs on another transport key
+    /// than `cert` certifies is closed (security review L5), so it re-authenticates
+    /// with the new key; a key the contact gave up may have been stolen. Its transfers
+    /// pause and reconnect, and `Hello` then has to present the new certificate.
+    pub fn peer_cert_rotated(&self, cert: &synk_proto::identity::DeviceCert) {
+        if let Some(inner) = self.live()
+            && let Some(s) = session::live_session(&inner, &cert.device_key)
+            && s.conn().remote() != cert.transport_key
+        {
+            s.close_normal("peer keys rotated");
+        }
+    }
+
     /// This device's current address, for presence.
     pub fn addr(&self) -> Option<PeerAddr> {
         self.live().map(|i| i.node.addr())

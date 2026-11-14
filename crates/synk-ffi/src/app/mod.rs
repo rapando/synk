@@ -164,6 +164,18 @@ fn default_relay(server: &str) -> Option<String> {
     Some(format!("https://relay.{}", rest.trim_end_matches('/')))
 }
 
+/// Security review L4: release builds refuse plain `http://` server and relay URLs
+/// except on loopback (`synk_core::link::client::plain_http_allowed` has the rule).
+fn check_urls(cfg: &SynkConfig) -> Result<(), SynkError> {
+    let bad = |e: synk_core::link::ApiCallError| SynkError::new(C::InvalidArgument, e.to_string());
+    synk_core::link::check_url(cfg.server_url.trim(), synk_core::link::UrlKind::Server)
+        .map_err(bad)?;
+    if let Some(relay) = cfg.relay_url.as_deref().filter(|r| !r.trim().is_empty()) {
+        synk_core::link::check_url(relay.trim(), synk_core::link::UrlKind::Relay).map_err(bad)?;
+    }
+    Ok(())
+}
+
 fn storage(e: impl std::fmt::Display) -> SynkError {
     SynkError::new(C::Storage, e.to_string())
 }
@@ -203,6 +215,7 @@ pub(crate) async fn init(cfg: SynkConfig, mode: KeyMode) -> Result<(Arc<App>, bo
     if cfg.save_dir.trim().is_empty() {
         return Err(SynkError::new(C::InvalidArgument, "save_dir is required"));
     }
+    check_urls(&cfg)?;
     if matches!(mode, KeyMode::Software) && !SOFTWARE_KEYS_AVAILABLE {
         return Err(SynkError::new(
             C::InsecureKeysDisabled,

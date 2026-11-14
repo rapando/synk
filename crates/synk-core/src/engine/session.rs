@@ -41,6 +41,20 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Time allowed for one dial (QUIC handshake included) before the next attempt.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Control messages a session may have queued for the peer (security review L3). A peer
+/// that keeps sending while it never reads its control stream (every `Cancel`,
+/// `Resume`, or malformed frame earns a reply) would otherwise grow this side's memory
+/// without bound once QUIC flow control stops the writer. A healthy peer reads as fast
+/// as it is written to, so the queue stays short; the bound is far above the burst a
+/// session start produces (one or two messages per transfer and tombstone with the
+/// peer), and its memory is small (replies are tens of bytes). On overflow the session
+/// is closed (code 0, "control queue full"); both sides' transfers pause and reconnect
+/// as after any connection loss.
+pub(crate) const CONTROL_QUEUE_CAP: usize = 16_384;
+
+/// Close reason for a session whose control queue overflowed.
+pub(crate) const CONTROL_QUEUE_FULL: &str = "control queue full";
+
 /// A live, verified connection to one contact's device.
 #[derive(Debug)]
 pub(crate) struct Session {
@@ -55,15 +69,26 @@ pub(crate) struct Session {
     /// 0 = none).
     replaces: u64,
     conn: Conn,
-    tx: mpsc::UnboundedSender<ControlMessage>,
+    tx: mpsc::Sender<ControlMessage>,
     route: std::sync::Mutex<Option<Route>>,
     closed: AtomicBool,
 }
 
 impl Session {
-    /// Queues a control message (dropped if the connection is gone).
+    /// Queues a control message (dropped if the connection is gone). A full queue
+    /// (the peer stopped reading, [`CONTROL_QUEUE_CAP`]) closes the session.
     pub(crate) fn send(&self, msg: ControlMessage) {
-        let _ = self.tx.send(msg);
+        match self.tx.try_send(msg) {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                if !self.closed.swap(true, Ordering::SeqCst) {
+                    tracing::warn!(
+                        "peer session closed: {CONTROL_QUEUE_FULL} ({CONTROL_QUEUE_CAP} messages unread)"
+                    );
+                }
+                self.close_normal(CONTROL_QUEUE_FULL);
+            }
+        }
     }
 
     /// Queues an error report.
@@ -395,19 +420,23 @@ async fn establish(
         // The highest generation seen survives restarts: an old certificate (and the
         // transport key it certifies) stays refused after a kill or reboot.
         let cached = lock(&inner.generations).get(&pinned).copied();
-        let highest = match cached {
+        let stored = match cached {
             Some(g) => Some(g),
             None => inner
                 .store_op(move |s| s.peer_generation(&pinned))
                 .await
                 .map_err(TransferError::Store)?,
         };
+        // A rotation the contact policy already knows of (the server's
+        // `ContactCertRotated`, kept with the pin) raises the floor too, even before any
+        // `Hello` carried it (security review L2).
+        let highest = stored.max(inner.cfg.contacts.highest_generation(&pinned));
         if let Err(e) = check_peer_cert(&peer_hello.cert, &pinned, &remote, highest) {
             let code = ErrorCode::BadCertificate;
             return Err(refuse(&conn, &mut send, code, CloseCode::BadHello, &e.to_string()).await);
         }
         let generation = peer_hello.cert.generation;
-        if highest != Some(generation) {
+        if stored != Some(generation) {
             // Durable before the session is used.
             inner
                 .store_op(move |s| s.save_peer_generation(&pinned, generation))
@@ -436,7 +465,7 @@ async fn establish(
     } else {
         (peer_hello.session, peer_hello.replaces)
     };
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(CONTROL_QUEUE_CAP);
     let session = Arc::new(Session {
         peer: pinned,
         peer_instance: peer_hello.instance,
@@ -465,7 +494,7 @@ fn register(
     session: Arc<Session>,
     send: SendHalf,
     recv: RecvHalf,
-    rx: mpsc::UnboundedReceiver<ControlMessage>,
+    rx: mpsc::Receiver<ControlMessage>,
 ) -> Arc<Session> {
     {
         let mut table = lock(&inner.sessions);
@@ -514,7 +543,7 @@ fn register(
     session
 }
 
-async fn write_loop(mut send: SendHalf, mut rx: mpsc::UnboundedReceiver<ControlMessage>) {
+async fn write_loop(mut send: SendHalf, mut rx: mpsc::Receiver<ControlMessage>) {
     while let Some(msg) = rx.recv().await {
         if write_frame(&mut send, &msg).await.is_err() {
             break;

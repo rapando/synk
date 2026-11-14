@@ -129,11 +129,14 @@ mod tests {
         );
         let mut sub = state.events.subscribe(7);
         let hold_id = HoldId([3; 16]);
-        state.hold_notifier.hold_delivered(7, hold_id);
+        state.hold_notifier.hold_delivered(7, hold_id, &[1, 2, 3]);
         state.hold_notifier.hold_expired(7, hold_id);
         assert_eq!(
             *sub.recv().await.expect("event"),
-            ServerEvent::HoldDelivered { hold_id }
+            ServerEvent::HoldDelivered {
+                hold_id,
+                receipt: Some(synk_proto::ByteBuf(vec![1, 2, 3]))
+            }
         );
         assert_eq!(
             *sub.recv().await.expect("event"),

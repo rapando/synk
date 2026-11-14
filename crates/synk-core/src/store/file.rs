@@ -799,6 +799,7 @@ mod tests {
                 failed: Some(ErrorCode::SourceChanged),
                 verified: IndexSet::full(2),
                 hold: None,
+                unconfirmed: true,
             }],
             paused: true,
             cancel: Some(CancelRecord {

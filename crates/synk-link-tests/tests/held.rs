@@ -859,6 +859,14 @@ async fn only_undelivered_files_of_a_send_are_held() {
         .await;
     alice.link.start();
     online(&mut bob, opts()).await;
+    // The send starts once Alice sees Bob online: with Bob still offline to her, it
+    // would go to the hold store at once and the first file would arrive held, not
+    // direct (the scenario here is a receiver that leaves mid-send).
+    alice
+        .wait_link("bob online", |e| {
+            matches!(e, LinkEvent::ContactOnline { username, .. } if username.as_str() == "bob")
+        })
+        .await;
     let files: Vec<PathBuf> = [(2 * MIB, 40u8), (6 * MIB, 41), (3 * MIB + 1, 42)]
         .iter()
         .enumerate()

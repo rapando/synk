@@ -13,8 +13,15 @@ import os
 ///   keeps the key outside the Keychain as an SE-encrypted blob, which this plugin
 ///   stores as a Keychain item; that needs no keychain-access-group entitlement, so it
 ///   works in an ad-hoc signed build. If the Secure Enclave refuses (no SE, or the
-///   platform denies it), the approved fallback is a software P-256 key in the
-///   Keychain whose use is gated by the same LocalAuthentication prompt (SPEC §5, §11).
+///   platform denies it), the approved fallback is a non-extractable Keychain `SecKey`
+///   (P-256, `SecKeyCreateRandomKey`, `kSecAttrIsPermanent`); its raw bytes never exist
+///   in this process (SPEC §5, §11). In an entitled build it lives in the
+///   data-protection Keychain with access control `WhenUnlockedThisDeviceOnly +
+///   .userPresence`, so the Keychain itself demands the unlock. An ad-hoc build has no
+///   data-protection Keychain (errSecMissingEntitlement), and the file-based Keychain
+///   does not support `SecAccessControl` (TN3137), so there the key is non-extractable
+///   in the login Keychain, usable without a prompt only by this app's code signature
+///   (default ACL), and its use is gated by the LocalAuthentication prompt in app code.
 /// - Signing: ONE `LAContext` is evaluated once (`.deviceOwnerAuthentication`) and
 ///   reused for every signature of the call.
 /// - Wrapping key: a 256-bit AES-GCM key in the Keychain with no user presence. The
@@ -51,6 +58,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     case "deleteDeviceKey":
       work(reply) {
         self.keychain.delete(Self.deviceAccount)
+        KeychainKey.delete()
         return ["status": "ok"]
       }
     case "sign":
@@ -91,21 +99,26 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
   private enum Kind: UInt8 {
     /// CryptoKit Secure Enclave `dataRepresentation` (SE-encrypted; useless elsewhere).
     case secureEnclave = 1
-    /// Fallback: software P-256 `rawRepresentation`, used only after an unlock prompt.
-    case keychain = 2
+    /// Old fallback: raw software P-256 bytes (security review M2). No longer created
+    /// or used; a record of this kind reads as invalidated and is deleted on re-create.
+    case rawKeychain = 2
+    /// Fallback: a non-extractable Keychain `SecKey` (`KeychainKey`). The body is one
+    /// byte: 1 = data-protection Keychain (with `.userPresence`), 0 = login Keychain.
+    case keychainKey = 3
   }
 
   private enum Loaded {
     case secureEnclave(Data)
-    case keychain(P256.Signing.PrivateKey)
+    /// The private key reference and its X9.63 public key.
+    case keychainKey(SecKey, Data)
 
     var publicKey: Data? {
       switch self {
       case .secureEnclave(let blob):
         return (try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob))?
           .publicKey.x963Representation
-      case .keychain(let key):
-        return key.publicKey.x963Representation
+      case .keychainKey(_, let pub):
+        return pub
       }
     }
   }
@@ -117,7 +130,9 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     case unavailable(String)
   }
 
-  private func loadDeviceKey() -> LoadResult {
+  /// `context`: an evaluated `LAContext` for signing; nil looks the key up without any
+  /// user interaction.
+  private func loadDeviceKey(context: LAContext? = nil) -> LoadResult {
     let record: Data?
     do {
       record = try keychain.read(Self.deviceAccount)
@@ -133,11 +148,21 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
         return .invalidated("the Secure Enclave no longer opens the device key")
       }
       return .loaded(.secureEnclave(Data(body)))
-    case .keychain:
-      guard let key = try? P256.Signing.PrivateKey(rawRepresentation: body) else {
-        return .invalidated("the stored device key is damaged")
+    case .rawKeychain:
+      // Security review M2: a raw exportable key is never used again; re-register.
+      return .invalidated("the device key is an old exportable fallback key")
+    case .keychainKey:
+      guard let location = body.first, location <= 1 else {
+        return .invalidated("the stored device key record is damaged")
       }
-      return .loaded(.keychain(key))
+      switch KeychainKey.load(dataProtection: location == 1, context: context) {
+      case .success(let found?):
+        return .loaded(.keychainKey(found.key, found.publicKey))
+      case .success(nil):
+        return .invalidated("the Keychain device key is gone")
+      case .failure(let error):
+        return .unavailable(error.description)
+      }
     case nil:
       return .invalidated("unknown device key record")
     }
@@ -155,6 +180,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     case .invalidated(let why):
       if !create { return Self.status("invalidated", why) }
       keychain.delete(Self.deviceAccount)
+      KeychainKey.delete()
     case .missing:
       if !create { return ["status": "missing"] }
     }
@@ -191,9 +217,13 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
         error?.release()
       }
     }
-    let key = P256.Signing.PrivateKey()
-    Self.log.info("device key created in the Keychain (fallback)")
-    return (Data([Kind.keychain.rawValue]) + key.rawRepresentation, key.publicKey.x963Representation)
+    let made = try KeychainKey.create()
+    Self.log.info(
+      "device key created in the Keychain (fallback, \(made.dataProtection ? "data-protection Keychain with user presence" : "login Keychain, non-extractable", privacy: .public))"
+    )
+    return (
+      Data([Kind.keychainKey.rawValue, made.dataProtection ? 1 : 0]), made.publicKey
+    )
   }
 
   // MARK: - Signing
@@ -223,8 +253,12 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
   /// Signs every message with the already-evaluated `context`; all or nothing.
   private func signAll(_ messages: [Data], context: LAContext) -> [String: Any] {
     defer { context.invalidate() }
-    guard case .loaded(let loaded) = loadDeviceKey() else {
-      return Self.status("invalidated", "the device key is missing")
+    let loaded: Loaded
+    switch loadDeviceKey(context: context) {
+    case .loaded(let found): loaded = found
+    case .unavailable(let why): return Self.status("unavailable", why)
+    case .missing: return Self.status("invalidated", "the device key is missing")
+    case .invalidated(let why): return Self.status("invalidated", why)
     }
     do {
       let signatures: [Data]
@@ -233,8 +267,10 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
         let key = try SecureEnclave.P256.Signing.PrivateKey(
           dataRepresentation: blob, authenticationContext: context)
         signatures = try messages.map { try key.signature(for: $0).derRepresentation }
-      case .keychain(let key):
-        signatures = try messages.map { try key.signature(for: $0).derRepresentation }
+      case .keychainKey(let key, _):
+        // The SecKey was fetched with `context` (kSecUseAuthenticationContext), so a
+        // `.userPresence` key signs without a second prompt.
+        signatures = try messages.map { try KeychainKey.sign($0, with: key) }
       }
       return [
         "status": "signed",
@@ -437,5 +473,161 @@ final class Keychain {
 
   func delete(_ account: String) {
     SecItemDelete(base(account) as CFDictionary)
+  }
+}
+
+
+/// The macOS fallback device key (security review M2): a P-256 `SecKey` generated
+/// inside the Keychain by `SecKeyCreateRandomKey`, permanent and non-extractable, so
+/// its private bytes never reach this process and cannot be exported.
+///
+/// - Entitled build: data-protection Keychain, access control
+///   `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` + `.userPresence`. Every use needs
+///   Touch ID or the login password, enforced by the Keychain; the evaluated `LAContext`
+///   (kSecUseAuthenticationContext) covers all signatures of one call.
+/// - Ad-hoc build: the data-protection Keychain fails with errSecMissingEntitlement
+///   (-34018) and the file-based Keychain has no `SecAccessControl` (TN3137), so the key
+///   goes to the login Keychain with `kSecAttrIsExtractable = false`. Its default ACL
+///   lets only this app's code signature use it without a prompt; another process needs
+///   the user to approve it in a Keychain prompt, and even then it can only sign, never
+///   copy the key. The user-presence gate is the app's own LocalAuthentication prompt.
+enum KeychainKey {
+  private static let tag = Data("dev.synk.platform-keys.device-key".utf8)
+  private static let label = "Synk device key"
+
+  struct Made {
+    let publicKey: Data
+    let dataProtection: Bool
+  }
+
+  struct Found {
+    let key: SecKey
+    let publicKey: Data
+  }
+
+  /// Creates the key, data-protection Keychain first. Throws on any other failure.
+  static func create() throws -> Made {
+    delete()
+    do {
+      return try create(dataProtection: true)
+    } catch let error as KeychainError where error.status == errSecMissingEntitlement {
+      return try create(dataProtection: false)
+    }
+  }
+
+  private static func create(dataProtection: Bool) throws -> Made {
+    var priv: [String: Any] = [
+      kSecAttrIsPermanent as String: true,
+      kSecAttrApplicationTag as String: tag,
+      kSecAttrLabel as String: label,
+      kSecAttrIsExtractable as String: false,
+    ]
+    var attrs: [String: Any] = [
+      kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+      kSecAttrKeySizeInBits as String: 256,
+      // Must be top level as well: the file-based Keychain ignores it inside
+      // kSecPrivateKeyAttrs (checked: the key then exported its 97 raw bytes).
+      kSecAttrIsExtractable as String: false,
+    ]
+    if dataProtection {
+      var cfError: Unmanaged<CFError>?
+      guard
+        let access = SecAccessControlCreateWithFlags(
+          nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .userPresence, &cfError)
+      else {
+        let code = cfError.map { CFErrorGetCode($0.takeRetainedValue()) } ?? -1
+        throw KeychainError(status: OSStatus(truncatingIfNeeded: code))
+      }
+      priv[kSecAttrAccessControl as String] = access
+      attrs[kSecUseDataProtectionKeychain as String] = true
+    }
+    attrs[kSecPrivateKeyAttrs as String] = priv
+    var cfError: Unmanaged<CFError>?
+    guard let key = SecKeyCreateRandomKey(attrs as CFDictionary, &cfError) else {
+      let code = cfError.map { CFErrorGetCode($0.takeRetainedValue()) } ?? -1
+      throw KeychainError(status: OSStatus(truncatingIfNeeded: code))
+    }
+    guard let pub = publicKey(of: key) else {
+      delete()
+      throw KeychainError(status: errSecInternalError)
+    }
+    return Made(publicKey: pub, dataProtection: dataProtection)
+  }
+
+  /// The stored key, nil if absent. Without `context` no prompt can appear: the lookup
+  /// uses a non-interactive context.
+  static func load(dataProtection: Bool, context: LAContext?) -> Result<Found?, KeychainError> {
+    var q: [String: Any] = [
+      kSecClass as String: kSecClassKey,
+      kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
+      kSecAttrApplicationTag as String: tag,
+      kSecReturnRef as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    if dataProtection {
+      q[kSecUseDataProtectionKeychain as String] = true
+      let ctx = context ?? {
+        let quiet = LAContext()
+        quiet.interactionNotAllowed = true
+        return quiet
+      }()
+      q[kSecUseAuthenticationContext as String] = ctx
+    }
+    var out: CFTypeRef?
+    let status = SecItemCopyMatching(q as CFDictionary, &out)
+    switch status {
+    case errSecSuccess:
+      guard let out, CFGetTypeID(out) == SecKeyGetTypeID() else {
+        return .failure(KeychainError(status: errSecInternalError))
+      }
+      let key = out as! SecKey  // checked by type id above
+      guard let pub = publicKey(of: key) else {
+        return .failure(KeychainError(status: errSecInternalError))
+      }
+      return .success(Found(key: key, publicKey: pub))
+    case errSecItemNotFound:
+      return .success(nil)
+    default:
+      return .failure(KeychainError(status: status))
+    }
+  }
+
+  /// ECDSA P-256 over SHA-256, DER (same encoding as CryptoKit `derRepresentation`).
+  static func sign(_ message: Data, with key: SecKey) throws -> Data {
+    var cfError: Unmanaged<CFError>?
+    guard
+      let sig = SecKeyCreateSignature(
+        key, .ecdsaSignatureMessageX962SHA256, message as CFData, &cfError)
+    else {
+      if let error = cfError?.takeRetainedValue() {
+        let ns = error as Error as NSError
+        if ns.domain == LAError.errorDomain, let code = LAError.Code(rawValue: ns.code) {
+          throw LAError(code)
+        }
+        throw ns
+      }
+      throw KeychainError(status: errSecInternalError)
+    }
+    return sig as Data
+  }
+
+  /// Removes the key from both Keychains (no prompt; deletion needs no user presence).
+  static func delete() {
+    for dataProtection in [true, false] {
+      var q: [String: Any] = [
+        kSecClass as String: kSecClassKey,
+        kSecAttrApplicationTag as String: tag,
+      ]
+      if dataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+      SecItemDelete(q as CFDictionary)
+    }
+  }
+
+  /// X9.63 uncompressed public key (65 bytes), as the Secure Enclave path returns.
+  private static func publicKey(of key: SecKey) -> Data? {
+    guard let pub = SecKeyCopyPublicKey(key),
+      let raw = SecKeyCopyExternalRepresentation(pub, nil)
+    else { return nil }
+    return raw as Data
   }
 }

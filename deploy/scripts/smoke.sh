@@ -97,7 +97,12 @@ step "events WebSocket (bob) + presence (alice online through the proxy's relay)
 cli events --server "$API" --keys "$WORK/bob" --count 2 >"$WORK/events.txt" 2>&1 &
 EV=$!
 sleep 2
-cli presence publish --server "$API" --keys "$WORK/alice" --relay "$ONLINE_RELAY" \
+# A release-built synk-cli accepts a plain http:// relay off loopback only with
+# --allow-plain-http (security review L4); only the local overlay's relay is one.
+PLAIN=""
+case "$ONLINE_RELAY" in http://*) PLAIN="--allow-plain-http" ;; esac
+# shellcheck disable=SC2086 # $PLAIN is empty or one flag
+cli presence publish --server "$API" --keys "$WORK/alice" --relay "$ONLINE_RELAY" $PLAIN \
   --seconds 12 >"$WORK/online.txt" 2>&1 &
 ON=$!
 sleep 8
@@ -123,7 +128,9 @@ cli hold get-header --server "$API" --keys "$WORK/bob" "$HOLD" "$WORK/header.out
 cli hold get-chunk --server "$API" --keys "$WORK/bob" "$HOLD" 0 "$WORK/seg0.out"
 cmp "$WORK/header.bin" "$WORK/header.out" || fail "header differs"
 cmp "$WORK/seg0.bin" "$WORK/seg0.out" || fail "segment differs"
-cli hold delivered --server "$API" --keys "$WORK/bob" "$HOLD"
+# The receipt is opaque to the server (the engine signs a real one); any bytes do here.
+head -c 128 /dev/urandom >"$WORK/receipt.bin"
+cli hold delivered --server "$API" --keys "$WORK/bob" "$HOLD" "$WORK/receipt.bin"
 cli hold status --server "$API" --keys "$WORK/alice" "$HOLD" | tee "$WORK/status.txt"
 grep -qi 'state delivered' "$WORK/status.txt" || fail "hold not delivered"
 

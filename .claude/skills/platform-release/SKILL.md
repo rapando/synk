@@ -44,7 +44,7 @@ macOS arm64 and Android only, installed directly on the owner's devices. There a
 - Android: release builds signed with the upload key; app bundle for Play, universal APK for direct testing.
 - iOS: automatic signing for development; distribution via TestFlight.
 - macOS: Developer ID signed, hardened runtime, notarised, stapled; the Rust library is signed as part of the bundle. (Mac App Store vs direct download is an open product question; it changes sandbox entitlements.)
-- Version = `major.minor.patch+build`, one source of truth in `pubspec.yaml`; the engine reports its own protocol version separately.
+- Version = `major.minor.patch+build`. One source of truth: `.release-please-manifest.json`, set by release-please from Conventional Commits and copied into `app/pubspec.yaml` and the root `Cargo.toml`; CI passes `--build-name`/`--build-number` (see `docs/RELEASING.md`). The engine reports its own protocol version separately.
 
 ## Release checklist
 

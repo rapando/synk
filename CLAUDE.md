@@ -19,4 +19,5 @@ Rust engine (iroh/QUIC) + Rust server + Flutter app (macOS arm64, Android). Peer
 - The UI holds no transfer logic and uses only theme tokens and the wording in the synk-ui skill (Direct, Relayed, Held, Paused, Delivered, Saved, Expired).
 - `designs/` is Stitch reference only; SPEC §7 and the synk-ui skill override it.
 - Speed or resume claims need numbers from the network-testing profiles.
+- Commit messages follow Conventional Commits (`feat:`, `fix:`, `feat!:` …); they drive the semver version and changelog via release-please (`docs/RELEASING.md`).
 - Update `filemap.md` when adding or moving files. Never push, deploy, or upload builds unless asked.

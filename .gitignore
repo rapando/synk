@@ -6,6 +6,8 @@ target/
 !.env.example
 *.jks
 *.keystore
+# Android release signing (docs/RELEASING.md); never commit.
+key.properties
 *.p12
 *.mobileprovision
 app/build/
@@ -40,3 +42,4 @@ __pycache__/
 /deploy/secrets/
 *service-account*.json
 app/android/app/google-services.json
+app/android/build/

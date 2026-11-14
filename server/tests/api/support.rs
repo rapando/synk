@@ -241,10 +241,10 @@ impl synk_server::holds::HoldNotifier for RecordingNotifier {
             bus.hold_ready(receiver, hold);
         }
     }
-    fn hold_delivered(&self, sender: i64, id: synk_proto::ids::HoldId) {
+    fn hold_delivered(&self, sender: i64, id: synk_proto::ids::HoldId, receipt: &[u8]) {
         self.push((sender, "delivered", id));
         if let Some(bus) = self.forward.get() {
-            bus.hold_delivered(sender, id);
+            bus.hold_delivered(sender, id, receipt);
         }
     }
     fn hold_expired(&self, sender: i64, id: synk_proto::ids::HoldId) {

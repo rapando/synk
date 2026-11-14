@@ -32,6 +32,49 @@ async fn rotation_replaces_the_login_key() {
         .ok::<ChallengeResponse>();
 }
 
+/// Security review L5: a rotation ends every other session of the device (one an
+/// attacker opened with a stolen key store, here a second login), and their event
+/// connections; the session that proved the rotation stays.
+#[tokio::test]
+async fn rotation_revokes_the_devices_other_sessions() {
+    use synk_proto::api::{ContactList, event_close};
+
+    use crate::live::EventClient;
+
+    let srv = server!();
+    let mut dev = TestDevice::new();
+    let s = dev.register_ok(&srv, "revoker").await;
+    let stolen: SessionResponse = dev.duplicate().login(&srv).await.ok();
+    let (mut stolen_events, _) = EventClient::connect_ok(&srv, &stolen.session).await;
+    srv.get(paths::CONTACTS, &stolen.session)
+        .await
+        .ok::<ContactList>();
+
+    dev.new_transport_key();
+    let r = dev.rotate(&srv, &s.session, dev.cert(2)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+
+    // The other session is gone, for requests and for its event stream.
+    srv.get(paths::CONTACTS, &stolen.session)
+        .await
+        .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+    assert_eq!(
+        stolen_events.closed().await,
+        Some(event_close::SESSION_ENDED)
+    );
+    assert!(
+        EventClient::connect(&srv, Some(&stolen.session))
+            .await
+            .is_err()
+    );
+    // The caller's session goes on; the new key logs in.
+    srv.get(paths::CONTACTS, &s.session)
+        .await
+        .ok::<ContactList>();
+    let login: SessionResponse = dev.login(&srv).await.ok();
+    assert_eq!(login.cert.generation, 2);
+}
+
 #[tokio::test]
 async fn rotation_needs_generation_plus_one() {
     let srv = server!();

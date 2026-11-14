@@ -70,11 +70,11 @@ pub fn sanitize(offered: &str) -> String {
         .collect();
     // No hidden files, no "." or "..", no trailing dots or spaces (refused by FAT and
     // Windows, and used for spoofing).
+    // Dots and whitespace are trimmed together, so whitespace between leading dots
+    // (`". .bashrc"`) cannot leave a dot in front once the whitespace is gone.
     let trimmed = replaced
-        .trim()
-        .trim_start_matches('.')
-        .trim_end_matches(['.', ' '])
-        .trim();
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     let mut name = truncate(trimmed, MAX_NAME_BYTES);
     if name.is_empty() {
         name = FALLBACK_NAME.to_string();
@@ -146,6 +146,32 @@ mod tests {
         assert_eq!(sanitize("x:y*z?.txt"), "x_y_z_.txt");
         assert_eq!(sanitize("name. . "), "name");
         assert_eq!(sanitize("  spaced.txt  "), "spaced.txt");
+    }
+
+    #[test]
+    fn whitespace_between_leading_dots_leaves_no_hidden_name() {
+        // Security review L1: dots separated by whitespace survived the old trim.
+        assert_eq!(sanitize(". .bashrc"), "bashrc");
+        assert_eq!(sanitize(". . .ssh"), "ssh");
+        assert_eq!(sanitize(" . .profile"), "profile");
+        assert_eq!(sanitize(".\u{2003}.\u{3000}.x"), "x");
+        assert_eq!(sanitize("\u{00A0}.hidden"), "hidden");
+        assert_eq!(sanitize(". . ."), "file");
+        assert_eq!(sanitize(" .\u{2003}. "), "file");
+        assert_eq!(sanitize("name.\u{3000}."), "name");
+        for offered in [
+            ". .bashrc",
+            ". . .ssh",
+            "\t.x",
+            "\u{3000}.x",
+            ". \u{202E}.x",
+            " ",
+        ] {
+            let s = sanitize(offered);
+            assert!(!s.is_empty(), "{offered:?}");
+            assert!(!s.starts_with('.'), "{offered:?} -> {s:?}");
+            assert!(!s.starts_with(char::is_whitespace), "{offered:?} -> {s:?}");
+        }
     }
 
     #[test]

@@ -11,6 +11,9 @@
 //!    nonce [`leaf_nonce`]`(leaf_index)`, AAD [`leaf_aad`]. Leaves are never compressed.
 //! 4. The sender signs [`header_signing_bytes`] with its transport key, so the server
 //!    cannot substitute a header, and the receiver knows who sent it.
+//! 5. After saving the file, the receiver signs [`receipt_signing_bytes`] with its
+//!    transport key ([`HoldReceipt`]); the server only relays it, and the sender marks
+//!    the file Delivered only if it verifies (security review M1).
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +36,13 @@ pub const HOLD_HEADER_AAD: &[u8] = b"synk/hold/v1/header";
 pub const HOLD_LEAF_DOMAIN: &[u8] = b"synk/hold/v1/leaf\0";
 /// Header signature prefix.
 pub const HOLD_SIGNATURE_DOMAIN: &[u8] = b"synk/hold/v1/signature\0";
+/// Delivery receipt signature prefix.
+pub const HOLD_RECEIPT_DOMAIN: &[u8] = b"synk/hold/v1/receipt\0";
+/// Current [`HoldReceipt`] layout version.
+pub const HOLD_RECEIPT_VERSION: u16 = 1;
+/// Largest encoded [`HoldReceipt`] the server stores (one certificate and a signature
+/// are about 400 bytes).
+pub const MAX_RECEIPT_LEN: usize = 4096;
 /// The padded header plaintext is a multiple of this, hiding name and note lengths.
 pub const HEADER_PAD_BLOCK: usize = 4096;
 /// Largest sealed header the server accepts (manifest of a 5 GB file is ~600 KiB).
@@ -125,6 +135,43 @@ pub fn header_signing_bytes(
     out
 }
 
+/// Bytes the receiver's transport key signs when it confirms a held file:
+/// `HOLD_RECEIPT_DOMAIN || hold_id (16) || transfer_id (16) || file_index u32 BE || root (32)`.
+///
+/// `transfer_id`, `file_index`, and `root` are inside the sealed header, so only the
+/// receiver that opened it (and the sender) know them: the server cannot make a receipt
+/// for a hold the receiver never opened, nor move one to another hold or file.
+pub fn receipt_signing_bytes(
+    hold_id: &HoldId,
+    transfer_id: &TransferId,
+    file_index: u32,
+    root: &Hash,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(HOLD_RECEIPT_DOMAIN.len() + 16 + 16 + 4 + 32);
+    out.extend_from_slice(HOLD_RECEIPT_DOMAIN);
+    out.extend_from_slice(hold_id.as_bytes());
+    out.extend_from_slice(transfer_id.as_bytes());
+    out.extend_from_slice(&file_index.to_be_bytes());
+    out.extend_from_slice(root.as_bytes());
+    out
+}
+
+/// The receiver's signed confirmation that it verified and saved a held file (PROTOCOL
+/// §7.3 "Delivered"). Sent CBOR-encoded in `POST /v1/holds/{id}/delivered`; the server
+/// stores it opaque on the hold's tombstone and returns it with the `delivered` status
+/// and in `HoldDelivered`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldReceipt {
+    /// Layout version ([`HOLD_RECEIPT_VERSION`]).
+    pub version: u16,
+    /// The receiver's certificate whose transport key made `signature`. The sender
+    /// accepts it only under the receiver's pinned device key, at a generation not
+    /// below the newest it knows.
+    pub cert: crate::identity::DeviceCert,
+    /// Ed25519 signature over [`receipt_signing_bytes`].
+    pub signature: Ed25519Signature,
+}
+
 /// Padding error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("bad header padding")]
@@ -167,6 +214,47 @@ mod tests {
         assert_eq!(info.len(), HOLD_INFO_DOMAIN.len() + 16 + 65 + 65);
         assert_ne!(info, hpke_info(&HoldId([8; 16]), &a, &b));
         assert_ne!(info, hpke_info(&HoldId([7; 16]), &b, &a));
+    }
+
+    #[test]
+    fn receipt_bytes_have_a_fixed_layout_and_bind_every_field() {
+        let (h, t, root) = (HoldId([1; 16]), TransferId([2; 16]), Hash([3; 32]));
+        let b = receipt_signing_bytes(&h, &t, 7, &root);
+        assert!(b.starts_with(HOLD_RECEIPT_DOMAIN));
+        assert_eq!(b.len(), HOLD_RECEIPT_DOMAIN.len() + 16 + 16 + 4 + 32);
+        let at = HOLD_RECEIPT_DOMAIN.len();
+        assert_eq!(&b[at..at + 16], h.as_bytes());
+        assert_eq!(&b[at + 16..at + 32], t.as_bytes());
+        assert_eq!(&b[at + 32..at + 36], &7u32.to_be_bytes());
+        assert_eq!(&b[at + 36..], root.as_bytes());
+        assert_ne!(b, receipt_signing_bytes(&HoldId([9; 16]), &t, 7, &root));
+        assert_ne!(b, receipt_signing_bytes(&h, &TransferId([9; 16]), 7, &root));
+        assert_ne!(b, receipt_signing_bytes(&h, &t, 8, &root));
+        assert_ne!(b, receipt_signing_bytes(&h, &t, 7, &Hash([9; 32])));
+        // Its own domain: never a header signature's bytes.
+        assert_ne!(HOLD_RECEIPT_DOMAIN, HOLD_SIGNATURE_DOMAIN);
+    }
+
+    #[test]
+    fn receipt_round_trips_through_cbor_within_its_bound() {
+        use crate::identity::{DEVICE_CERT_VERSION, DeviceCert, EcdsaSignature, HoldKey};
+        let receipt = HoldReceipt {
+            version: HOLD_RECEIPT_VERSION,
+            cert: DeviceCert {
+                version: DEVICE_CERT_VERSION,
+                device_key: DeviceKey([4; 65]),
+                transport_key: TransportKey([5; 32]),
+                hold_key: HoldKey([6; 32]),
+                generation: 3,
+                issued_at: 1_763_000_000,
+                signature: EcdsaSignature::from_der(vec![7; 72]).expect("der"),
+            },
+            signature: Ed25519Signature([8; 64]),
+        };
+        let bytes = crate::codec::to_cbor(&receipt).expect("encodes");
+        assert!(bytes.len() <= MAX_RECEIPT_LEN, "{}", bytes.len());
+        let back: HoldReceipt = crate::codec::from_cbor(&bytes).expect("decodes");
+        assert_eq!(back, receipt);
     }
 
     #[test]

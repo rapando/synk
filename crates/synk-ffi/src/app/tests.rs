@@ -109,6 +109,27 @@ fn a_second_init_reattaches_and_a_different_config_is_refused() {
 }
 
 #[test]
+fn plain_http_urls_outside_loopback_are_refused_before_start() {
+    runtime().block_on(async {
+        let dir = temp_dir();
+        let mut cfg = config(&dir);
+        cfg.server_url = "http://api.example.com".into();
+        let e = init(cfg.clone(), KeyMode::Software)
+            .await
+            .expect_err("public http server");
+        assert_eq!(e.code, C::InvalidArgument);
+        cfg.server_url = "https://api.example.com".into();
+        cfg.relay_url = Some("http://relay.example.com".into());
+        let e = init(cfg, KeyMode::Software)
+            .await
+            .expect_err("public http relay");
+        assert_eq!(e.code, C::InvalidArgument);
+        // Nothing was created for a refused config.
+        assert!(!dir.join("data").exists());
+    });
+}
+
+#[test]
 fn history_on_disk_is_shown_and_deleted() {
     runtime().block_on(async {
         let dir = temp_dir();

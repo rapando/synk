@@ -20,11 +20,11 @@ use serde::de::DeserializeOwned;
 use synk_proto::PROTOCOL_VERSION;
 use synk_proto::api::{
     AcceptInviteResponse, AddContactRequest, AddContactResponse, ApiError, ApiErrorCode,
-    ChallengeResponse, ContactList, CreateHoldRequest, CreateInviteResponse, HoldList, HoldStatus,
-    InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest, LoginRequest,
-    OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse, PublishPresenceRequest,
-    PushTokenRequest, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
-    RotateCertRequest, ServerEvent, SessionResponse, paths,
+    ChallengeResponse, ContactList, CreateHoldRequest, CreateInviteResponse, HoldDeliveredRequest,
+    HoldList, HoldStatus, InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest,
+    LoginRequest, OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse,
+    PublishPresenceRequest, PushTokenRequest, RegisterChallengeRequest, RegisterRequest,
+    RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse, paths,
 };
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::{HoldId, InviteId, InviteToken, SessionToken};
@@ -238,20 +238,138 @@ fn tls_config(roots: &TlsRoots) -> Result<rustls::ClientConfig, ApiCallError> {
     Ok(config)
 }
 
+/// Which URL [`check_url`] is looking at (for the error text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlKind {
+    /// The API server (`SYNK_SERVER_URL`).
+    Server,
+    /// The iroh relay (`SYNK_RELAY_URL`).
+    Relay,
+}
+
+/// Whether a plain `http://` URL to `host` may be used (security review L4).
+///
+/// - Every build: loopback only (`localhost`, `127.0.0.0/8`, `::1`). Nothing leaves the
+///   device, so nothing travels in cleartext (local servers in tests and benchmarks).
+/// - Debug builds also: private-network IP literals (`10.0.0.0/8`, which holds the
+///   Android emulator's `10.0.2.2`; `172.16.0.0/12`; `192.168.0.0/16`; `169.254.0.0/16`;
+///   `fc00::/7`; `fe80::/10`) and single-label host names (Docker service names such as
+///   `synk-server`). A development server on the LAN or in a container.
+///
+/// Anything else (a public address or a dotted host name) needs `https://`: reqwest does
+/// not honour Android's cleartext policy, and session, invite, and push tokens would
+/// otherwise cross the network in cleartext.
+pub fn plain_http_allowed(url: &reqwest::Url, debug_build: bool) -> bool {
+    use std::net::IpAddr;
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(ip) = bare.parse::<IpAddr>() else {
+        let d = host.trim_end_matches('.').to_ascii_lowercase();
+        if d == "localhost" || d.ends_with(".localhost") {
+            return true;
+        }
+        return debug_build && !d.is_empty() && !d.contains('.');
+    };
+    if ip.is_loopback() {
+        return true;
+    }
+    if !debug_build {
+        return false;
+    }
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Checks a server or relay URL before it is used: `https://` always; `http://` only
+/// where [`plain_http_allowed`] says so for this build (`cfg!(debug_assertions)`).
+pub fn check_url(url: &str, kind: UrlKind) -> Result<(), ApiCallError> {
+    check_url_for_build(url, kind, cfg!(debug_assertions))
+}
+
+/// [`check_url`], or with `allow_plain_http` any `http://` URL with a host. The opt-in
+/// is for operator and test tools only (`synk-cli --allow-plain-http`,
+/// [`super::LinkConfig::allow_plain_http`]); the app never sets it.
+pub fn check_url_with(
+    url: &str,
+    kind: UrlKind,
+    allow_plain_http: bool,
+) -> Result<(), ApiCallError> {
+    check_url_inner(url, kind, cfg!(debug_assertions), allow_plain_http)
+}
+
+/// [`check_url`] with the build kind stated (tests cover both).
+pub fn check_url_for_build(
+    url: &str,
+    kind: UrlKind,
+    debug_build: bool,
+) -> Result<(), ApiCallError> {
+    check_url_inner(url, kind, debug_build, false)
+}
+
+fn check_url_inner(
+    url: &str,
+    kind: UrlKind,
+    debug_build: bool,
+    allow_plain_http: bool,
+) -> Result<(), ApiCallError> {
+    let what = match kind {
+        UrlKind::Server => "server",
+        UrlKind::Relay => "relay",
+    };
+    let parsed = reqwest::Url::parse(url.trim())
+        .map_err(|_| ApiCallError::Protocol(format!("the {what} URL is not a valid URL")))?;
+    match parsed.scheme() {
+        "https" if parsed.host().is_some() => Ok(()),
+        "http" if allow_plain_http && parsed.host().is_some() => Ok(()),
+        "http" if plain_http_allowed(&parsed, debug_build) => Ok(()),
+        "http" => Err(ApiCallError::Protocol(format!(
+            "the {what} URL must use https:// (plain http:// is allowed only for {})",
+            if debug_build {
+                "loopback and private-network hosts in debug builds"
+            } else {
+                "loopback hosts in release builds"
+            }
+        ))),
+        _ => Err(ApiCallError::Protocol(format!(
+            "the {what} URL must start with https://"
+        ))),
+    }
+}
+
 /// `{name}` in `template` replaced by `value`.
 fn fill(template: &str, name: &str, value: &str) -> String {
     template.replace(&format!("{{{name}}}"), value)
 }
 
 impl ServerClient {
-    /// A client for `base` (`http://` or `https://`, no trailing path).
+    /// A client for `base` (`https://`, or `http://` where [`check_url`] allows it; no
+    /// trailing path).
     pub fn new(base: &str, roots: &TlsRoots, retry: RetryPolicy) -> Result<Self, ApiCallError> {
+        Self::with_plain_http(base, roots, retry, false)
+    }
+
+    /// [`ServerClient::new`]; with `allow_plain_http` an `http://` base to any host is
+    /// accepted ([`check_url_with`]: operator and test tools only, never the app).
+    pub fn with_plain_http(
+        base: &str,
+        roots: &TlsRoots,
+        retry: RetryPolicy,
+        allow_plain_http: bool,
+    ) -> Result<Self, ApiCallError> {
         let base = base.trim().trim_end_matches('/').to_owned();
         if !(base.starts_with("https://") || base.starts_with("http://")) {
             return Err(ApiCallError::Protocol(
                 "the server URL must start with http:// or https://".into(),
             ));
         }
+        check_url_with(&base, UrlKind::Server, allow_plain_http)?;
         let tls = Arc::new(tls_config(roots)?);
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured((*tls).clone())
@@ -657,15 +775,17 @@ impl ServerClient {
             .await
     }
 
-    /// `POST /v1/holds/{hold_id}/delivered` → 204 (a repeat is a no-op).
+    /// `POST /v1/holds/{hold_id}/delivered` with the receiver's signed receipt → 204 (a
+    /// repeat is a no-op).
     pub async fn hold_delivered(
         &self,
         session: &SessionToken,
         id: &HoldId,
+        req: &HoldDeliveredRequest,
     ) -> Result<(), ApiCallError> {
         let path = fill(paths::HOLD_DELIVERED, "hold_id", &id.to_base64());
         let m = reqwest::Method::POST;
-        self.no_content::<()>(m, &path, None, Some(session), Repeat::Safe)
+        self.no_content(m, &path, Some(req), Some(session), Repeat::Safe)
             .await
     }
 
@@ -989,6 +1109,96 @@ mod tests {
         assert!(ServerClient::new("ftp://x", &TlsRoots::Embedded, p).is_err());
         assert!(ServerClient::new("https://api.example/", &TlsRoots::Embedded, p).is_ok());
         assert!(ServerClient::new("http://127.0.0.1:1", &TlsRoots::Custom(vec![]), p).is_ok());
+    }
+
+    #[test]
+    fn plain_http_is_refused_outside_loopback_in_release_builds() {
+        use UrlKind::{Relay, Server};
+        let release = |u: &str| check_url_for_build(u, Server, false).is_ok();
+        let debug = |u: &str| check_url_for_build(u, Relay, true).is_ok();
+        // https: always.
+        for u in [
+            "https://api.example.com",
+            "https://10.0.0.1:8443",
+            "https://relay.x/",
+        ] {
+            assert!(release(u) && debug(u), "{u}");
+        }
+        // Loopback: every build.
+        for u in [
+            "http://127.0.0.1:8080",
+            "http://127.9.9.9",
+            "http://[::1]:3340",
+            "http://localhost:8080",
+            "http://LOCALHOST.",
+        ] {
+            assert!(release(u) && debug(u), "{u}");
+        }
+        // Private networks, the emulator's host alias, and single-label names: debug only.
+        for u in [
+            "http://10.0.2.2:8080",
+            "http://192.168.1.20:8080",
+            "http://172.16.0.5",
+            "http://169.254.1.1",
+            "http://[fd00::1]:80",
+            "http://[fe80::1]",
+            "http://synk-server:8080",
+            "http://caddy:8081",
+        ] {
+            assert!(!release(u), "release accepted {u}");
+            assert!(debug(u), "debug refused {u}");
+        }
+        // Public addresses and dotted names: never over plain http.
+        for u in [
+            "http://api.example.com",
+            "http://8.8.8.8",
+            "http://172.32.0.1",
+            "http://[2001:db8::1]",
+            "http://localhost.evil.example.com",
+            "http://127.0.0.1.nip.io",
+        ] {
+            assert!(!release(u) && !debug(u), "{u}");
+        }
+        // Not URLs, or other schemes.
+        for u in [
+            "",
+            "api.example.com",
+            "ftp://x",
+            "ws://127.0.0.1",
+            "https://",
+        ] {
+            assert!(!release(u) && !debug(u), "{u:?}");
+        }
+        // The error names the URL kind and never echoes the URL.
+        let e = check_url_for_build("http://api.example.com/x?t=secret", Server, false)
+            .expect_err("refused")
+            .to_string();
+        assert!(e.contains("server URL") && !e.contains("secret"), "{e}");
+    }
+
+    #[test]
+    fn plain_http_anywhere_only_with_the_opt_in() {
+        use UrlKind::{Relay, Server};
+        let p = RetryPolicy::default();
+        for u in [
+            "http://api.example.com",
+            "http://10.77.3.10:8080",
+            "http://8.8.8.8",
+        ] {
+            // Refused by default in release builds ...
+            assert!(check_url_for_build(u, Server, false).is_err(), "{u}");
+            assert!(check_url_for_build(u, Relay, false).is_err(), "{u}");
+            // ... accepted with the explicit opt-in.
+            assert!(check_url_with(u, Server, true).is_ok(), "{u}");
+            assert!(check_url_with(u, Relay, true).is_ok(), "{u}");
+            assert!(ServerClient::with_plain_http(u, &TlsRoots::Embedded, p, true).is_ok());
+        }
+        // A public host is refused by `new` in debug builds too.
+        assert!(ServerClient::new("http://api.example.com", &TlsRoots::Embedded, p).is_err());
+        // The opt-in is about plain http only: other schemes and host-less URLs stay out.
+        for u in ["ftp://x", "ws://127.0.0.1", "http://", "api.example.com"] {
+            assert!(check_url_with(u, Server, true).is_err(), "{u:?}");
+        }
     }
 
     #[tokio::test]

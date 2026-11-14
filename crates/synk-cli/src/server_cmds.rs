@@ -56,12 +56,17 @@ pub const USAGE: &str = "server mode (every command takes --server URL --state-d
                      https://api.<domain> server; required otherwise for send, recv,
                      presence publish)
     --relay-only     send/recv: no direct paths, everything through the relay
+    --allow-plain-http
+                     accept http:// server and relay URLs to any host (a lab or
+                     container server). Without it, plain http is refused except for
+                     loopback (release builds) or private networks (debug builds)
   debug:
   synk-cli hold create --to DEVICE_KEY --size N --header-len N
   synk-cli hold put-header|get-header HOLD_ID FILE
   synk-cli hold put-chunk HOLD_ID INDEX FILE
   synk-cli hold get-chunk HOLD_ID INDEX FILE [--range bytes=A-B]
-  synk-cli hold status|complete|delivered|cancel HOLD_ID
+  synk-cli hold status|complete|cancel HOLD_ID
+  synk-cli hold delivered HOLD_ID RECEIPT_FILE   (the receiver's signed receipt)
   synk-cli hold list sender|receiver
       (opaque bytes from and to files; encryption is the engine's job)
   synk-cli presence publish [--seconds N]   (online on the relay, address published)
@@ -104,6 +109,8 @@ struct Common {
     server: String,
     state_dir: PathBuf,
     relay: Option<String>,
+    /// `--allow-plain-http` ([`LinkConfig::allow_plain_http`]).
+    allow_plain_http: bool,
 }
 
 /// `https://api.<domain>` → `https://relay.<domain>` (the deployment's naming,
@@ -123,10 +130,12 @@ impl Common {
             (None, None) => bail!("--state-dir DIR is required"),
         };
         let relay = take(rest, "--relay")?.or_else(|| default_relay(&server));
+        let allow_plain_http = take_switch(rest, "--allow-plain-http");
         Ok(Self {
             server,
             state_dir: PathBuf::from(state),
             relay,
+            allow_plain_http,
         })
     }
 
@@ -140,6 +149,7 @@ impl Common {
         let keys = KeyStore::open(secrets, signer)?;
         let mut cfg = LinkConfig::new(self.server.clone(), self.state_dir.join("link"));
         cfg.relay_url = self.relay.clone();
+        cfg.allow_plain_http = self.allow_plain_http;
         // The CLI trusts what the operating system trusts (a local CA for the
         // deploy/ stack); the engine's default is the compiled-in roots.
         cfg.tls_roots = TlsRoots::System;
@@ -380,8 +390,12 @@ async fn hold(link: &ServerLink, sub: Option<&str>, mut rest: Vec<String>) -> Re
         }
         (Some("status"), [h]) => print_hold(&client.hold_status(&session, &id(h)?).await?),
         (Some("complete"), [h]) => print_hold(&client.complete_hold(&session, &id(h)?).await?),
-        (Some("delivered"), [h]) => {
-            client.hold_delivered(&session, &id(h)?).await?;
+        (Some("delivered"), [h, file]) => {
+            let receipt = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+            let req = synk_proto::api::HoldDeliveredRequest {
+                receipt: synk_proto::ByteBuf(receipt),
+            };
+            client.hold_delivered(&session, &id(h)?, &req).await?;
             println!("delivered");
         }
         (Some("cancel"), [h]) => {
@@ -745,6 +759,53 @@ fn take_switch(args: &mut Vec<String>, flag: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allow_plain_http_is_an_explicit_server_mode_switch() {
+        let parse = |a: &[&str]| {
+            let mut rest: Vec<String> = a.iter().map(|s| (*s).to_owned()).collect();
+            let common = Common::take(&mut rest).expect("common");
+            (common, rest)
+        };
+        let (c, rest) = parse(&[
+            "--server",
+            "http://10.77.3.10:8080",
+            "--state-dir",
+            "d",
+            "x",
+        ]);
+        assert!(!c.allow_plain_http);
+        assert_eq!(rest, ["x"]);
+        let (c, rest) = parse(&[
+            "--allow-plain-http",
+            "--server",
+            "http://10.77.3.10:8080",
+            "--state-dir",
+            "d",
+            "--relay",
+            "http://10.77.3.10:3340",
+            "x",
+        ]);
+        assert!(c.allow_plain_http);
+        assert_eq!(rest, ["x"]);
+        // Without the switch a plain-http lab server is refused (release builds) or
+        // only allowed because it is a private address (debug builds); a public host
+        // is refused in both until the operator opts in.
+        let dir = std::env::temp_dir().join(format!("synk-cli-plain-{}", std::process::id()));
+        let state = dir.to_string_lossy().into_owned();
+        let (c, _) = parse(&["--server", "http://api.example.com", "--state-dir", &state]);
+        let refused = c.open().err().map(|e| format!("{e:#}")).unwrap_or_default();
+        assert!(refused.contains("https://"), "{refused}");
+        let (c, _) = parse(&[
+            "--server",
+            "http://api.example.com",
+            "--state-dir",
+            &state,
+            "--allow-plain-http",
+        ]);
+        assert!(c.open().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn relay_defaults_from_the_api_host() {

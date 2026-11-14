@@ -53,7 +53,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 pub use client::{
     ApiCallError, EventFrame, EventStream, HoldDownload, HoldRole, RetryPolicy, ServerClient,
-    TlsRoots,
+    TlsRoots, UrlKind, check_url, check_url_with,
 };
 pub use directory::ServerDirectory;
 
@@ -92,6 +92,11 @@ pub struct LinkConfig {
     /// An unknown transport key at a connection re-reads the contact list at most this
     /// often (a contact that just rotated its keys; strangers cannot cause more).
     pub refresh_min_interval: Duration,
+    /// Accept `http://` server and relay URLs to any host (security review L4 opt-out).
+    /// Default `false`: plain http only where [`check_url`] allows it (loopback; in
+    /// debug builds also private networks). For operator and test tools only
+    /// (`synk-cli --allow-plain-http`); the app and the FFI never set it.
+    pub allow_plain_http: bool,
 }
 
 impl LinkConfig {
@@ -107,6 +112,7 @@ impl LinkConfig {
             reconnect_max: Duration::from_secs(30),
             events_idle_timeout: Duration::from_secs(75),
             refresh_min_interval: Duration::from_secs(5),
+            allow_plain_http: false,
         }
     }
 }
@@ -680,7 +686,18 @@ impl ServerLink {
     /// A link for `keys` with the settings of `cfg`. Loads the pinned contacts; does
     /// not contact the server yet.
     pub fn open(cfg: LinkConfig, keys: KeyStore) -> Result<(ServerLink, LinkEvents), LinkError> {
-        let client = ServerClient::new(&cfg.server_url, &cfg.tls_roots, cfg.http_retry)?;
+        let client = ServerClient::with_plain_http(
+            &cfg.server_url,
+            &cfg.tls_roots,
+            cfg.http_retry,
+            cfg.allow_plain_http,
+        )?;
+        if let Some(relay) = &cfg.relay_url {
+            check_url_with(relay, UrlKind::Relay, cfg.allow_plain_http)?;
+        }
+        if cfg.allow_plain_http {
+            tracing::warn!("plain http:// server and relay URLs are allowed (operator opt-in)");
+        }
         std::fs::create_dir_all(&cfg.state_dir)
             .map_err(|e| KeyStoreError::Io(format!("creating the link directory: {e}")))?;
         let path = cfg.state_dir.join("contacts.cbor");
@@ -1001,6 +1018,12 @@ impl ServerLink {
             }
         }
         tracing::info!(generation, "keys rotated");
+        // Security review L5: the server ended the device's other sessions; this one
+        // is dropped too, so the next call logs in again with the new transport key.
+        // Peer sessions end with the engine restart `KeysRotated` asks for (the
+        // endpoint's identity is the transport key).
+        // (A failure to forget it only means one more use of a still valid session.)
+        let _ = s.keys.clear_session(&token);
         s.emit(LinkEvent::KeysRotated { generation });
         Ok(cert)
     }
@@ -1197,6 +1220,35 @@ mod tests {
             assert_eq!(parse_invite(&form), Ok(token), "{form}");
         }
         assert_eq!(parse_invite("synk://i/nope"), Err(LinkError::BadInvite));
+    }
+
+    #[test]
+    fn open_refuses_plain_http_urls_unless_allowed() {
+        use crate::identity::SoftwareDeviceSigner;
+        use crate::keystore::MemorySecretStore;
+        let dir = std::env::temp_dir().join(format!(
+            "synk-link-plain-http-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        let keys = || {
+            let secrets = Arc::new(MemorySecretStore::new());
+            let signer = Arc::new(SoftwareDeviceSigner::generate().expect("signer"));
+            KeyStore::open(secrets, signer).expect("keys")
+        };
+        // A public host over plain http: refused for the server and for the relay, in
+        // every build kind, unless the operator opted in.
+        let server = LinkConfig::new("http://api.example.com", dir.join("a"));
+        assert!(!server.allow_plain_http);
+        assert!(ServerLink::open(server.clone(), keys()).is_err());
+        let mut relay = LinkConfig::new("https://api.example.com", dir.join("b"));
+        relay.relay_url = Some("http://relay.example.com".into());
+        assert!(ServerLink::open(relay.clone(), keys()).is_err());
+        for mut cfg in [server, relay] {
+            cfg.allow_plain_http = true;
+            assert!(ServerLink::open(cfg, keys()).is_ok());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

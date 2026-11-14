@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use synk_proto::ByteBuf;
 use synk_proto::api::{ApiErrorCode, CreateHoldRequest, HoldStatus};
 use synk_proto::identity::{DeviceCert, DeviceKey};
 use synk_proto::ids::HoldId;
@@ -201,11 +202,12 @@ impl HoldService for LinkHold {
         })
     }
 
-    fn delivered(&self, id: HoldId) -> HoldFuture<'_, ()> {
+    fn delivered(&self, id: HoldId, receipt: ByteBuf) -> HoldFuture<'_, ()> {
         Box::pin(async move {
             let (client, id) = (&self.0.client, &id);
+            let req = &synk_proto::api::HoldDeliveredRequest { receipt };
             self.0
-                .authed(|t| async move { client.hold_delivered(&t, id).await })
+                .authed(|t| async move { client.hold_delivered(&t, id, req).await })
                 .await
                 .map_err(from_link)
         })

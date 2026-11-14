@@ -26,8 +26,9 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 18 | Held-file wake-up | medium | 10, 17 | done |
 | 19 | Tuning on bad networks | heavy | 5, 10, 11 | done |
 | 20 | Vultr deployment | medium | 8, 9 | done |
-| 21 | Security review | heavy | 18, 20 | todo |
+| 21 | Security review | heavy | 18, 20 | done |
 | 22 | Engine server link | careful | 4, 8 | done |
+| 23 | Security fixes | careful | 21 | done |
 
 ## Briefs
 

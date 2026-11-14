@@ -20,7 +20,7 @@ use crate::state::AppState;
 ///
 /// In the server this is [`crate::events::Events`] (the state's own bus, see
 /// [`AppState::with_holds`]), which publishes `ServerEvent::HoldReady { hold }`,
-/// `ServerEvent::HoldDelivered { hold_id }`, and `ServerEvent::HoldExpired { hold_id }`
+/// `ServerEvent::HoldDelivered { hold_id, receipt }`, and `ServerEvent::HoldExpired { hold_id }`
 /// to the device's open `/v1/events` connections. `device_id` is `devices.id`. Each call happens exactly once per transition (only the
 /// request or sweeper instance whose compare-and-set made the change calls it), after
 /// the change is committed. Implementations must not block.
@@ -30,9 +30,10 @@ pub trait HoldNotifier: Send + Sync + fmt::Debug + 'static {
         let _ = (receiver_device, hold);
     }
 
-    /// The receiver confirmed delivery: tell the sender.
-    fn hold_delivered(&self, sender_device: i64, hold_id: HoldId) {
-        let _ = (sender_device, hold_id);
+    /// The receiver confirmed delivery: tell the sender, with the receiver's signed
+    /// receipt (opaque).
+    fn hold_delivered(&self, sender_device: i64, hold_id: HoldId, receipt: &[u8]) {
+        let _ = (sender_device, hold_id, receipt);
     }
 
     /// A hold expired unclaimed (24 h after completion), or its upload was dropped after

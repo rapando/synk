@@ -1,0 +1,49 @@
+name: Update goldens
+
+# Goldens are generated on CI's macOS image and compared exactly there. Run this
+# workflow, download the `goldens` artifact, copy it into app/, and commit.
+# See docs/RELEASING.md ("Refreshing goldens").
+# Manual runs need this file on the default branch; until then (and from any
+# branch), pushing a branch named goldens/<anything> runs it too.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['goldens/**']
+
+env:
+  FLUTTER_VERSION: "3.50.0"
+
+jobs:
+  goldens:
+    name: Regenerate Flutter goldens (macOS)
+    # Must match the golden job in ci.yml.
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Fetch Dart packages
+        working-directory: app
+        run: flutter pub get
+      - name: flutter test (update goldens)
+        working-directory: app
+        run: flutter test --tags golden --update-goldens
+      # Stage every goldens/ directory under app/test/ with its path relative to
+      # app/, so the artifact unpacks straight into app/.
+      - name: Stage goldens
+        run: |
+          mkdir -p "$RUNNER_TEMP/goldens"
+          cd app
+          find test -type d -name goldens -print0 \
+            | xargs -0 -I{} rsync -a --relative {}/ "$RUNNER_TEMP/goldens/"
+          find "$RUNNER_TEMP/goldens" -name '*.png' | wc -l
+      - name: Upload goldens
+        uses: actions/upload-artifact@v4
+        with:
+          name: goldens
+          path: ${{ runner.temp }}/goldens/
+          if-no-files-found: error

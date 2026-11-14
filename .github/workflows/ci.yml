@@ -19,7 +19,15 @@ jobs:
   rust:
     name: Rust fmt, clippy, test
     runs-on: ubuntu-latest
+    env:
+      # No incremental artifacts: keeps target/ (and the rust-cache save) small.
+      CARGO_INCREMENTAL: "0"
     steps:
+      # The runner ran out of disk while rust-cache saved target/.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android
+          df -h /
       - uses: actions/checkout@v4
       # rustup reads rust-toolchain.toml and installs the pinned toolchain.
       - run: rustup show active-toolchain || rustup toolchain install
@@ -59,6 +67,37 @@ jobs:
       - name: flutter analyze
         working-directory: app
         run: flutter analyze
-      - name: flutter test
+      # Goldens are made on macOS and text rasterises differently on Linux: they
+      # run in the macOS job below.
+      - name: flutter test (no goldens)
         working-directory: app
-        run: flutter test
+        run: flutter test --exclude-tags golden
+
+  goldens:
+    name: Flutter goldens (macOS)
+    # Same image as the macOS app build (build.yml). This image is the source of
+    # truth for goldens and they are compared exactly; regenerate them with the
+    # update-goldens workflow (docs/RELEASING.md, "Refreshing goldens").
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Fetch Dart packages
+        working-directory: app
+        run: flutter pub get
+      - name: flutter test (goldens)
+        working-directory: app
+        run: flutter test --tags golden
+      - name: Golden failure images
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: app/test/**/failures/
+          retention-days: 7
+          if-no-files-found: ignore

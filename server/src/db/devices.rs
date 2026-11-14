@@ -158,8 +158,11 @@ pub async fn touch_login(
 /// Outcome of [`rotate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RotateOutcome {
-    /// Stored.
-    Done,
+    /// Stored; this many other sessions of the device were deleted.
+    Done {
+        /// Sessions deleted (every one but the caller's).
+        sessions_revoked: u64,
+    },
     /// The stored generation is not `new.generation - 1` (or the device is released).
     StaleGeneration,
     /// The new transport key belongs to another active device.
@@ -168,7 +171,18 @@ pub enum RotateOutcome {
 
 /// Replaces the certificate of device `id` if its stored generation is exactly
 /// `new.generation - 1` (compare-and-set, so concurrent rotations cannot both win).
-pub async fn rotate(db: &PgPool, id: i64, new: &DeviceCert) -> Result<RotateOutcome, ApiErr> {
+///
+/// In the same transaction every other session of the device is deleted (security
+/// review L5): a rotation is the remedy for a stolen key store, so a session opened
+/// with the old keys must not outlive it. Only `keep_session` (the hash of the session
+/// that proved the rotation with the device key) stays.
+pub async fn rotate(
+    db: &PgPool,
+    id: i64,
+    new: &DeviceCert,
+    keep_session: &[u8; 32],
+) -> Result<RotateOutcome, ApiErr> {
+    let mut tx = db.begin().await?;
     let r = sqlx::query(
         "UPDATE devices
          SET transport_key = $2, hold_key = $3, cert = $4, cert_generation = $5
@@ -179,16 +193,28 @@ pub async fn rotate(db: &PgPool, id: i64, new: &DeviceCert) -> Result<RotateOutc
     .bind(new.hold_key.as_bytes().as_slice())
     .bind(encode_cert(new)?)
     .bind(i64::from(new.generation))
-    .execute(db)
+    .execute(&mut *tx)
     .await;
     match r {
-        Ok(done) if done.rows_affected() == 1 => Ok(RotateOutcome::Done),
-        Ok(_) => Ok(RotateOutcome::StaleGeneration),
-        Err(e) => match unique_violation(&e).as_deref().and_then(Taken::from_index) {
-            Some(t) => Ok(RotateOutcome::Taken(t)),
-            None => Err(e.into()),
-        },
+        Ok(done) if done.rows_affected() == 1 => {}
+        Ok(_) => return Ok(RotateOutcome::StaleGeneration),
+        Err(e) => {
+            return match unique_violation(&e).as_deref().and_then(Taken::from_index) {
+                Some(t) => Ok(RotateOutcome::Taken(t)),
+                None => Err(e.into()),
+            };
+        }
     }
+    let revoked = sqlx::query("DELETE FROM sessions WHERE device_id = $1 AND token_hash <> $2")
+        .bind(id)
+        .bind(keep_session.as_slice())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok(RotateOutcome::Done {
+        sessions_revoked: revoked,
+    })
 }
 
 /// A device released by [`release_inactive`].

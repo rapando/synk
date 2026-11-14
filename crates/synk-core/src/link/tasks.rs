@@ -272,6 +272,9 @@ async fn on_event(s: &Arc<Shared>, ev: ServerEvent) {
             if let Ok(true) = s.update_pins(|st| st.update_cert(&cert)).await {
                 s.emit(LinkEvent::ContactsChanged);
                 if let Some(engine) = s.engine() {
+                    // A session still on the old transport key ends (security review
+                    // L5); the peer is dialled again and must show the new certificate.
+                    engine.peer_cert_rotated(&cert);
                     engine.retry_peer(&cert.device_key);
                 }
             }

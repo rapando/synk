@@ -55,6 +55,14 @@ pub trait ContactPolicy: Send + Sync + fmt::Debug {
         PeerStatus::Contact
     }
 
+    /// The generation of the newest certificate this policy accepted for `device` (from
+    /// the server or an earlier `Hello`), if it keeps certificates. `Hello` refuses a
+    /// certificate older than this or than the generation the engine stored itself,
+    /// whichever is higher (security review L2).
+    fn highest_generation(&self, _device: &DeviceKey) -> Option<u32> {
+        None
+    }
+
     /// A contact's certificate passed every `Hello` check (PROTOCOL §4.2: valid under the
     /// pinned key, for the connection's transport key, generation not rolled back). A
     /// newer certificate learned this way may be kept.

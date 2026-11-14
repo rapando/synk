@@ -1119,6 +1119,7 @@ impl Task<'_> {
             .filter(|(_, f)| {
                 !f.delivered
                     && f.failed.is_none()
+                    && !f.unconfirmed
                     && !f.hold.as_ref().is_some_and(HoldUpload::ready)
             })
             .map(|(i, f)| UploadJob {
@@ -1209,7 +1210,9 @@ impl Task<'_> {
             for id in ids {
                 let outcome = match rt.service.status(id).await {
                     Ok(st) => match st.state {
-                        synk_proto::api::HoldState::Delivered => Some(HoldOutcome::Delivered),
+                        synk_proto::api::HoldState::Delivered => {
+                            Some(HoldOutcome::Delivered(st.receipt))
+                        }
                         synk_proto::api::HoldState::Expired => Some(HoldOutcome::Expired),
                         synk_proto::api::HoldState::Cancelled => Some(HoldOutcome::Gone),
                         _ => None,
@@ -1248,6 +1251,35 @@ impl Task<'_> {
             .filter(|h| h.hold_id == hold_id)
     }
 
+    /// Whether `receipt` is the receiver's signed confirmation of file `i` from hold
+    /// `hold_id`: under the pinned device key of the receiver, with a certificate at
+    /// least as new as the newest known, for exactly this transfer, file, and root.
+    fn receipt_verifies(&self, i: usize, hold_id: &HoldId, receipt: Option<&ByteBuf>) -> bool {
+        let Some(entry) = self.record.offer.files.get(i) else {
+            return false;
+        };
+        let min_generation = self
+            .inner
+            .hold
+            .as_ref()
+            .and_then(|rt| rt.service.peer_cert(&self.t.peer))
+            .map_or(0, |c| c.generation);
+        let floor = lock(&self.inner.generations)
+            .get(&self.t.peer)
+            .copied()
+            .unwrap_or(0);
+        synk_proto::verify::verify_hold_receipt(
+            receipt.map(|r| r.0.as_slice()),
+            &self.t.peer,
+            min_generation.max(floor),
+            hold_id,
+            &self.t.id,
+            i as u32,
+            &entry.root,
+        )
+        .is_ok()
+    }
+
     /// A hold of this send ended on the server.
     async fn on_hold_ended(&mut self, hold_id: HoldId, outcome: HoldOutcome) -> Option<End> {
         let i = self
@@ -1256,10 +1288,24 @@ impl Task<'_> {
             .iter()
             .position(|f| f.hold.as_ref().is_some_and(|h| h.hold_id == hold_id))?;
         match outcome {
-            HoldOutcome::Delivered => {
-                // The receiver saved the file from the server's copy, which is gone now.
+            HoldOutcome::Delivered(receipt) => {
+                // The server's copy is gone either way.
                 self.st.files[i].hold = None;
-                self.on_delivered(vec![i as u32], false).await
+                if self.receipt_verifies(i, &hold_id, receipt.as_ref()) {
+                    // The receiver says it verified and saved the file.
+                    return self.on_delivered(vec![i as u32], false).await;
+                }
+                // The server's word alone (security review M1): not delivered. The file
+                // is not uploaded again (a lying server could make that loop); it waits
+                // for the receiver's own `Delivered` on a connection, which also brings
+                // the file over direct if the receiver never got it.
+                tracing::warn!("held file reported delivered without a valid receipt");
+                self.st.files[i].unconfirmed = true;
+                let _ = self.save().await;
+                if self.open_session().is_none() {
+                    self.show_alone();
+                }
+                None
             }
             HoldOutcome::Expired => {
                 self.st.files[i].hold = None;

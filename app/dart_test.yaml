@@ -1,0 +1,7 @@
+# Test tags (`flutter test --tags golden` / `--exclude-tags golden`).
+tags:
+  # Pixel goldens (test/goldens/). They are made on macOS and only match where text
+  # is rasterised the same way, so CI checks them on a macOS runner and leaves them
+  # out on Linux (.github/workflows/ci.yml). Every test file that calls
+  # matchesGoldenFile carries @Tags(['golden']).
+  golden:

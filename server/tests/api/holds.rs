@@ -13,8 +13,8 @@ use bytes::Bytes;
 use futures_util::TryStreamExt;
 use reqwest::StatusCode;
 use synk_proto::api::{
-    ApiErrorCode, CreateHoldRequest, HoldList, HoldState, HoldStatus, PROTOCOL_HEADER, ServerEvent,
-    paths,
+    ApiErrorCode, CreateHoldRequest, HoldDeliveredRequest, HoldList, HoldState, HoldStatus,
+    PROTOCOL_HEADER, ServerEvent, paths,
 };
 use synk_proto::chunking::{LEAF_LOG2_V1, LeafLayout};
 use synk_proto::identity::DeviceKey;
@@ -204,8 +204,27 @@ async fn list(srv: &TestServer, u: &User, role: &str) -> HoldList {
         .ok()
 }
 
+/// The opaque receipt the tests upload (the server never reads it).
+fn receipt_of(id: &HoldId) -> Vec<u8> {
+    let mut r = b"receipt:".to_vec();
+    r.extend_from_slice(id.as_bytes());
+    r
+}
+
 async fn delivered(srv: &TestServer, id: &HoldId, u: &User) -> Resp {
-    post_empty(srv, &hold_path(paths::HOLD_DELIVERED, id), u.s()).await
+    delivered_with(srv, id, u, &receipt_of(id)).await
+}
+
+async fn delivered_with(srv: &TestServer, id: &HoldId, u: &User, receipt: &[u8]) -> Resp {
+    let body = HoldDeliveredRequest {
+        receipt: synk_proto::ByteBuf(receipt.to_vec()),
+    };
+    srv.post(
+        &hold_path(paths::HOLD_DELIVERED, id),
+        Some(&body),
+        Some(u.s()),
+    )
+    .await
 }
 
 async fn cancel(srv: &TestServer, id: &HoldId, u: &User) -> Resp {
@@ -343,12 +362,30 @@ async fn happy_path_out_of_order_with_repeat_then_ranged_download_and_delivery()
         );
     }
 
+    // Delivery needs the receiver's receipt (security review M1): none, an empty one,
+    // or an oversized one is refused and changes nothing.
+    let bad = |resp: Resp| resp.assert_err(StatusCode::BAD_REQUEST, ApiErrorCode::BadRequest);
+    bad(post_empty(&srv, &hold_path(paths::HOLD_DELIVERED, &id), r.s()).await);
+    bad(delivered_with(&srv, &id, &r, &[]).await);
+    bad(delivered_with(
+        &srv,
+        &id,
+        &r,
+        &vec![1; synk_proto::hold::MAX_RECEIPT_LEN + 1],
+    )
+    .await);
+    let st: HoldStatus = status(&srv, &id, &s).await.ok();
+    assert_eq!((st.state, st.receipt), (HoldState::Ready, None));
     // Delivery deletes every object at once and tells the sender.
     assert_eq!(objects(&srv, &id).await.len(), 4);
     assert_eq!(
         delivered(&srv, &id, &r).await.status,
         StatusCode::NO_CONTENT
     );
+    // The receipt stays on the tombstone, for the status and the sender's list.
+    let st: HoldStatus = status(&srv, &id, &s).await.ok();
+    assert_eq!(st.state, HoldState::Delivered);
+    assert_eq!(st.receipt, Some(synk_proto::ByteBuf(receipt_of(&id))));
     assert!(objects(&srv, &id).await.is_empty());
     assert_eq!(
         srv.notifier.events(),
@@ -360,6 +397,13 @@ async fn happy_path_out_of_order_with_repeat_then_ranged_download_and_delivery()
         StatusCode::NO_CONTENT
     );
     assert_eq!(srv.notifier.events().len(), 2);
+    // A repeat with another receipt does not replace the first.
+    assert_eq!(
+        delivered_with(&srv, &id, &r, b"other").await.status,
+        StatusCode::NO_CONTENT
+    );
+    let st: HoldStatus = status(&srv, &id, &s).await.ok();
+    assert_eq!(st.receipt, Some(synk_proto::ByteBuf(receipt_of(&id))));
     // Nothing is served any more; the sender sees the tombstone.
     srv.get(&chunk_path(&id, 0), r.s())
         .await
@@ -368,6 +412,7 @@ async fn happy_path_out_of_order_with_repeat_then_ranged_download_and_delivery()
     let sent = list(&srv, &s, "sender").await.holds;
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].state, HoldState::Delivered);
+    assert_eq!(sent[0].receipt, Some(synk_proto::ByteBuf(receipt_of(&id))));
     // The sweeper has nothing left to delete; the tombstone goes after 7 days.
     let report = holds::sweep(&srv.state).await.expect("sweep");
     assert_eq!((report.objects_deleted, report.tombstones_purged), (0, 0));
@@ -1244,12 +1289,18 @@ async fn ready_and_delivered_events_reach_only_the_right_device() {
     complete(&srv, &id, &s).await.ok::<HoldStatus>();
     er.quiet(QUIET).await;
 
-    // Confirmation tells the sender, once.
+    // Confirmation tells the sender, once, with the receiver's receipt.
     assert_eq!(
         delivered(&srv, &id, &r).await.status,
         StatusCode::NO_CONTENT
     );
-    assert_eq!(es.event().await, ServerEvent::HoldDelivered { hold_id: id });
+    assert_eq!(
+        es.event().await,
+        ServerEvent::HoldDelivered {
+            hold_id: id,
+            receipt: Some(synk_proto::ByteBuf(receipt_of(&id)))
+        }
+    );
     assert_eq!(
         delivered(&srv, &id, &r).await.status,
         StatusCode::NO_CONTENT

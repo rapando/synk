@@ -36,9 +36,10 @@ use synk_proto::Hash;
 use synk_proto::chunking::{HOLD_AEAD_TAG_LEN, LeafLayout};
 use synk_proto::codec::{from_cbor, to_cbor};
 use synk_proto::hold::{
-    HEADER_PAD_BLOCK, HELD_HEADER_VERSION, HOLD_EXPORT_CONTEXT, HOLD_HEADER_AAD, HeldHeader,
-    HeldHeaderEnvelope, MAX_HEADER_LEN, header_signing_bytes, hpke_info, leaf_aad, leaf_nonce,
-    pad_header, unpad_header,
+    HEADER_PAD_BLOCK, HELD_HEADER_VERSION, HOLD_EXPORT_CONTEXT, HOLD_HEADER_AAD,
+    HOLD_RECEIPT_VERSION, HeldHeader, HeldHeaderEnvelope, HoldReceipt, MAX_HEADER_LEN,
+    MAX_RECEIPT_LEN, header_signing_bytes, hpke_info, leaf_aad, leaf_nonce, pad_header,
+    receipt_signing_bytes, unpad_header,
 };
 use synk_proto::identity::{DeviceCert, DeviceKey, Ed25519Signature, HoldKey, TransportKey};
 use synk_proto::ids::{HoldId, TransferId};
@@ -298,6 +299,43 @@ pub(crate) fn sign_envelope(
         signature,
     };
     to_cbor(&envelope).map_err(|_| HoldCryptoError::HeaderTooLarge)
+}
+
+/// This device's delivery receipt for a held file it verified and saved (security
+/// review M1, PROTOCOL §7.3 "Delivered"): a CBOR `HoldReceipt` with its current
+/// certificate and its transport key's Ed25519 signature over `receipt_signing_bytes`
+/// (hold, transfer, file, root). The sender checks it with
+/// `synk_proto::verify::verify_hold_receipt` before it marks the file delivered.
+pub(crate) fn sign_receipt(
+    transport: &TransportSecret,
+    cert: &DeviceCert,
+    hold_id: &HoldId,
+    transfer_id: &TransferId,
+    file_index: u32,
+    root: &Hash,
+) -> Result<ByteBuf, HoldCryptoError> {
+    let public = transport.public().map_err(|_| HoldCryptoError::Signature)?;
+    if public != cert.transport_key {
+        return Err(HoldCryptoError::Signature);
+    }
+    let signature = transport
+        .sign(&receipt_signing_bytes(
+            hold_id,
+            transfer_id,
+            file_index,
+            root,
+        ))
+        .map_err(|_| HoldCryptoError::Signature)?;
+    let receipt = HoldReceipt {
+        version: HOLD_RECEIPT_VERSION,
+        cert: cert.clone(),
+        signature,
+    };
+    let bytes = to_cbor(&receipt).map_err(|_| HoldCryptoError::Signature)?;
+    if bytes.len() > MAX_RECEIPT_LEN {
+        return Err(HoldCryptoError::Signature);
+    }
+    Ok(ByteBuf(bytes))
 }
 
 /// Decodes a stored envelope and checks that it was made for this hold and this
@@ -717,6 +755,41 @@ mod tests {
             sent_at: 1_763_000_123,
             manifest: ByteBuf(vec![5; layout.manifest_len() as usize]),
         }
+    }
+
+    #[test]
+    fn receipts_are_signed_by_the_receiver_and_verify_only_for_their_file() {
+        use synk_proto::verify::{ReceiptError, verify_hold_receipt};
+        let r = party();
+        let (h, t, root) = (HoldId([1; 16]), TransferId([2; 16]), Hash([3; 32]));
+        let dk = r.id.device_key();
+        let receipt =
+            sign_receipt(r.id.transport_secret(), r.id.cert(), &h, &t, 4, &root).expect("signs");
+        let check =
+            |bytes: Option<&[u8]>, f: u32| verify_hold_receipt(bytes, &dk, 1, &h, &t, f, &root);
+        assert_eq!(check(Some(&receipt.0), 4), Ok(()));
+        // Deterministic (Ed25519): the same receipt every time.
+        let again =
+            sign_receipt(r.id.transport_secret(), r.id.cert(), &h, &t, 4, &root).expect("signs");
+        assert_eq!(receipt, again);
+        assert_eq!(check(Some(&receipt.0), 5), Err(ReceiptError::Signature));
+        assert_eq!(check(None, 4), Err(ReceiptError::Missing));
+        // Under another device's pin it is not the receiver's.
+        let other = party();
+        assert_eq!(
+            verify_hold_receipt(
+                Some(&receipt.0),
+                &other.id.device_key(),
+                1,
+                &h,
+                &t,
+                4,
+                &root
+            ),
+            Err(ReceiptError::Cert)
+        );
+        // A transport secret the certificate does not certify cannot sign one.
+        assert!(sign_receipt(other.id.transport_secret(), r.id.cert(), &h, &t, 4, &root).is_err());
     }
 
     /// Seals, signs, and returns the stored envelope and the content key.
