@@ -4,9 +4,11 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
+    // Room for the sidebar, a conversation and the Transfer details panel side by side.
+    self.contentMinSize = NSSize(width: 1000, height: 680)
+    self.setContentSize(NSSize(width: 1180, height: 780))
+    self.center()
     // Closing only hides the window: the Flutter engine (and with it the menu-bar status,
     // Pause all, App Nap handling) keeps running.
     self.isReleasedWhenClosed = false

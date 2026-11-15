@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -6,6 +8,7 @@ import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'file_item.dart';
 import 'format.dart';
+import 'middle_ellipsis.dart';
 import 'progress_bar.dart';
 import 'synk_icon.dart';
 import 'tappable.dart';
@@ -110,90 +113,148 @@ class FileBubble extends StatelessWidget {
       action = _action(l10n.downloadNow, onDownloadNow);
     }
 
-    final fileRow = Row(
-      children: [
-        if (thumb == null) ...[
-          const SynkIcon(SynkGlyph.file),
-          const SizedBox(width: SynkSpace.s10),
-        ],
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                item.name,
-                style: SynkText.bodyStrong,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+    // Fixed widths around the name and the status line: padding, the file
+    // icon, and the pause/resume control.
+    final chrome =
+        2 * SynkSpace.s12 +
+        (thumb == null ? SynkSizes.icon + SynkSpace.s10 : 0) +
+        (control != null ? SynkSpace.s10 + SynkSizes.tapTarget : 0);
+    final size = '${sizeLabel(l10n, item)}${l10n.statusSeparator}';
+    final stateText = stateLabel(l10n, item);
+
+    Widget sized(
+      double maxWidth,
+      String name, {
+      required bool statusFits,
+      required bool stateFits,
+    }) {
+      final stateSpan = TextStyle(color: state.tone.color);
+      // The status line is never cut in the state word: when even the widest
+      // bubble is too narrow, the size gives way first (and in a pane too
+      // narrow for the state alone, the state is all there is).
+      final Widget status = !stateFits
+          ? Text(
+              stateText,
+              style: SynkText.status.merge(stateSpan),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            )
+          : statusFits
+          ? Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: size),
+                  TextSpan(text: stateText, style: stateSpan),
+                ],
               ),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: '${sizeLabel(l10n, item)}${l10n.statusSeparator}',
-                    ),
-                    TextSpan(
-                      text: stateLabel(l10n, item),
-                      style: TextStyle(color: state.tone.color),
-                    ),
-                  ],
+              style: SynkText.status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            )
+          : Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    size,
+                    style: SynkText.status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                style: SynkText.status,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+                Text(
+                  stateText,
+                  style: SynkText.status.merge(stateSpan),
+                  maxLines: 1,
+                  softWrap: false,
+                ),
+              ],
+            );
+
+      final fileRow = Row(
+        children: [
+          if (thumb == null) ...[
+            const SynkIcon(SynkGlyph.file),
+            const SizedBox(width: SynkSpace.s10),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Semantics(
+                  label: item.name,
+                  child: ExcludeSemantics(
+                    child: Text(
+                      name,
+                      style: SynkText.bodyStrong,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                status,
+              ],
+            ),
           ),
-        ),
-        if (control != null) ...[const SizedBox(width: SynkSpace.s10), control],
-      ],
-    );
+          if (control != null) ...[
+            const SizedBox(width: SynkSpace.s10),
+            control,
+          ],
+        ],
+      );
 
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: _gapped([
-        if (thumb != null)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(SynkRadii.small),
-            child: SizedBox(height: SynkSizes.thumbnailHeight, child: thumb),
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: _gapped([
+          if (thumb != null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(SynkRadii.small),
+              child: SizedBox(height: SynkSizes.thumbnailHeight, child: thumb),
+            ),
+          fileRow,
+          if (state.showsProgress)
+            SynkProgressBar(value: item.progress, paused: state is FilePaused),
+          if (note != null && note.isNotEmpty) Text(note, style: SynkText.body),
+          ?action,
+        ]),
+      );
+
+      Widget bubble = DecoratedBox(
+        decoration: BoxDecoration(
+          color: outgoing ? SynkColors.surface2 : SynkColors.surface1,
+          borderRadius: BorderRadius.circular(SynkRadii.bubble),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            vertical: SynkSpace.s10,
+            horizontal: SynkSpace.s12,
           ),
-        fileRow,
-        if (state.showsProgress)
-          SynkProgressBar(value: item.progress, paused: state is FilePaused),
-        if (note != null && note.isNotEmpty) Text(note, style: SynkText.body),
-        ?action,
-      ]),
-    );
-
-    Widget bubble = DecoratedBox(
-      decoration: BoxDecoration(
-        color: outgoing ? SynkColors.surface2 : SynkColors.surface1,
-        borderRadius: BorderRadius.circular(SynkRadii.bubble),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: SynkSpace.s10,
-          horizontal: SynkSpace.s12,
-        ),
-        child: content,
-      ),
-    );
-
-    final tap = onTap;
-    final menu = onMenu;
-    if (tap != null || menu != null) {
-      bubble = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: tap,
-        onLongPress: menu,
-        onSecondaryTap: menu,
-        child: MouseRegion(
-          cursor: tap != null ? SystemMouseCursors.click : MouseCursor.defer,
-          child: bubble,
+          child: content,
         ),
       );
+
+      final tap = onTap;
+      final menu = onMenu;
+      if (tap != null || menu != null) {
+        bubble = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: tap,
+          onLongPress: menu,
+          onSecondaryTap: menu,
+          child: MouseRegion(
+            cursor: tap != null ? SystemMouseCursors.click : MouseCursor.defer,
+            child: bubble,
+          ),
+        );
+      }
+
+      return state.showsProgress
+          ? SizedBox(width: maxWidth, child: bubble)
+          : ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: IntrinsicWidth(child: bubble),
+            );
     }
 
     return Align(
@@ -203,14 +264,44 @@ class FileBubble extends StatelessWidget {
           : AlignmentDirectional.centerStart,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final max = constraints.maxWidth * widthFraction;
-          final sized = state.showsProgress
-              ? SizedBox(width: max, child: bubble)
-              : ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: max),
-                  child: IntrinsicWidth(child: bubble),
-                );
-          return Semantics(container: true, child: sized);
+          final scaler = MediaQuery.textScalerOf(context);
+          final direction = Directionality.of(context);
+          final base = DefaultTextStyle.of(context).style;
+          // Wide enough for the whole status line when the pane allows it,
+          // even past the usual fraction; the name is shortened instead.
+          final statusWidth = textWidth(
+            '$size$stateText',
+            base.merge(SynkText.status),
+            textScaler: scaler,
+            textDirection: direction,
+          ).ceilToDouble();
+          final stateWidth = textWidth(
+            stateText,
+            base.merge(SynkText.status),
+            textScaler: scaler,
+            textDirection: direction,
+          ).ceilToDouble();
+          final pane = constraints.maxWidth;
+          final max = math.max(
+            pane * widthFraction,
+            math.min(statusWidth + chrome, pane),
+          );
+          final name = middleEllipsis(
+            item.name,
+            base.merge(SynkText.bodyStrong),
+            math.max(0, max - chrome),
+            textScaler: scaler,
+            textDirection: direction,
+          );
+          return Semantics(
+            container: true,
+            child: sized(
+              max,
+              name,
+              statusFits: statusWidth + chrome <= max,
+              stateFits: stateWidth + chrome <= max,
+            ),
+          );
         },
       ),
     );

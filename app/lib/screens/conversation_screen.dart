@@ -49,6 +49,7 @@ enum _MobileDataChoice { sendNow, wait }
 
 class _ConversationState extends ConsumerState<ConversationScreen> {
   final _scroll = ScrollController();
+  final _columnKey = GlobalKey(debugLabel: 'conversation');
   late final TextEditingController _note;
   String? _detailsId;
   int? _detailsFile;
@@ -263,19 +264,48 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     );
 
     final detailsId = _detailsId;
-    Widget body = Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(child: column),
-        if (desktop && detailsId != null)
-          TransferDetailsPanel(
-            key: ValueKey(detailsId),
-            id: detailsId,
-            fileIndex: _detailsFile,
-            onClose: () => setState(() => _detailsId = null),
-          ),
-      ],
-    );
+    final conversation = KeyedSubtree(key: _columnKey, child: column);
+    Widget body = conversation;
+    if (desktop && detailsId != null) {
+      void close() => setState(() => _detailsId = null);
+      final panel = TransferDetailsPanel(
+        key: ValueKey(detailsId),
+        id: detailsId,
+        fileIndex: _detailsFile,
+        onClose: close,
+      );
+      body = LayoutBuilder(
+        builder: (context, constraints) {
+          // A third column only while the conversation keeps its minimum
+          // width; otherwise details cover the conversation as a sheet.
+          final besides =
+              constraints.maxWidth - SynkSizes.detailsPanel >=
+              SynkSizes.conversationMin;
+          if (besides) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: conversation),
+                panel,
+              ],
+            );
+          }
+          return Stack(
+            children: [
+              Positioned.fill(child: conversation),
+              Positioned.fill(
+                child: ModalBarrier(
+                  color: SynkColors.scrim,
+                  onDismiss: close,
+                  semanticsLabel: l10n.close,
+                ),
+              ),
+              PositionedDirectional(top: 0, bottom: 0, end: 0, child: panel),
+            ],
+          );
+        },
+      );
+    }
 
     if (dropEnabled) {
       body = DropTarget(
