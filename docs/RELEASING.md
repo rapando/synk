@@ -243,6 +243,14 @@ values and the `gh` commands to set them, is in `domain.env`; the full descripti
 deploy/RUNBOOK.md §20 "Deploying with GitHub Actions". Its secrets are `production`
 environment secrets, so `release.yml` passes none.
 
+The image is built on the runner and pushed to `ghcr.io/rapando/synk-server:<tag>`
+(`packages: write` on the build job only, which `release.yml`'s `server` job must also
+grant). The VM then pulls it by digest, logging in with the deploy job's own
+`GITHUB_TOKEN` (`packages: read`, passed over SSH stdin and logged out right after);
+nothing large travels over SSH. The package is public because the repository is public;
+it can be made private later in the package settings (the deploy keeps working, as the
+pull uses the job token).
+
 ## GitHub settings the owner must set
 
 - Settings → Actions → General → Workflow permissions: **Allow GitHub Actions to create

@@ -161,14 +161,18 @@ sleep 5; gh run watch --repo "$REPO"
 ```
 
 It takes 20-40 minutes (server setup, Rust build, first certificates). The jobs are
-"Settings and server access", "Build server image", "Deploy to the server".
+"Settings and server access", "Build server image", "Deploy to the server". The build
+job pushes the image to ghcr.io (`ghcr.io/rapando/synk-server`) and the server pulls it
+from there by digest.
 
 Check: all jobs are green, including the "Health check" and "Smoke test (no accounts)"
 steps.
 
 If it fails: open the failed run (`gh run view --repo "$REPO" --log-failed`) and read
 the last lines; settings errors name the exact variable or secret to fix. Fix it, then
-run the same command again. Re-running is safe: every step can repeat.
+run the same command again. Re-running is safe: every step can repeat. After a failed
+first deploy the server is already set up, so re-run with `-f bootstrap=false` (or omit
+it); the root bootstrap is skipped anyway once `deploy` can log in.
 
 ## 8. Remove the root password
 
@@ -274,6 +278,13 @@ and `SITE_KNOWN_HOSTS` again from the new file. Never skip the comparison.
 **Deploy or Site run is green but nothing happened** (the run prints a notice and the
 build/deploy jobs are skipped). `SERVER_HOST` (production) or `SITE_HOST` (site) is
 not set in that environment. Check with `gh variable list --env production --repo "$REPO"`.
+
+**Deploy hangs while loading the image.** Older versions streamed the image over SSH
+(`docker load`) and could stall for an hour. Fixed: the image is pushed to ghcr.io and
+the VM pulls it by digest, with time limits (the deploy job stops after 30 minutes). The
+package is public because the repository is public; to make it private later, use the
+package's settings page on GitHub or `gh api` (see deploy/RUNBOOK.md §20). The deploy
+still works then, because the pull uses the job token.
 
 **"bootstrap" did nothing and the deploy login fails.** The root password secret is
 missing or wrong. Set `SERVER_ROOT_PASSWORD` again and rerun step 7.

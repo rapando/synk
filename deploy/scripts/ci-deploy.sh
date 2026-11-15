@@ -12,8 +12,10 @@
 #                                     the deploy login, then harden sshd, then check that
 #                                     root is refused). The argument is the workflow's
 #                                     `bootstrap` input; it only changes the messages.
-#   ci-deploy.sh deploy ARCHIVE TAG   copy deploy/ to /opt/synk/deploy, write its .env,
-#                                     `docker load` the image archive, `docker compose up`
+#   ci-deploy.sh deploy IMAGE TAG     copy deploy/ to /opt/synk/deploy, write its .env,
+#                                     pull IMAGE (ghcr.io/...@sha256:...) on the VM with
+#                                     GHCR_TOKEN/GHCR_USER, tag it synk-server:TAG,
+#                                     `docker compose up`
 #   ci-deploy.sh health               wait for https://api.$SYNK_DOMAIN/healthz
 #
 # DEPLOY_SRC: the deploy/ directory to copy (default: the one holding this script).
@@ -212,7 +214,7 @@ setup_ssh() {
   ssh-keygen -F "$host" -f "$work/known_hosts" > /dev/null \
     || die "SERVER_KNOWN_HOSTS has no line for '$host' (ssh-keyscan -t ed25519 $host; domain.env)"
   # Host key pinned (never StrictHostKeyChecking=no); no user ssh config.
-  ssh_base="ssh -F /dev/null -o UserKnownHostsFile=$work/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o LogLevel=ERROR"
+  ssh_base="ssh -F /dev/null -o UserKnownHostsFile=$work/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o LogLevel=ERROR"
   ssh_deploy="$ssh_base -i $work/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no"
 }
 
@@ -341,9 +343,10 @@ cmd_access() {
 }
 
 cmd_deploy() {
-  local archive="${1:?usage: ci-deploy.sh deploy ARCHIVE TAG}" tag="${2:?usage: ci-deploy.sh deploy ARCHIVE TAG}"
+  local image="${1:?usage: ci-deploy.sh deploy IMAGE TAG}" tag="${2:?usage: ci-deploy.sh deploy IMAGE TAG}"
   [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || die "invalid image tag '$tag'"
-  [ -s "$archive" ] || die "image archive $archive is missing or empty"
+  [[ "$image" =~ ^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$ ]] || die "invalid image reference '$image' (want ghcr.io/...@sha256:<64 hex>)"
+  [ -n "${GHCR_TOKEN:-}" ] && [ -n "${GHCR_USER:-}" ] || die "GHCR_TOKEN and GHCR_USER are required to pull the image"
   local src="${DEPLOY_SRC:-$here/..}"
   [ -f "$src/docker-compose.yml" ] || die "$src has no docker-compose.yml"
   check_settings
@@ -362,34 +365,38 @@ cmd_deploy() {
   log "write $REMOTE_DIR/.env (mode 600)"
   deploy_ssh "umask 077 && cat > $REMOTE_DIR/.env.new && chmod 600 $REMOTE_DIR/.env.new && mv -f $REMOTE_DIR/.env.new $REMOTE_DIR/.env" < "$work/env"
 
-  log "load image synk-server:$tag ($(du -h "$archive" | cut -f1))"
-  deploy_ssh docker load < "$archive" || die "docker load failed on $host"
-  deploy_ssh docker image inspect "synk-server:$tag" > /dev/null || die "synk-server:$tag is not on the VM after docker load"
+  log "pull $image as synk-server:$tag"
+  # The job token goes over SSH stdin (never an argument, never a file on the runner);
+  # pull-image.sh logs in, pulls with a time limit, and logs out again even on failure.
+  # shellcheck disable=SC2086 # $ssh_deploy is an option list
+  printf '%s\n' "$GHCR_TOKEN" \
+    | timeout 900 $ssh_deploy "$DEPLOY_USER@$host" "bash $REMOTE_DIR/scripts/pull-image.sh '$image' '$GHCR_USER' '$tag'" \
+    || die "pulling $image on $host failed or timed out"
 
   # Directories the server container (uid 10001) writes or reads; created through
   # Docker because deploy has no sudo. Idempotent.
   local dirs="-v $REMOTE_DIR/secrets/fcm:/fcm"
   if [ "$hold_storage" = fs ]; then dirs+=" -v $holds_dir:/holds"; fi
   # shellcheck disable=SC2016
-  deploy_ssh "docker run --rm --network none --user 0:0 --entrypoint /bin/sh $dirs synk-server:$tag -c 'for d in /fcm /holds; do [ -d \$d ] || continue; chown $SERVER_UID:$SERVER_UID \$d; chmod 700 \$d; done'"
+  deploy_ssh "timeout 120 docker run --rm --network none --user 0:0 --entrypoint /bin/sh $dirs synk-server:$tag -c 'for d in /fcm /holds; do [ -d \$d ] || continue; chown $SERVER_UID:$SERVER_UID \$d; chmod 700 \$d; done'"
 
   if [ -n "${SYNK_FCM_SERVICE_ACCOUNT_JSON:-}" ]; then
     log "write the FCM service-account key (uid $SERVER_UID, mode 600)"
     ( umask 077; printf '%s\n' "$SYNK_FCM_SERVICE_ACCOUNT_JSON" > "$work/fcm.json" )
-    deploy_ssh "docker run --rm -i --network none --user $SERVER_UID:$SERVER_UID --entrypoint /bin/sh -v $REMOTE_DIR/secrets/fcm:/fcm synk-server:$tag -c 'umask 077 && cat > /fcm/.service-account.json.new && mv -f /fcm/.service-account.json.new /fcm/service-account.json'" < "$work/fcm.json"
+    deploy_ssh "timeout 120 docker run --rm -i --network none --user $SERVER_UID:$SERVER_UID --entrypoint /bin/sh -v $REMOTE_DIR/secrets/fcm:/fcm synk-server:$tag -c 'umask 077 && cat > /fcm/.service-account.json.new && mv -f /fcm/.service-account.json.new /fcm/service-account.json'" < "$work/fcm.json"
   fi
 
   log "docker compose up"
   # SYNK_COMPOSE_WAIT_SECS: how long to wait for every container to be healthy.
   local wait_secs="${SYNK_COMPOSE_WAIT_SECS:-900}"
   [[ "$wait_secs" =~ ^[0-9]+$ ]] || die "SYNK_COMPOSE_WAIT_SECS must be a number of seconds"
-  if ! deploy_ssh "bash -s -- $tag $wait_secs" << 'REMOTE'; then
+  if ! deploy_ssh "timeout $((wait_secs + 300)) bash -s -- $tag $wait_secs" << 'REMOTE'; then
 set -euo pipefail
 tag="$1"
 wait_secs="$2"
 cd /opt/synk/deploy
 docker compose config --quiet
-docker compose pull --quiet postgres caddy cert-sync
+timeout 600 docker compose pull --quiet postgres caddy cert-sync
 # Waits until every container is healthy (the first start also waits for the relay
 # certificate, so DNS must already point here).
 docker compose up -d --no-build --remove-orphans --wait --wait-timeout "$wait_secs"
