@@ -119,6 +119,10 @@ gh variable set SERVER_ADMIN_SSH_KEYS --env production --repo "$REPO" < ~/.ssh/i
 
 gh variable set SITE_HOST --env site --repo "$REPO" --body synk.net
 gh variable set SITE_USER --env site --repo "$REPO" --body synk-site
+
+# The same domain again, at REPOSITORY level (no --env): the app builds read it to
+# give the apps the server address (step 11). The production one above is for deploys.
+gh variable set SYNK_DOMAIN --body synk.net --repo "$REPO"
 ```
 
 Secrets. When a command has no `<` file, `gh` asks you to paste the value, so it
@@ -143,9 +147,11 @@ gh variable list --env production --repo "$REPO"
 gh secret list   --env production --repo "$REPO"
 gh variable list --env site --repo "$REPO"
 gh secret list   --env site --repo "$REPO"
+gh variable list --repo "$REPO"
 ```
 
-Check: production shows 6 variables and 5 secrets; site shows 2 and 2.
+Check: production shows 6 variables and 5 secrets; site shows 2 and 2; the
+repository-level list includes `SYNK_DOMAIN`.
 
 ## 7. First deploy
 
@@ -205,11 +211,36 @@ you approve new accounts. This page arrives with the account-approval release; i
 
 ## 11. Point the apps at the server
 
-**Not yet possible.** The app reads the server address at build time
-(`SYNK_SERVER_URL`, `SYNK_RELAY_URL`, `SYNK_PUBLIC_DOMAIN` in
-`app/lib/engine/engine_start.dart`), but the release build workflows do not pass these
-values yet. Release apps built today stop at start with "SYNK_SERVER_URL is not set".
-This needs a repository change first; this guide will be updated when it lands.
+The app reads the server address at build time (`SYNK_SERVER_URL`,
+`SYNK_RELAY_URL`, `SYNK_PUBLIC_DOMAIN` in `app/lib/engine/engine_start.dart`). The app
+builds in GitHub Actions (`.github/workflows/build.yml`) take them from the
+repository-level variable `SYNK_DOMAIN`. If you skipped it in step 6, set it now:
+
+```sh
+gh variable set SYNK_DOMAIN --body synk.net --repo rapando/synk
+```
+
+Check: `gh variable list --repo rapando/synk` shows `SYNK_DOMAIN`.
+
+From then on, every app built by a release talks to `https://api.synk.net` and
+`https://relay.synk.net` (with `synk.net` for invite links). A release build fails
+with an error while `SYNK_DOMAIN` is unset; dev builds still build, with a warning,
+and have no server address.
+
+Apps downloaded before this (0.2.x) have no server address: they stop at start with
+"This build has no server address" or "SYNK_SERVER_URL is not set". Replace them with
+an app from a release built after `SYNK_DOMAIN` was set.
+
+To get such a release:
+
+- Merge any `fix:` or `feat:` change to `main`; release-please then opens (or updates)
+  its release PR. Merge that PR: the release builds the apps, attaches them to the
+  GitHub release, and updates the download page.
+- No change to ship? Push a commit to `main` whose message has a `Release-As: x.y.z`
+  footer (for example `Release-As: 0.2.2`), then merge the release PR it produces.
+
+Check: download the new app from `https://synk.net/`, open it, and it shows
+"Pick a username" instead of the start error.
 
 ## 12. Later
 
