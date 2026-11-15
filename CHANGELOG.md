@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/rapando/synk/compare/v0.3.0...v0.3.1) (2026-11-15)
+
+
+### Bug Fixes
+
+* **ci:** pass secrets to the release's server deploy ([05a9b00](https://github.com/rapando/synk/commit/05a9b00ddb1fc8f0f55acd59c1ae737ef4c09113))
+* **macos:** store the device key where an unsigned build can write it ([027e54b](https://github.com/rapando/synk/commit/027e54be6a354bafbb2809433d85db53a4fb4397))
+
 ## [0.3.0](https://github.com/rapando/synk/compare/v0.2.1...v0.3.0) (2026-11-15)
 
 
