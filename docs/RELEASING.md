@@ -255,11 +255,115 @@ environment secrets, so `release.yml` passes none.
 - If `main` is protected, add **Commit messages / PR commits** and **PR title** as
   required checks.
 
+## Self-hosted Mac runner
+
+The repository is private, so GitHub-hosted runners cost Actions minutes, and macOS
+minutes run out fastest. The macOS jobs (`ci.yml` "Flutter goldens (macOS)",
+`build.yml` "macOS arm64 app", `update-goldens.yml`) can therefore run on the owner's
+Mac as a self-hosted runner. The Linux jobs stay on GitHub-hosted runners.
+
+The repository variable `MACOS_RUNNER` picks the runner for those three jobs:
+
+| `MACOS_RUNNER` | Runs on |
+| --- | --- |
+| unset | `macos-26` (GitHub-hosted) |
+| `["self-hosted","macOS","ARM64"]` | the owner's Mac |
+| a plain label, e.g. `macos-26` (no quotes) | that runner |
+
+The value is either a JSON array of labels or one bare label. On a self-hosted runner
+the jobs do not run `sudo`, do not change the selected Xcode (they print
+`xcodebuild -version` and fail if it is older than 26), do not download Flutter or Rust
+(they use the Flutter and rustup already on the runner's `PATH`; a Flutter version other
+than `FLUTTER_VERSION` gives a warning), and skip `rust-cache`. They write only inside
+the runner's work directory, apart from the shared caches `~/.pub-cache`,
+`~/.cargo/registry` and the CocoaPods cache, which are kept and reused. Every macOS job
+checks for 15 GiB free first and deletes `target/`, `app/build/`,
+`app/.dart_tool/build/`, cargokit's build directories and the zipped app at the end,
+whether it passed or failed, then prints `df -h .`.
+
+**Disk:** about 15 GiB free while a release build runs (it peaks at 12–15 GiB), about
+5 GiB steady (the runner plus the shared caches).
+
+**Security:** never attach a self-hosted runner to a public repository: a pull request
+from a fork could run its code on the Mac. `rapando/synk` is private, so this is
+acceptable. If the repository ever becomes public, remove the runner first (below) or
+restrict it to trusted workflows.
+
+### Register the Mac
+
+On the Mac, logged in as the owner, with `gh` logged in as the owner. Run it from a
+terminal where `flutter`, `rustup`/`cargo`, `pod` and `xcodebuild` all work: `config.sh`
+saves the current `PATH` into `~/actions-runner/.path`, and the service uses that.
+The pinned Rust toolchain (`rust-toolchain.toml`) and its `aarch64-apple-darwin` target
+must already be installed (`rustup show` in the repository installs them).
+
+```sh
+# 1. The latest runner release and its checksum (from the release notes).
+TAG="$(gh api repos/actions/runner/releases/latest --jq .tag_name)"   # e.g. v2.338.2
+VER="${TAG#v}"
+FILE="actions-runner-osx-arm64-${VER}.tar.gz"
+SHA="$(gh api repos/actions/runner/releases/latest --jq .body \
+  | sed -n 's/.*<!-- BEGIN SHA osx-arm64 -->\([0-9a-f]\{64\}\)<!-- END SHA osx-arm64 -->.*/\1/p')"
+
+# 2. Download, verify, extract into ~/actions-runner.
+mkdir -p ~/actions-runner && cd ~/actions-runner
+curl -fsSLO "https://github.com/actions/runner/releases/download/${TAG}/${FILE}"
+echo "${SHA}  ${FILE}" | shasum -a 256 -c -   # must print: OK
+tar xzf "$FILE" && rm "$FILE"
+
+# 3. Register with the repository (the token is valid for one hour).
+TOKEN="$(gh api -X POST repos/rapando/synk/actions/runners/registration-token --jq .token)"
+./config.sh --url https://github.com/rapando/synk --token "$TOKEN" \
+  --labels macOS,ARM64 --name synk-mac --unattended
+
+# 4. Run it as a login service (a LaunchAgent: it runs while you are logged in).
+./svc.sh install && ./svc.sh start
+./svc.sh status
+
+# 5. It must show "synk-mac online" (Idle in Settings -> Actions -> Runners).
+gh api repos/rapando/synk/actions/runners --jq '.runners[] | "\(.name) \(.status)"'
+
+# 6. Send the macOS jobs to it.
+gh variable set MACOS_RUNNER --body '["self-hosted","macOS","ARM64"]' --repo rapando/synk
+```
+
+The runner adds the `self-hosted` label itself (and `macOS`/`ARM64` on its own too);
+`--labels` makes them explicit. It runs one job at a time, so macOS jobs queue while
+another one runs. Keep the Mac awake and logged in while jobs are expected. Then
+regenerate the goldens once on the Mac ("Refreshing goldens" below).
+
+### Switch back, stop, or remove
+
+```sh
+# Back to GitHub-hosted macos-26 (no code change):
+gh variable delete MACOS_RUNNER --repo rapando/synk
+
+# Stop the service for a while / start it again:
+cd ~/actions-runner && ./svc.sh stop
+cd ~/actions-runner && ./svc.sh start
+
+# Remove the runner for good:
+cd ~/actions-runner
+./svc.sh stop && ./svc.sh uninstall
+./config.sh remove --token "$(gh api -X POST repos/rapando/synk/actions/runners/remove-token --jq .token)"
+cd ~ && rm -rf ~/actions-runner
+```
+
+Delete `MACOS_RUNNER` before removing the runner, or macOS jobs wait for a runner that
+no longer exists. After switching runners, regenerate the goldens on the new one.
+
 ## Refreshing goldens
 
-Goldens are generated on CI's macOS image (`macos-26`) and compared exactly in the
-`Flutter goldens (macOS)` job of `ci.yml`. Text rasterises slightly differently on
-other macOS versions, so do not commit goldens made on a local Mac.
+Goldens are generated on CI's macOS runner (`macos-26`, or the runner named by the
+`MACOS_RUNNER` variable) and compared exactly in the `Flutter goldens (macOS)` job of
+`ci.yml`. Text rasterises slightly differently on other macOS versions, so do not
+commit goldens made on a local Mac.
+
+**When the runner changes** (for example `MACOS_RUNNER` is set to the self-hosted Mac,
+or deleted again), the committed goldens were made on the old runner's macOS and the
+golden job fails. Regenerate them once with **Update goldens** on the new runner (set
+`MACOS_RUNNER` first, so the workflow runs there), then commit them as below. Updating
+the Mac's macOS or Flutter has the same effect.
 
 1. Actions → **Update goldens** → Run workflow, on the branch with the UI change.
 2. Download the `goldens` artifact from the run. Its paths are relative to `app/`
