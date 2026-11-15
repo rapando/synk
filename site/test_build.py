@@ -211,9 +211,12 @@ class RenderTest(unittest.TestCase):
             index = build.render_site(manifest, CHANGELOG, Path(tmp))
             page = index.read_text(encoding="utf-8")
             for name in ["site.css", "site.js", "fonts/Inter-Regular.ttf",
-                         "fonts/Inter-OFL.txt", "fonts/JetBrainsMono-Regular.ttf"]:
+                         "fonts/Inter-OFL.txt", "fonts/JetBrainsMono-Regular.ttf",
+                         *build.BRAND_FILES]:
                 self.assertTrue((Path(tmp) / name).is_file(), name)
         self.assertNotIn("{{", page)
+        self.assertIn('<link rel="icon" href="/favicon.svg" type="image/svg+xml">', page)
+        self.assertIn('<img class="logo" src="logo.svg"', page)
         self.assertIn("Version 0.3.0 · 15 Nov 2026", page)
         self.assertIn('href="downloads/0.3.0/Synk-0.3.0-macos-arm64.zip" download', page)
         self.assertIn("What’s new in 0.3.0", page)

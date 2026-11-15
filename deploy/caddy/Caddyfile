@@ -123,6 +123,26 @@ http://relay.{$SYNK_DOMAIN} {
 		file_server
 	}
 
+	# Icons (assets/brand/, rendered by scripts/brand/render-icons.sh): the same files
+	# ship in /srv/synk-site (download page) and /srv/www (invite page, always there).
+	# Unversioned URLs (browsers ask for /favicon.* by name): one-day cache.
+	@brand_site {
+		path /favicon.svg /favicon-32.png /apple-touch-icon.png /logo.svg
+		file {
+			root /srv/synk-site
+		}
+	}
+	handle @brand_site {
+		root * /srv/synk-site
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+	@brand path /favicon.svg /favicon-32.png /apple-touch-icon.png /logo.svg
+	handle @brand {
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
 	# --- Download page: /srv/synk-site (index.html, site.css, site.js, fonts/,
 	# downloads/<version>/…, downloads/manifest.json). Absent until the first deploy;
 	# until then these paths answer 404 like any unknown path. Each matcher checks that
