@@ -25,6 +25,14 @@ void main() {
     expect(find.text('Off: wait for Wi-Fi'), findsNothing);
   });
 
+  testWidgets('Use mobile data: Android only', (tester) async {
+    await pumpApp(tester, registeredEngine(), size: desktopSize, macOS: true);
+    await tester.tap(find.text('@sam.pixel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Compress when it helps'), findsOneWidget);
+    expect(find.text('Use mobile data'), findsNothing);
+  });
+
   testWidgets('toggles persist', (tester) async {
     await pumpApp(tester, registeredEngine());
     await _openYou(tester);

@@ -33,6 +33,14 @@ final isMacOSProvider = Provider<bool>(
   (ref) => defaultTargetPlatform == TargetPlatform.macOS,
 );
 
+/// The "Use mobile data" setting applies (Android only: desktops have no
+/// mobile data to save).
+final mobileDataSettingProvider = Provider<bool>(
+  (ref) =>
+      !ref.watch(isMacOSProvider) &&
+      defaultTargetPlatform == TargetPlatform.android,
+);
+
 /// Files can be dropped onto a conversation (macOS; `desktop_drop`).
 final dropEnabledProvider = Provider<bool>((ref) => ref.watch(isMacOSProvider));
 
