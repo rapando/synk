@@ -47,3 +47,7 @@ app/android/app/google-services.json
 app/android/build/
 # Real production values, if you keep a local copy (domain.env documents the names).
 /domain.local.env
+
+# Golden test failure images (flutter test writes them on mismatches)
+app/test/failures/
+app/test/screens/failures/
