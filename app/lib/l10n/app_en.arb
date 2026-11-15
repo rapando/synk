@@ -137,6 +137,8 @@
   "noScreenLock": "Set a screen lock to use Synk.",
   "noScreenLockMac": "Set a login password in System Settings to use Synk.",
   "noScreenLockDetail": "Synk uses your PIN, pattern or fingerprint to protect your key.",
+  "keyCreateFailedMac": "Synk couldn't create its key on this Mac.",
+  "@keyCreateFailedMac": {"description": "Set up: the Secure Enclave or Keychain failed (not a missing login password). The technical detail follows in a muted line."},
 
   "approvalWaitingTitle": "Waiting for approval",
   "approvalWaitingBody": "@{name} is registered. The person running this Synk server needs to approve it before you can add people or send files.",

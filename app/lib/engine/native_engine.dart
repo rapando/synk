@@ -461,7 +461,7 @@ Future<rt.DeviceKeyAnswer> _deviceKey(PlatformKeys keys, bool create) async {
     );
   } catch (e) {
     return rt.DeviceKeyAnswer(
-      state: rt.DeviceKeyState.unavailable,
+      state: rt.DeviceKeyState.failed,
       detail: e.runtimeType.toString(),
     );
   }

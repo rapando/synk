@@ -517,7 +517,8 @@ pub enum SynkErrorCode {
     KeyUnavailable,
     /// Signing failed.
     SignerFailed,
-    /// The key store failed.
+    /// The key store failed (including the platform failing to create, store, or read
+    /// the device key).
     KeyStore,
     /// Not a connected contact.
     NotAContact,
@@ -589,8 +590,12 @@ pub enum DeviceKeyState {
     Missing,
     /// The key is permanently invalidated (e.g. passcode removed).
     Invalidated,
-    /// The key cannot be used right now.
+    /// The device cannot authenticate the user at all (no screen lock or login
+    /// password), so no key can be used.
     Unavailable,
+    /// Creating, storing, or reading the key failed (platform or keychain error);
+    /// `detail` says why.
+    Failed,
 }
 
 /// Answer of the `device_key(create)` callback.

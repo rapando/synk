@@ -161,7 +161,7 @@ impl CallbackSlot {
             }
             DeviceKeyState::Missing if !create => Ok(None),
             DeviceKeyState::Missing => Err(SynkError::new(
-                SynkErrorCode::SignerFailed,
+                SynkErrorCode::KeyStore,
                 format!("the device key could not be created: {detail}"),
             )),
             DeviceKeyState::Invalidated => Err(SynkError::new(
@@ -171,6 +171,15 @@ impl CallbackSlot {
             DeviceKeyState::Unavailable => Err(SynkError::new(
                 SynkErrorCode::KeyUnavailable,
                 format!("the device key is not available: {detail}"),
+            )),
+            // Not a missing screen lock: the platform failed (e.g. a Keychain status).
+            DeviceKeyState::Failed => Err(SynkError::new(
+                SynkErrorCode::KeyStore,
+                if create {
+                    format!("the device key could not be created: {detail}")
+                } else {
+                    format!("the device key could not be read: {detail}")
+                },
             )),
         }
     }
@@ -553,6 +562,55 @@ mod tests {
                     .await,
                 Err(SignError::Unavailable(_))
             ));
+        });
+    }
+
+    /// A platform failure is a key-store error with its detail, never "unavailable"
+    /// (which the app shows as "no screen lock").
+    #[test]
+    fn device_key_failures_keep_their_cause() {
+        crate::app::runtime::runtime().block_on(async {
+            for (state, create, code, text) in [
+                (
+                    DeviceKeyState::Failed,
+                    true,
+                    SynkErrorCode::KeyStore,
+                    "the device key could not be created: Keychain error -34018",
+                ),
+                (
+                    DeviceKeyState::Failed,
+                    false,
+                    SynkErrorCode::KeyStore,
+                    "the device key could not be read: Keychain error -34018",
+                ),
+                (
+                    DeviceKeyState::Missing,
+                    true,
+                    SynkErrorCode::KeyStore,
+                    "the device key could not be created: Keychain error -34018",
+                ),
+                (
+                    DeviceKeyState::Unavailable,
+                    true,
+                    SynkErrorCode::KeyUnavailable,
+                    "the device key is not available: Keychain error -34018",
+                ),
+            ] {
+                let mut k = keys(fake(), false);
+                k.device_key = Box::new(move |_create| {
+                    Box::pin(async move {
+                        DeviceKeyAnswer {
+                            state,
+                            public_key: None,
+                            detail: Some("Keychain error -34018".into()),
+                        }
+                    })
+                });
+                let slot = CallbackSlot::new(k);
+                let err = slot.device_key(create).await.expect_err("an error");
+                assert_eq!(err.code, code, "{state:?}");
+                assert_eq!(err.message, text, "{state:?}");
+            }
         });
     }
 }

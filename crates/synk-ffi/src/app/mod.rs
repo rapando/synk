@@ -709,7 +709,7 @@ impl App {
                     Ok(Some(ks)) => ks,
                     Ok(None) => {
                         return Err(SynkError::new(
-                            C::SignerFailed,
+                            C::KeyStore,
                             "the device key could not be created",
                         ));
                     }

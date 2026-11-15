@@ -30,7 +30,9 @@ import os
 /// - Unlock: the same LocalAuthentication prompt for the app lock.
 ///
 /// Every answer is a dictionary `{status, …, detail}`; nothing is thrown to Dart. Keys,
-/// signatures, and wrapped bytes are never logged.
+/// signatures, and wrapped bytes are never logged. `unavailable` means only that this
+/// Mac has no way to authenticate the user (no login password); every other problem
+/// (Secure Enclave, Keychain status codes) is `failed` with its code in `detail`.
 public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
   private static let log = Logger(subsystem: "dev.synk.synk", category: "platform-keys")
 
@@ -127,7 +129,8 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     case loaded(Loaded)
     case missing
     case invalidated(String)
-    case unavailable(String)
+    /// The Keychain answered with an error (detail: its status code).
+    case failed(String)
   }
 
   /// `context`: an evaluated `LAContext` for signing; nil looks the key up without any
@@ -137,7 +140,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     do {
       record = try keychain.read(Self.deviceAccount)
     } catch {
-      return .unavailable(Self.describe(error))
+      return .failed("could not read the device key: \(Self.describe(error))")
     }
     guard let record, let first = record.first else { return .missing }
     let body = record.dropFirst()
@@ -161,7 +164,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
       case .success(nil):
         return .invalidated("the Keychain device key is gone")
       case .failure(let error):
-        return .unavailable(error.description)
+        return .failed("could not read the Keychain device key: \(error.description)")
       }
     case nil:
       return .invalidated("unknown device key record")
@@ -172,11 +175,11 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     switch loadDeviceKey() {
     case .loaded(let key):
       guard let pub = key.publicKey else {
-        return Self.status("unavailable", "the device key has no public key")
+        return Self.status("failed", "the device key has no public key")
       }
       return ["status": "ready", "publicKey": FlutterStandardTypedData(bytes: pub)]
-    case .unavailable(let why):
-      return Self.status("unavailable", why)
+    case .failed(let why):
+      return Self.status("failed", why)
     case .invalidated(let why):
       if !create { return Self.status("invalidated", why) }
       keychain.delete(Self.deviceAccount)
@@ -184,13 +187,19 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     case .missing:
       if !create { return ["status": "missing"] }
     }
+    let made: (record: Data, publicKey: Data)
     do {
-      let (record, pub) = try makeDeviceKey()
-      try keychain.write(Self.deviceAccount, record)
-      return ["status": "ready", "publicKey": FlutterStandardTypedData(bytes: pub)]
+      made = try makeDeviceKey()
     } catch {
-      return Self.status("unavailable", "could not create the device key: \(Self.describe(error))")
+      return Self.status("failed", "could not create the device key: \(Self.describe(error))")
     }
+    do {
+      try keychain.write(Self.deviceAccount, made.record)
+    } catch {
+      KeychainKey.delete()
+      return Self.status("failed", "could not store the device key: \(Self.describe(error))")
+    }
+    return ["status": "ready", "publicKey": FlutterStandardTypedData(bytes: made.publicKey)]
   }
 
   /// A Secure Enclave key if the Mac allows it, else the Keychain fallback.
@@ -245,7 +254,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
       // A key that is gone after registration can never sign again.
       case .missing: return Self.status("invalidated", "the device key is missing")
       case .invalidated(let why): return Self.status("invalidated", why)
-      case .unavailable(let why): return Self.status("unavailable", why)
+      case .failed(let why): return Self.status("failed", why)
       }
     }
   }
@@ -256,7 +265,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     let loaded: Loaded
     switch loadDeviceKey(context: context) {
     case .loaded(let found): loaded = found
-    case .unavailable(let why): return Self.status("unavailable", why)
+    case .failed(let why): return Self.status("failed", why)
     case .missing: return Self.status("invalidated", "the device key is missing")
     case .invalidated(let why): return Self.status("invalidated", why)
     }
@@ -309,7 +318,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
         "bytes": FlutterStandardTypedData(bytes: Data([Self.wrapVersion]) + sealed),
       ]
     } catch let error as KeychainError {
-      return Self.status(error.locked ? "unavailable" : "failed", error.description)
+      return Self.status("failed", error.description)
     } catch {
       return Self.status("failed", Self.describe(error))
     }
@@ -330,7 +339,7 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     } catch CryptoKitError.authenticationFailure {
       return Self.status("invalidated", "the item does not open with this Mac's wrapping key")
     } catch let error as KeychainError {
-      return Self.status(error.locked ? "unavailable" : "failed", error.description)
+      return Self.status("failed", error.description)
     } catch {
       return Self.status("failed", Self.describe(error))
     }
@@ -371,12 +380,14 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  /// `unavailable` only when this Mac cannot authenticate the user at all (no login
+  /// password); a prompt that cannot open now (`notInteractive`) or a lockout is
+  /// `failed`.
   private static func laAnswer(_ error: LAError) -> [String: Any] {
     switch error.code {
     case .userCancel, .appCancel, .systemCancel, .userFallback:
       return ["status": "cancelled"]
-    case .passcodeNotSet, .notInteractive, .biometryLockout, .biometryNotAvailable,
-      .biometryNotEnrolled:
+    case .passcodeNotSet, .biometryNotAvailable, .biometryNotEnrolled:
       return status("unavailable", "LAError \(error.code.rawValue)")
     default:
       return status("failed", "LAError \(error.code.rawValue)")
@@ -404,6 +415,8 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
 
   /// Error type and code only: never key material.
   private static func describe(_ error: Error) -> String {
+    // Bridged to NSError a KeychainError is "…KeychainError 1": keep its OSStatus.
+    if let keychain = error as? KeychainError { return keychain.description }
     let ns = error as NSError
     return "\(ns.domain) \(ns.code)"
   }
@@ -412,7 +425,6 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
 /// A Keychain error with its OSStatus.
 struct KeychainError: Error, CustomStringConvertible {
   let status: OSStatus
-  var locked: Bool { status == errSecInteractionNotAllowed }
   var description: String { "Keychain error \(status)" }
 }
 
@@ -423,18 +435,33 @@ struct KeychainError: Error, CustomStringConvertible {
 /// tied to this app's code signature.
 final class Keychain {
   private static let service = "dev.synk.platform-keys"
+  private static let log = Logger(subsystem: "dev.synk.synk", category: "platform-keys")
   private lazy var dataProtection: Bool = probeDataProtection()
 
+  /// Whether this build may use the data-protection Keychain, found with a write: a
+  /// read cannot tell. In an ad-hoc build on macOS 27 (sandboxed or not) a
+  /// data-protection `SecItemCopyMatching` answers errSecItemNotFound (-25300) and
+  /// only `SecItemAdd` answers errSecMissingEntitlement (-34018); a read probe made
+  /// v0.3.0 store the device key there and fail Set up (SPEC §11).
   private func probeDataProtection() -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: Self.service,
       kSecAttrAccount as String: "probe",
       kSecUseDataProtectionKeychain as String: true,
-      kSecReturnData as String: false,
     ]
-    let status = SecItemCopyMatching(query as CFDictionary, nil)
-    return status != errSecMissingEntitlement
+    var add = query
+    add[kSecValueData as String] = Data([0])
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    let status = SecItemAdd(add as CFDictionary, nil)
+    if status == errSecSuccess || status == errSecDuplicateItem {
+      SecItemDelete(query as CFDictionary)
+    }
+    let entitled = status != errSecMissingEntitlement
+    Self.log.info(
+      "keychain in use: \(entitled ? "data-protection" : "login", privacy: .public) (probe status \(status, privacy: .public))"
+    )
+    return entitled
   }
 
   private func base(_ account: String) -> [String: Any] {

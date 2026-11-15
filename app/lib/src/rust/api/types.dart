@@ -319,8 +319,13 @@ enum DeviceKeyState {
   /// The key is permanently invalidated (e.g. passcode removed).
   invalidated,
 
-  /// The key cannot be used right now.
+  /// The device cannot authenticate the user at all (no screen lock or login
+  /// password), so no key can be used.
   unavailable,
+
+  /// Creating, storing, or reading the key failed (platform or keychain error);
+  /// `detail` says why.
+  failed,
 }
 
 /// About a handle.
@@ -985,7 +990,8 @@ enum SynkErrorCode {
   /// Signing failed.
   signerFailed,
 
-  /// The key store failed.
+  /// The key store failed (including the platform failing to create, store, or read
+  /// the device key).
   keyStore,
 
   /// Not a connected contact.

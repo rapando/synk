@@ -2671,6 +2671,7 @@ impl SseDecode for crate::api::types::DeviceKeyState {
             1 => crate::api::types::DeviceKeyState::Missing,
             2 => crate::api::types::DeviceKeyState::Invalidated,
             3 => crate::api::types::DeviceKeyState::Unavailable,
+            4 => crate::api::types::DeviceKeyState::Failed,
             _ => unreachable!("Invalid variant for DeviceKeyState: {}", inner),
         };
     }
@@ -3861,6 +3862,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::DeviceKeyState {
             Self::Missing => 1.into_dart(),
             Self::Invalidated => 2.into_dart(),
             Self::Unavailable => 3.into_dart(),
+            Self::Failed => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4756,6 +4758,7 @@ impl SseEncode for crate::api::types::DeviceKeyState {
                 crate::api::types::DeviceKeyState::Missing => 1,
                 crate::api::types::DeviceKeyState::Invalidated => 2,
                 crate::api::types::DeviceKeyState::Unavailable => 3,
+                crate::api::types::DeviceKeyState::Failed => 4,
                 _ => {
                     unimplemented!("");
                 }

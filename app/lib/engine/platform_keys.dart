@@ -19,8 +19,9 @@ class PromptText {
 /// Enclave (or the Keychain fallback) + LocalAuthentication. Parameters and
 /// the macOS path in use: `docs/SPEC.md` §11.
 ///
-/// Never throws: a channel error or a malformed answer becomes `failed` (or
-/// `unavailable` for the device key). Details never contain key material.
+/// Never throws: a channel error, a missing plugin, or a malformed answer
+/// becomes `failed`. `unavailable` is kept for the one case the platform names
+/// it: no screen lock or login password. Details never contain key material.
 class ChannelPlatformKeys implements PlatformKeys {
   ChannelPlatformKeys({
     required this.registerPrompt,
@@ -40,14 +41,14 @@ class ChannelPlatformKeys implements PlatformKeys {
       'ready' => switch (a.bytes('publicKey')) {
         final Uint8List key when key.length == 65 && key[0] == 4 =>
           DeviceKeyResult.ready(key),
-        _ => const DeviceKeyResult.unavailable(
+        _ => const DeviceKeyResult.failed(
           'the platform returned a malformed public key',
         ),
       },
       'missing' => const DeviceKeyResult.missing(),
       'invalidated' => DeviceKeyResult.invalidated(detail),
       'unavailable' => DeviceKeyResult.unavailable(detail),
-      _ => DeviceKeyResult.unavailable(detail ?? 'unexpected answer'),
+      _ => DeviceKeyResult.failed(detail ?? 'unexpected answer'),
     };
   }
 
@@ -144,7 +145,8 @@ class NativeAnswer {
 }
 
 /// Calls [method]; a channel error, a missing plugin, or a malformed answer is
-/// `failed` with the error's type (never its payload).
+/// `failed` with the error's type (never its payload). A missing plugin is not
+/// `unavailable`: that status means only "no screen lock or login password".
 Future<NativeAnswer> callNative(
   MethodChannel channel,
   String method,
@@ -162,7 +164,7 @@ Future<NativeAnswer> callNative(
     }
     return const NativeAnswer('failed', 'malformed answer', {});
   } on MissingPluginException {
-    return const NativeAnswer('unavailable', 'no native key plugin', {});
+    return const NativeAnswer('failed', 'no native key plugin', {});
   } on PlatformException catch (e) {
     return NativeAnswer('failed', 'platform error ${e.code}', const {});
   } catch (e) {

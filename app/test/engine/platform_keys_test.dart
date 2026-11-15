@@ -48,17 +48,35 @@ void main() {
       expect(calls.single.arguments, {'create': true});
     });
 
-    test('a malformed key is unavailable', () async {
+    test('a malformed key is failed', () async {
       answer = (_) => {'status': 'ready', 'publicKey': _bytes(33, 2)};
       expect(
         (await keys.deviceKey(create: false)).status,
-        DeviceKeyStatus.unavailable,
+        DeviceKeyStatus.failed,
       );
       answer = (_) => {'status': 'ready'};
       expect(
         (await keys.deviceKey(create: false)).status,
-        DeviceKeyStatus.unavailable,
+        DeviceKeyStatus.failed,
       );
+    });
+
+    // v0.3.0 on macOS: a Keychain error at creation looked like "no login
+    // password". Only the platform's own `unavailable` means that.
+    test('a creation or Keychain failure is failed with its detail', () async {
+      answer = (_) => {
+        'status': 'failed',
+        'detail': 'could not store the device key: Keychain error -34018',
+      };
+      final r = await keys.deviceKey(create: true);
+      expect(r.status, DeviceKeyStatus.failed);
+      expect(r.detail, 'could not store the device key: Keychain error -34018');
+      expect(r.publicKey, isNull);
+
+      answer = (_) => {'status': 'nonsense'};
+      final odd = await keys.deviceKey(create: false);
+      expect(odd.status, DeviceKeyStatus.failed);
+      expect(odd.detail, 'unexpected answer');
     });
 
     test('missing, invalidated, unavailable keep their detail', () async {
@@ -77,30 +95,37 @@ void main() {
       expect(un.detail, 'no lock');
     });
 
-    test('channel errors never throw', () async {
+    test('channel errors never throw and are failed', () async {
       answer = (_) => PlatformException(code: 'boom');
-      expect(
-        (await keys.deviceKey(create: false)).status,
-        DeviceKeyStatus.unavailable,
-      );
+      final boom = await keys.deviceKey(create: false);
+      expect(boom.status, DeviceKeyStatus.failed);
+      expect(boom.detail, 'platform error boom');
       answer = (_) => 'not a map';
       expect(
         (await keys.deviceKey(create: false)).status,
-        DeviceKeyStatus.unavailable,
+        DeviceKeyStatus.failed,
       );
     });
 
-    test('a missing plugin is unavailable', () async {
+    test('a missing plugin is failed, not "no screen lock"', () async {
       final none = ChannelPlatformKeys(
         registerPrompt: _register,
         rotatePrompt: _rotate,
         channel: const MethodChannel('test/no_plugin'),
       );
+      final r = await none.deviceKey(create: true);
+      expect(r.status, DeviceKeyStatus.failed);
+      expect(r.detail, 'no native key plugin');
+      expect((await none.wrap(_bytes(4))).status, SecretStatus.failed);
       expect(
-        (await none.deviceKey(create: true)).status,
-        DeviceKeyStatus.unavailable,
+        (await none.sign(SignPurpose.register, [_bytes(1)])).status,
+        SignStatus.failed,
       );
-      expect((await none.wrap(_bytes(4))).status, SecretStatus.unavailable);
+      final unlocker = ChannelUnlocker(
+        prompt: const PromptText(title: 'Unlock', reason: 'unlock'),
+        channel: const MethodChannel('test/no_plugin'),
+      );
+      expect(await unlocker.unlock(), UnlockOutcome.failed);
     });
   });
 

@@ -383,6 +383,9 @@ class AppLocalizationsEn extends AppLocalizations {
       'Synk uses your PIN, pattern or fingerprint to protect your key.';
 
   @override
+  String get keyCreateFailedMac => 'Synk couldn\'t create its key on this Mac.';
+
+  @override
   String get approvalWaitingTitle => 'Waiting for approval';
 
   @override

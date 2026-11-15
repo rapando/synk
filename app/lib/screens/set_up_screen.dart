@@ -32,6 +32,10 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
 
   /// The device has no screen lock / login password.
   bool _noScreenLock = false;
+
+  /// macOS: Synk couldn't create its key (Secure Enclave or Keychain error);
+  /// the engine's technical detail as a sentence.
+  String? _keyFailure;
   bool _busy = false;
 
   @override
@@ -60,17 +64,28 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
     try {
       await ref.read(identityRepositoryProvider).register(name);
       // The root switches to the app once the identity changes.
-      if (mounted) setState(() => _noScreenLock = false);
+      if (mounted) {
+        setState(() {
+          _noScreenLock = false;
+          _keyFailure = null;
+        });
+      }
     } on EngineError catch (e) {
       if (!mounted) return;
+      final macOS = ref.read(isMacOSProvider);
       setState(() {
+        _keyFailure = null;
         switch (e.code) {
           case EngineErrorCode.usernameTaken:
             _taken = name;
           case EngineErrorCode.unlockCancelled:
             break;
+          // Only "no screen lock or login password" (SPEC §11).
           case EngineErrorCode.keyUnavailable:
             _noScreenLock = true;
+          case EngineErrorCode.keyStore when macOS:
+            _noScreenLock = false;
+            _keyFailure = errorSentence(e.message);
           default:
             _error = errorSentence(e.message);
         }
@@ -103,12 +118,19 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
         ? l10n.continueTouchId
         : l10n.continueFingerprint;
 
-    final action = _noScreenLock
+    final keyFailure = _keyFailure;
+    final Widget? notice = keyFailure != null
+        ? _KeyFailedNotice(detail: keyFailure)
+        : _noScreenLock
+        ? NoScreenLockNotice(macOS: macOS)
+        : null;
+
+    final action = notice != null
         ? Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              NoScreenLockNotice(macOS: macOS),
+              notice,
               const SizedBox(height: SynkSpace.s18),
               SecondaryButton(
                 label: l10n.tryAgain,
@@ -224,6 +246,35 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// "Synk couldn't create its key on this Mac." and the technical detail in a
+/// muted line (same layout as [NoScreenLockNotice]).
+class _KeyFailedNotice extends StatelessWidget {
+  const _KeyFailedNotice({required this.detail});
+
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l10n.keyCreateFailedMac,
+            textAlign: TextAlign.center,
+            style: SynkText.body,
+          ),
+          const SizedBox(height: SynkSpace.s6),
+          Text(detail, textAlign: TextAlign.center, style: SynkText.caption),
+        ],
       ),
     );
   }
