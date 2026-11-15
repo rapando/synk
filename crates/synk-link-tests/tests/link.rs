@@ -528,11 +528,16 @@ async fn expired_sessions_log_in_again_and_a_server_restart_resumes_the_transfer
         .wait_link("back online", |e| *e == LinkEvent::State(LinkState::Online))
         .await;
 
-    // A relayed transfer in progress when the server restarts.
+    // A relayed transfer in progress when the server restarts. The sender stops after 20
+    // of the 60 leaves until the server is back: the receiver reports progress only
+    // from its first checkpoint (1 s), by when a fast sender had served nearly the whole
+    // file, so the restart could come after delivery, and `clear_events` then dropped
+    // the `Delivered` the test waits for (CI: "states of the transfer: []").
     alice
         .start_engine(EngineOpts {
             relay_only: true,
             serve_delay: Some(Duration::from_millis(30)),
+            hold_serving_after: Some(20),
             ..EngineOpts::default()
         })
         .await;
@@ -555,9 +560,14 @@ async fn expired_sessions_log_in_again_and_a_server_restart_resumes_the_transfer
             .then_some(())
     })
     .await;
+    assert!(
+        !alice.states(id).iter().any(TransferState::is_terminal),
+        "the transfer is still under way at the restart"
+    );
     alice.clear_events();
     bob.clear_events();
     srv.restart().await;
+    alice.release_serving();
     // Links reconnect, re-read contacts, re-publish presence; the transfer continues.
     alice
         .wait_link("online after restart", |e| {
