@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/rapando/synk/compare/v0.2.0...v0.2.1) (2026-11-15)
+
+
+### Bug Fixes
+
+* **app:** end-to-end tests and fixes from the first local test run ([3ae93b1](https://github.com/rapando/synk/commit/3ae93b131186294a35be2e80a1e1fbb5ce06ab5a))
+* close follow-up security review findings ([84ea50b](https://github.com/rapando/synk/commit/84ea50bdaac8f25bd3117196ed8533f324b864c2))
+
 ## [0.2.0](https://github.com/rapando/synk/compare/v0.1.0...v0.2.0) (2026-11-14)
 
 
