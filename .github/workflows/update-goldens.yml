@@ -20,16 +20,48 @@ env:
 jobs:
   goldens:
     name: Regenerate Flutter goldens (macOS)
-    # Must match the golden job in ci.yml.
-    runs-on: macos-26
+    # Must match the golden job in ci.yml (same MACOS_RUNNER selection).
+    # The repository variable MACOS_RUNNER picks another runner: a plain label
+    # (macos-26) or a JSON array (["self-hosted","macOS","ARM64"], the owner's Mac;
+    # docs/RELEASING.md "Self-hosted Mac runner"). Unset: macos-26.
+    runs-on: ${{ (startsWith(vars.MACOS_RUNNER, '[') || startsWith(vars.MACOS_RUNNER, '"')) && fromJSON(vars.MACOS_RUNNER) || vars.MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 30
+    env:
+      # Inside the workspace, so nothing lands in a shared location on a
+      # self-hosted runner; deleted by the last step.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
+      # Fails early on a full runner disk (same check as the macOS app build).
+      - name: Free disk check
+        run: |
+          need_gib=15
+          avail_kib="$(df -Pk . | awk 'NR==2 {print $4}')"
+          avail_gib=$((avail_kib / 1024 / 1024))
+          echo "Free on the work volume: ${avail_gib} GiB (need ${need_gib} GiB)"
+          if [ "$avail_kib" -lt $((need_gib * 1024 * 1024)) ]; then
+            echo "::error::Only ${avail_gib} GiB free on the runner's work volume; this job needs at least ${need_gib} GiB. Free disk space on the runner and run the job again (docs/RELEASING.md \"Self-hosted Mac runner\")."
+            exit 1
+          fi
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - if: runner.environment != 'self-hosted'
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
+      # Self-hosted: the Flutter already installed on the Mac (no second SDK).
+      - name: Flutter on the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! command -v flutter >/dev/null; then
+            echo "::error::flutter is not on the runner's PATH (docs/RELEASING.md \"Self-hosted Mac runner\")."
+            exit 1
+          fi
+          have="$(flutter --version --machine | sed -n 's/.*"frameworkVersion": *"\([^"]*\)".*/\1/p')"
+          echo "Using $(command -v flutter), Flutter ${have:-unknown}"
+          if [ "$have" != "$FLUTTER_VERSION" ]; then
+            echo "::warning::The runner Mac has Flutter ${have:-unknown}; CI pins $FLUTTER_VERSION. Goldens may differ until the Mac's Flutter is updated."
+          fi
       - name: Fetch Dart packages
         working-directory: app
         run: flutter pub get
@@ -51,3 +83,14 @@ jobs:
           name: goldens
           path: ${{ runner.temp }}/goldens/
           if-no-files-found: error
+      # Success or failure: delete the build output (a self-hosted Mac keeps the
+      # workspace between runs). ~/.pub-cache is shared and kept.
+      - name: Delete build output
+        if: always()
+        run: |
+          rm -rf target app/build app/.dart_tool/build
+          if [ -d app/rust_builder ]; then
+            find app/rust_builder -type d \( -name build -o -name .dart_tool \) -prune -exec rm -rf {} +
+          fi
+          rm -rf "$RUNNER_TEMP/goldens"
+          df -h .
