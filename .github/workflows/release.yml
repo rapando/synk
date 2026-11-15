@@ -6,6 +6,8 @@ name: Release
 #   2. If that push merged the release PR, release-please tags v<version> and creates
 #      the GitHub Release; the app is built from the tag and attached to it as
 #      Synk-<version>-macos-arm64.zip and Synk-<version>-android.apk.
+#      Its `site` job updates the download page; its `server` job redeploys the
+#      production server from the tag (deploy.yml).
 #   3. Otherwise a dev build runs (Synk-<version>-dev.<run_number>+<sha> artifacts).
 # Both kinds of build run here, not in a separate push workflow, so github.run_number
 # (the --build-number) is one counter that only grows.
@@ -88,6 +90,56 @@ jobs:
             "dist/Synk-${VERSION}-macos-arm64.zip" \
             "dist/Synk-${VERSION}-android.apk" \
             --clobber --repo "$GITHUB_REPOSITORY"
+
+  # The public download page on the owner's server (the repository is private, so
+  # Release assets are not public): copies this release's two files to the server and
+  # re-renders the page (site/deploy.sh; docs/RELEASING.md "Download site"). Until the
+  # `site` environment has SITE_HOST, it prints a notice and succeeds.
+  site:
+    name: Download site
+    needs: [release-please, attach]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: site
+    # One deploy at a time (shared with site.yml); never cancel one part-way.
+    concurrency:
+      group: synk-site-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read # gh release download (private repository)
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - name: Test site/build.py
+        run: python3 -m unittest discover -s site
+      - name: Deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release-please.outputs.version }}
+          SITE_HOST: ${{ vars.SITE_HOST }}
+          SITE_USER: ${{ vars.SITE_USER }}
+          SITE_PORT: ${{ vars.SITE_PORT }}
+          SITE_SSH_KEY: ${{ secrets.SITE_SSH_KEY }}
+          SITE_KNOWN_HOSTS: ${{ secrets.SITE_KNOWN_HOSTS }}
+        run: site/deploy.sh "$VERSION" always
+
+  # Redeploys the production server from the release tag (deploy.yml; RUNBOOK.md
+  # "Deploying with GitHub Actions"). Independent of the app build. Until the
+  # `production` environment has SERVER_HOST, it prints a notice and succeeds. Its
+  # secrets are environment secrets of `production`, so none are passed from here.
+  server:
+    name: Server deploy
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      version: ${{ needs.release-please.outputs.version }}
 
   # Dev builds get no signing secrets (security review F-2): their APKs are
   # debug-signed and cannot update an installed release.

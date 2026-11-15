@@ -5,7 +5,13 @@ work: backups, upgrades, monitoring, and costs. Commands are copy-paste ready. L
 starting with `$` run on your Mac; lines starting with `vm$` run on the server as the
 `deploy` user. Replace `example.com` with your domain everywhere.
 
-Nothing in this repository deploys by itself. You run these steps.
+**Recommended path: GitHub Actions (§20).** Once the GitHub variables and secrets in
+`domain.env` are set, the Deploy workflow bootstraps a fresh Vultr VM (users,
+firewall, Docker, SSH hardening) and deploys every release and every change to
+`deploy/` or `server/` on `main`. §1, §2, and §5a-§6 still explain the choices behind
+its settings; §8-§17 (migrations, backups, logs, monitoring, costs) apply to both
+paths. The manual steps in §3-§7, §11, and §12 remain as the fallback when GitHub
+Actions is unavailable.
 
 ## 0. What gets deployed
 
@@ -13,7 +19,7 @@ One Vultr VM runs everything with Docker Compose (`deploy/docker-compose.yml`):
 
 | Container | Job | Reachable from the internet |
 |---|---|---|
-| `caddy` | TLS (automatic Let's Encrypt certificates), reverse proxy, invite page | TCP 80, TCP 443 |
+| `caddy` | TLS (automatic Let's Encrypt certificates), reverse proxy, invite page, download page (§19) | TCP 80, TCP 443 |
 | `synk-server` | API + `/v1/events` WebSocket (8080), iroh relay (3340), QUIC address discovery | UDP 7842 only (8080/3340 only through Caddy) |
 | `postgres` | PostgreSQL 17: usernames, device keys, contacts, invites, hold metadata | no |
 | `cert-sync` | Copies Caddy's `relay.<domain>` certificate to `synk-server` for QUIC (see below) | no (no network at all) |
@@ -25,7 +31,7 @@ Hostnames (all on one IPv4 address):
 |---|---|
 | `api.example.com` | the API and `/v1/events` |
 | `relay.example.com` | the iroh relay (WebSocket) over HTTPS; QUIC address discovery on UDP 7842; `http://relay.example.com/generate_204` over plain HTTP (no redirect) |
-| `example.com` | invite links `https://example.com/i/<token>` and `/.well-known/assetlinks.json` |
+| `example.com` | the download page `https://example.com/` (§19), invite links `https://example.com/i/<token>`, and `/.well-known/assetlinks.json` |
 
 **Why `api.` and not the apex for the API:** the apex then serves only static pages
 for people (invite links, App Links), with its own rules: it writes no access log (so
@@ -531,7 +537,8 @@ Ways to lower cost: more direct connections (no relay), lower
    The app's manifest also needs an `autoVerify` intent filter for `https://example.com/i/`
    (app task, not deployment).
 6. **Invite page wording and download link**: `deploy/www/invite.html` has placeholder
-   text; set `SYNK_APP_DOWNLOAD_URL` once there is a download page.
+   text; set `SYNK_APP_DOWNLOAD_URL=https://example.com/` once the download page is
+   live (§19).
 7. **Relay rate cap and VM size** from real measurements (network-testing profiles,
    task 19) rather than the estimates in §1.
 8. **Your IP for SSH**: if your home IP changes, update the Vultr firewall and `ufw`
@@ -545,3 +552,212 @@ Caddy's local CA instead of Let's Encrypt, SeaweedFS as the S3 store, host ports
 removes it with its volumes. Differences from production: no ACME, and the smoke
 test's online device uses a plain-HTTP relay listener that exists only in the local
 overlay (synk-cli's relay client trusts only public certificate authorities).
+
+## 19. Download site
+
+The GitHub repository is private, so testers cannot download the Release assets.
+Instead `https://example.com/` serves a download page with the app files, from
+`/srv/synk-site` on the VM (outside the repository checkout):
+
+    /srv/synk-site/index.html  site.css  site.js  fonts/
+    /srv/synk-site/downloads/manifest.json            versions, sizes, SHA-256, dates
+    /srv/synk-site/downloads/<version>/Synk-<version>-macos-arm64.zip
+    /srv/synk-site/downloads/<version>/Synk-<version>-android.apk
+
+GitHub Actions fills it on every release (the `site` job in `release.yml`) and when
+the page's sources in `site/` change (`site.yml`); it keeps the newest 5 versions.
+Caddy mounts the directory read-only (`SYNK_SITE_DIR`, default `/srv/synk-site`) and
+serves `/` (5-minute cache), `/site.css`, `/site.js`, `/fonts/*` (long cache), and
+`/downloads/*` (`.apk` as `application/vnd.android.package-archive`, `.zip` as
+`application/zip`, always `Content-Disposition: attachment`, long cache). Like the
+invite page, the apex host writes no access log. Until the first upload, `/` answers
+404. Workflow setup (GitHub environment, secrets, variables): `docs/RELEASING.md`
+"Download site".
+
+Uploads use their own account, `synk-site`, which can do nothing but rsync inside
+`/srv/synk-site`:
+
+- its only SSH key is forced to `rrsync -munge /srv/synk-site` (both in
+  `authorized_keys`, with `restrict`, and by an sshd `Match User synk-site` block with
+  `ForceCommand`): no shell, no other command, no port/agent/X11 forwarding, no tty,
+  paths outside the directory (`..`, absolute paths) refused, symlinks munged;
+- `authorized_keys` belongs to root, so the account cannot change it;
+- it has no password and is not in `sudo` or `docker`.
+
+`rrsync` comes with Ubuntu 24.04's `rsync` package (`/usr/bin/rrsync`, rsync 3.2.7;
+options `-ro`, `-wo`, `-munge`, `-no-del`, `-no-lock`) and needs `python3`. The account
+is deliberately not `-wo` (write-only): each deploy reads back
+`downloads/manifest.json` and the directory listing (all public on the website anyway)
+and deletes versions beyond the newest 5.
+
+1. On your Mac, make a key pair used only by GitHub Actions:
+
+       $ ssh-keygen -t ed25519 -N '' -C synk-site-deploy -f ~/.ssh/synk-site-deploy
+
+2. Get the repository onto the VM (§4 or §11), then create the account (idempotent;
+   re-run it to replace the key):
+
+       $ scp ~/.ssh/synk-site-deploy.pub deploy@VM_IP:/tmp/
+       vm$ sudo /opt/synk/deploy/scripts/site-user-setup.sh /tmp/synk-site-deploy.pub
+       vm$ rm /tmp/synk-site-deploy.pub
+
+   It prints the VM's ed25519 host key; compare its fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VM.
+
+3. **Let GitHub's runners reach SSH.** §3 allows TCP 22 only from your own IP, but
+   GitHub-hosted runners connect from changing addresses (thousands of ranges listed
+   under `actions` in `https://api.github.com/meta`, too many for the Vultr firewall).
+   The simple choice is to open TCP 22 to everyone: password logins are already off
+   (§3), every account needs a key, and `fail2ban` bans repeated failures.
+
+       Vultr Firewall: TCP 22, source anywhere (IPv4)
+       vm$ sudo ufw allow 22/tcp
+
+   If you do not want SSH open to the internet, the alternatives are a self-hosted
+   runner or a VPN such as Tailscale on the runner; both are outside this runbook. A
+   different SSH port is possible: set the `SITE_PORT` variable (docs/RELEASING.md).
+
+4. Mount the directory into Caddy (once, after updating the repository on the VM; the
+   mount is in `docker-compose.yml`):
+
+       vm$ cd /opt/synk/deploy && docker compose up -d caddy
+
+   If Docker started before step 2, it created `/srv/synk-site` as root; the script
+   already handed it to `synk-site`.
+
+5. Check from your Mac that the account is locked down (each must fail as shown):
+
+       $ ssh -i ~/.ssh/synk-site-deploy synk-site@VM_IP              # PTY allocation request failed
+       $ ssh -i ~/.ssh/synk-site-deploy synk-site@VM_IP id           # rrsync error: ... does not run rsync
+       $ rsync -e "ssh -i ~/.ssh/synk-site-deploy" /etc/hosts synk-site@VM_IP:../x   # do not use .. in arg
+
+   (macOS's own `rsync` is openrsync; use Homebrew's `rsync` for the last one if it
+   complains.)
+
+6. Add the key and host key to GitHub (docs/RELEASING.md "Download site"), then run
+   Actions -> Site -> Run workflow once. Afterwards set
+   `SYNK_APP_DOWNLOAD_URL=https://example.com/` in `.env` and
+   `docker compose up -d caddy`, so the invite page's "Get Synk" link points here.
+
+Disk: two files per version, five versions (about 0.7 GB at today's sizes). Bandwidth:
+every download is VM egress (§16). To remove a version by hand, delete its directory
+and run the Site workflow; the next deploy drops it from the manifest. To revoke the
+key, empty `/var/lib/synk-site/.ssh/authorized_keys` (or `sudo userdel synk-site`;
+the files stay).
+
+## 20. Deploying with GitHub Actions
+
+`.github/workflows/deploy.yml` (environment `production`) sets up and updates the VM
+from GitHub variables and secrets only. Every one of them, with sample values, the
+DNS records, and the exact `gh` commands is in **`domain.env`** at the repository root.
+Until the `SERVER_HOST` variable exists, every run prints a notice and succeeds.
+
+**When it runs:** every push to `main` that changes `deploy/` or `server/` (not
+`*.md`); after every release (`release.yml` job `server`, building the release tag);
+and by hand: Actions -> Deploy -> Run workflow (branch `main`), with inputs
+`bootstrap` and `ref` (a release tag `vX.Y.Z` to roll back to).
+
+**What a run does:**
+
+1. **Settings and server access** (`deploy/scripts/ci-deploy.sh config`, then
+   `access`). Checks every variable and secret first (a missing `SYNK_DB_PASSWORD` or
+   `SYNK_ADMIN_PASSWORD` stops the run with the command that creates it; the database
+   password is never generated, it must stay the same forever). Then logs in as
+   `deploy` with `DEPLOY_SSH_KEY`, host key pinned by `SERVER_KNOWN_HOSTS`. If that
+   works, nothing else happens here. If it fails and `SERVER_ROOT_PASSWORD` (or
+   `SERVER_ROOT_SSH_KEY`) exists, it **bootstraps** the VM as root with
+   `deploy/scripts/server-bootstrap.sh`:
+   - `provision`: Docker Engine + compose plugin from Docker's apt repository (key
+     fingerprint checked), `ufw` (deny incoming except 22/tcp, 80/tcp, 443/tcp,
+     7842/udp), `fail2ban` (sshd jail: 5 failures in 10 min -> 1 h ban),
+     `unattended-upgrades`, a 2 GB swap file, the user `deploy` (group `docker`, no
+     password, **no sudo**, the public half of `DEPLOY_SSH_KEY` with `restrict`, plus
+     your own keys from `SERVER_ADMIN_SSH_KEYS`), `/opt/synk/deploy`, the hold directory
+     (`SYNK_HOLDS_DIR`, default `/srv/synk-holds`, uid 10001, mode 700), the
+     `synk-site` upload account (§19, from `SITE_SSH_PUBLIC_KEY`), and the daily backup
+     cron job of §10 (as `deploy`, log in `/var/log/synk-backup.log`);
+   - checks that `deploy` can now log in (if not, it stops here: SSH is untouched);
+   - `harden`: `/etc/ssh/sshd_config.d/10-synk-hardening.conf` with
+     `PermitRootLogin no`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`,
+     verified with `sshd -t` and `sshd -T` before sshd reloads;
+   - checks that `deploy` still logs in and that root is now refused.
+
+   Every step is idempotent. Once `deploy` works, the root step is skipped entirely
+   (also when `bootstrap` is ticked), so **delete `SERVER_ROOT_PASSWORD` after the
+   first green run**; root keeps its password only for the Vultr web console.
+2. **Build** (no secrets in this job): `deploy/Dockerfile` for `linux/$SERVER_ARCH`
+   (default `amd64`, on a native runner), tagged `synk-server:<version>` for releases
+   and `synk-server:sha-<12 hex>` otherwise, saved with `docker save | gzip` as a
+   one-day workflow artifact. No registry is involved.
+3. **Deploy** (`ci-deploy.sh deploy`):
+   - rsync of `deploy/` (from the built commit or tag) to `/opt/synk/deploy`, deleting
+     stale files but never `.env`, `backups/`, or `secrets/`;
+   - `/opt/synk/deploy/.env` written from the variables and secrets (mode 600, owner
+     `deploy`; values single-quoted). **Do not edit it on the VM**: the next run
+     replaces it. Change the GitHub variable or secret and run Deploy instead.
+     Settings without their own variable go in `SYNK_SERVER_ENV_EXTRA`;
+   - `docker load` of the image over SSH; the hold directory and
+     `secrets/fcm` handed to uid 10001 through a throwaway container (deploy has no
+     sudo); the FCM key, if `SYNK_FCM_SERVICE_ACCOUNT_JSON` is set, written there as
+     uid 10001, mode 600;
+   - `docker compose pull postgres caddy cert-sync`, then
+     `docker compose up -d --no-build --remove-orphans --wait` (up to 15 min: the first
+     start waits for the relay certificate, so **DNS must point at the VM first**).
+     Migrations run when `synk-server` starts (§8). On failure it prints the last log
+     lines of each service;
+   - keeps the three newest `synk-server` images (for rollback) and prunes the rest;
+   - waits for `https://api.<domain>/healthz` (5 min), then runs
+     `deploy/scripts/smoke.sh` with `SMOKE_ACCOUNTS=0`: health, relay over TLS and plain
+     HTTP, WebSocket upgrade, invite page, `assetlinks.json`. It registers **no**
+     accounts in production (with `SYNK_REQUIRE_APPROVAL=true` they would stay
+     pending). The full smoke test (§9) stays manual. With approval on, its two
+     throwaway `smoke_…` accounts cannot log in until approved at
+     `https://api.<domain>/admin`, so run it while `SYNK_REQUIRE_APPROVAL=false` (set the
+     variable, run Deploy, test, set it back, run Deploy) or skip it.
+
+**First deployment, in order** (commands in `domain.env` section 4):
+
+1. Create the VM (Vultr: Cloud Compute, Ubuntu 24.04 x64, §1 for region and size). Do
+   **not** link a Vultr Firewall group, or link one that allows TCP 22 from anywhere
+   plus 80/443/tcp and 7842/udp: GitHub's runners connect from changing addresses
+   (§19 step 3). Note the IP and root password.
+2. Buy the domain and add the three A records (§2); wait until `dig` shows them.
+3. Create the `production` environment (deployable only from `main`), the keys, the
+   variables, and the secrets. Get the host key with `ssh-keyscan` and compare its
+   fingerprint with the one the Vultr web console shows for
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+4. Run Deploy with `bootstrap` ticked. Watch it; the first run takes 20-40 minutes
+   (packages, the Rust build, the first certificates).
+5. Delete `SERVER_ROOT_PASSWORD` (and `SERVER_ROOT_SSH_KEY`).
+6. Run the Site workflow once (§19); the `site` environment uses the same host key
+   value as `SERVER_KNOWN_HOSTS`.
+
+**On the VM afterwards** (with your key in `SERVER_ADMIN_SSH_KEYS`):
+`ssh deploy@<ip>`, then `cd /opt/synk/deploy` and the commands of §10-§15 work as
+written (`docker compose ps`, `logs`, `backup-db.sh`, `restore-test.sh`). `deploy` has
+no sudo; membership in `docker` is root-equivalent, so its keys are as valuable as root's.
+
+**Rollback:** Actions -> Deploy -> Run workflow, `ref` = the previous release tag
+(e.g. `v0.2.0`): it rebuilds that tag and deploys it with that tag's `deploy/` files.
+§12's caveat applies: migrations are not rolled back.
+
+**Changing settings:** change the variable or secret, then Run workflow (no `ref`).
+Never change `SYNK_DB_PASSWORD` this way alone: PostgreSQL keeps the password of its
+first start. To rotate it, first
+`docker compose exec postgres psql -U synk -d synk -c "ALTER ROLE synk PASSWORD '<new>'"`
+on the VM, then update the secret and run Deploy.
+
+**Root-only changes after the bootstrap** (root SSH is off, deploy has no sudo): open
+the Vultr web console as root. The scripts are on the VM after every deploy:
+
+    # new site key:
+    bash /opt/synk/deploy/scripts/site-user-setup.sh 'ssh-ed25519 AAAA... synk-site-deploy'
+    # new deploy key / admin keys (replaces the managed block in authorized_keys):
+    bash /opt/synk/deploy/scripts/server-bootstrap.sh provision --deploy-key /root/deploy.pub --admin-keys /root/admin.pub
+
+**Not done by the workflow:** the Vultr firewall group, Block Storage mounts (§6b),
+the S3 bucket and its lifecycle rule (§6a), off-VM backup copies (§10), uptime
+monitoring (§14). The manual path's SSH rule (§3: port 22 only from your IP) does not
+fit GitHub-hosted runners; here SSH is open to the internet, protected by key-only
+logins, no root login, and fail2ban. Docker-published ports bypass `ufw`; the compose
+file publishes only 80, 443, and 7842/udp.

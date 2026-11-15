@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0B0F17">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Download Synk for Mac and Android. Send files straight to your own devices, peer-to-peer and end-to-end encrypted.">
+<title>Synk — Download</title>
+<link rel="stylesheet" href="site.css?v={{css_hash}}">
+<script src="site.js?v={{js_hash}}" defer></script>
+</head>
+<!--
+  Rendered by site/build.py from site/template.html; do not edit on the server.
+  No external requests: fonts, styles, and the script are served from this domain.
+-->
+<body>
+<div class="page">
+<header class="site-header">
+<span class="wordmark">Synk</span>
+</header>
+
+<main>
+<section class="intro">
+<h1>Send files straight to your own devices.</h1>
+<p class="lede">Peer-to-peer and end-to-end encrypted. Transfers pick up where they stopped.</p>
+<p class="version mono">Version {{version}} · {{date}}</p>
+</section>
+
+<div class="cards">
+<section class="card" id="card-mac" data-platform="mac" aria-labelledby="mac-title">
+<h2 id="mac-title">Mac</h2>
+<p class="card-sub">Apple silicon (M1 or newer)</p>
+<a class="button button-primary" href="{{mac_href}}" download>Download for Mac</a>
+<p class="meta mono">{{mac_name}} · {{mac_size}}</p>
+<p class="note">Not notarised yet. The first time, right-click Synk in Applications and choose Open.</p>
+<details class="checksum">
+<summary>SHA-256</summary>
+<div class="checksum-body">
+<code class="hash mono" id="mac-sha256">{{mac_sha256}}</code>
+<button type="button" class="copy" data-copy="mac-sha256" aria-label="Copy the SHA-256 checksum for Mac" hidden>Copy</button>
+</div>
+</details>
+</section>
+
+<section class="card" id="card-android" data-platform="android" aria-labelledby="android-title">
+<h2 id="android-title">Android</h2>
+<p class="card-sub">Android 7 or newer</p>
+<a class="button button-primary" href="{{android_href}}" download>Download for Android</a>
+<p class="meta mono">{{android_name}} · {{android_size}}</p>
+<p class="note">When Android asks, allow installs from your browser.</p>
+<details class="checksum">
+<summary>SHA-256</summary>
+<div class="checksum-body">
+<code class="hash mono" id="android-sha256">{{android_sha256}}</code>
+<button type="button" class="copy" data-copy="android-sha256" aria-label="Copy the SHA-256 checksum for Android" hidden>Copy</button>
+</div>
+</details>
+</section>
+</div>
+
+{{changelog}}
+
+{{earlier}}
+</main>
+
+<footer class="site-footer">
+<p>Synk is in early testing.</p>
+</footer>
+</div>
+</body>
+</html>

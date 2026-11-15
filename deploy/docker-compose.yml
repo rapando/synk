@@ -127,6 +127,10 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/sites.d:/etc/caddy/sites.d:ro
       - ./www:/srv/www:ro
+      # Download page and app files, uploaded by GitHub Actions as the synk-site user
+      # (RUNBOOK.md "Download site"); outside the repo checkout so `git pull` never
+      # touches them. Empty until the first deploy (the apex answers 404 until then).
+      - ${SYNK_SITE_DIR:-/srv/synk-site}:/srv/synk-site:ro
       # Certificates, keys, and ACME account (back up nothing: Caddy re-issues).
       - caddy-data:/data
       - caddy-config:/config

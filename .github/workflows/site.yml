@@ -1,0 +1,53 @@
+name: Site
+
+# Re-renders and redeploys the public download page (site/) for the latest release
+# when the page's sources change on main, or on demand. App files already on the
+# server are reused; they are downloaded from the GitHub Release only when that
+# version's directory is missing there. Releases themselves are deployed by the `site`
+# job in release.yml. Setup: docs/RELEASING.md "Download site". Until the `site`
+# environment has SITE_HOST, the run prints a notice and succeeds.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to (re)deploy, x.y.z; empty = the latest release"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Download site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: site
+    # One deploy at a time (shared with release.yml's `site` job).
+    concurrency:
+      group: synk-site-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read # gh release view/download (private repository)
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Test site/build.py
+        run: python3 -m unittest discover -s site
+      - name: Deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          SITE_HOST: ${{ vars.SITE_HOST }}
+          SITE_USER: ${{ vars.SITE_USER }}
+          SITE_PORT: ${{ vars.SITE_PORT }}
+          SITE_SSH_KEY: ${{ secrets.SITE_SSH_KEY }}
+          SITE_KNOWN_HOSTS: ${{ secrets.SITE_KNOWN_HOSTS }}
+        # deploy.sh validates the version (strict x.y.z) before using it.
+        run: site/deploy.sh "${INPUT_VERSION:-latest}" if-missing

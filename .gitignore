@@ -38,8 +38,12 @@ app/rust_builder/android/build/
 /tests/net/results/
 /tests/net/.state.json
 __pycache__/
+# Download page preview (just site-preview)
+/site/_preview/
 # Push (task 18): Firebase files are owner-provided and never committed.
 /deploy/secrets/
 *service-account*.json
 app/android/app/google-services.json
 app/android/build/
+# Real production values, if you keep a local copy (domain.env documents the names).
+/domain.local.env

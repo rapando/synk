@@ -1,0 +1,22 @@
+{
+  "_note": "PREVIEW ONLY (just site-preview): sizes and SHA-256 values are FAKE. The real manifest is written by site/build.py on deploy.",
+  "schema": 1,
+  "versions": [
+    {
+      "version": "0.2.1",
+      "date": "2026-11-15",
+      "files": {
+        "mac": {"name": "Synk-0.2.1-macos-arm64.zip", "size": 38000000, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+        "android": {"name": "Synk-0.2.1-android.apk", "size": 95000000, "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"}
+      }
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-11-14",
+      "files": {
+        "mac": {"name": "Synk-0.2.0-macos-arm64.zip", "size": 37900000, "sha256": "00000000deadbeef00000000deadbeef00000000deadbeef00000000deadbeef"},
+        "android": {"name": "Synk-0.2.0-android.apk", "size": 94800000, "sha256": "deadbeef00000000deadbeef00000000deadbeef00000000deadbeef00000000"}
+      }
+    }
+  ]
+}
