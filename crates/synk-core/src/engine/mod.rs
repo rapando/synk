@@ -295,6 +295,29 @@ pub(crate) struct TestHooks {
     pub hello_stall: Mutex<Option<Duration>>,
     /// Dials started (each address a dial tries counts once).
     pub dials: std::sync::atomic::AtomicU64,
+    /// Receiver: holds taken by incoming transfers as a source so far.
+    pub holds_attached: std::sync::atomic::AtomicU64,
+    /// Receiver, once: a recovery that has read the store waits until this many holds
+    /// were attached before it uses what it read (a slow recovery that a hold overtakes).
+    pub recovery_waits_for: Mutex<Option<u64>>,
+    /// Set when that recovery has read the store and waits.
+    pub recovery_read: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(test)]
+impl TestHooks {
+    /// See `recovery_waits_for` (blocking; at most 10 s).
+    pub(crate) fn pause_recovery(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(holds) = lock(&self.recovery_waits_for).take() else {
+            return;
+        };
+        self.recovery_read.store(true, SeqCst);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while self.holds_attached.load(SeqCst) < holds && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +341,9 @@ impl Default for TestHooks {
             hello_timeout: Mutex::new(None),
             hello_stall: Mutex::new(None),
             dials: std::sync::atomic::AtomicU64::new(0),
+            holds_attached: std::sync::atomic::AtomicU64::new(0),
+            recovery_waits_for: Mutex::new(None),
+            recovery_read: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

@@ -1226,6 +1226,148 @@ async fn hold_attached_while_the_pull_sets_up_is_fetched() {
     assert!(lock(&a.counts.served).is_empty());
 }
 
+/// A hold attached while the pull's recovery reads the store keeps the manifest it
+/// brings, and its file is fetched. The first file's hold starts the pull; the second
+/// file's hold is attached during the pull's setup, after recovery read the store (no
+/// manifest of that file there yet) and before recovery used what it read. Before,
+/// recovery then put back "no manifest": the file had a hold but was never fetched from
+/// the hold store, and the transfer waited Paused(Offline) for its sender with the file
+/// still on the server (CI run 43709753927, `offline_receiver_fetches_held_files`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_attached_while_recovery_reads_the_store_is_fetched() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = devices(&cloud);
+    let src = TempDir::new("src");
+    let files = vec![
+        write_file(src.path(), "one.txt", 1, "one"),
+        write_file(src.path(), "segment.bin", SEGMENT, "segment"),
+    ];
+    a.start().await;
+    let id = a
+        .engine()
+        .send(b.device, files.clone(), None)
+        .await
+        .expect("send");
+    let sent = a.until_state(id, is_held).await;
+    never_failed(&sent);
+    // The receiver's first recovery waits, once it has read the store, until both holds
+    // are attached; the second file's manifest (the hold's, `m1.cvs`) is stored only
+    // after that read.
+    *lock(&b.hooks.recovery_waits_for) = Some(2);
+    let hook: FaultHook = {
+        let hooks = b.hooks.clone();
+        Arc::new(move |path: &Path, step: WriteStep| {
+            if step == WriteStep::TempWritten && path.file_name().is_some_and(|n| n == "m1.cvs") {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !hooks.recovery_read.load(Ordering::SeqCst)
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            Ok(())
+        })
+    };
+    b.start_with(Some(hook)).await;
+    assert_eq!(b.incoming().await, id);
+    let (state, received) = b.until_terminal(id).await;
+    assert_eq!(state, TransferState::Saved, "{received:#?}");
+    assert!(
+        b.hooks.recovery_read.load(Ordering::SeqCst),
+        "recovery did not wait"
+    );
+    for f in &files {
+        let name = f.file_name().expect("name").to_string_lossy().into_owned();
+        assert_eq!(
+            file_hash(&b.save.path().join(&name)),
+            file_hash(f),
+            "{name}"
+        );
+    }
+    let (state, sent) = a.until_terminal(id).await;
+    assert_eq!(state, TransferState::Delivered, "{sent:#?}");
+    assert_eq!(cloud.states(), vec![HoldState::Delivered; 2]);
+    assert!(lock(&a.counts.served).is_empty());
+}
+
+/// A hold whose manifest cannot be stored when it reaches its transfer is no source, and
+/// the manager offers it again at its next look (here: the link reconnects); then its
+/// file is fetched. Before, the manager counted the hold as taken for good: the file had
+/// a hold it could not be fetched from, and the transfer waited for its sender.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hold_whose_manifest_could_not_be_stored_is_offered_again() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = devices(&cloud);
+    let src = TempDir::new("src");
+    let files = vec![
+        write_file(src.path(), "one.txt", 1, "one"),
+        write_file(src.path(), "segment.bin", SEGMENT, "segment"),
+    ];
+    a.start().await;
+    let id = a
+        .engine()
+        .send(b.device, files.clone(), None)
+        .await
+        .expect("send");
+    let sent = a.until_state(id, is_held).await;
+    never_failed(&sent);
+    // The receiver's first write of the second file's manifest fails.
+    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook: FaultHook = {
+        let failed = failed.clone();
+        Arc::new(move |path: &Path, step: WriteStep| {
+            if step == WriteStep::TempWritten
+                && path.file_name().is_some_and(|n| n == "m1.cvs")
+                && !failed.swap(true, Ordering::SeqCst)
+            {
+                return Err(std::io::Error::other("disk trouble"));
+            }
+            Ok(())
+        })
+    };
+    b.start_with(Some(hook)).await;
+    assert_eq!(b.incoming().await, id);
+    // The first file comes from the hold store; then the transfer waits.
+    let (mut receiving, mut first, mut waiting) = (false, false, false);
+    b.until(id, |e| {
+        match e {
+            TransferEvent::State {
+                state: TransferState::Receiving,
+                ..
+            } => receiving = true,
+            TransferEvent::State {
+                state: TransferState::Paused(PauseReason::Offline),
+                ..
+            } if receiving => waiting = true,
+            TransferEvent::FileDone { file_index: 0, .. } => first = true,
+            _ => {}
+        }
+        first && waiting
+    })
+    .await;
+    assert!(
+        failed.load(Ordering::SeqCst),
+        "the manifest write did not fail"
+    );
+    assert_eq!(b.saved_names(), vec!["one.txt", "segment.bin.synkpart"]);
+    // The link reconnects: the manager reads the list of holds again.
+    cloud.set_down(false);
+    let (state, received) = b.until_terminal(id).await;
+    assert_eq!(state, TransferState::Saved, "{received:#?}");
+    for f in &files {
+        let name = f.file_name().expect("name").to_string_lossy().into_owned();
+        assert_eq!(
+            file_hash(&b.save.path().join(&name)),
+            file_hash(f),
+            "{name}"
+        );
+    }
+    let (state, sent) = a.until_terminal(id).await;
+    assert_eq!(state, TransferState::Delivered, "{sent:#?}");
+    assert_eq!(cloud.states(), vec![HoldState::Delivered; 2]);
+    assert!(lock(&a.counts.served).is_empty());
+}
+
 /// The sender is killed in the middle of the upload and started again: it asks the
 /// server what it has and uploads only the rest, with the same hold and keys.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

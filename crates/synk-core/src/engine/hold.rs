@@ -346,6 +346,18 @@ impl Runtime {
         files
     }
 
+    /// The transfer could not take these holds as a source after all (their manifest
+    /// could not be stored or was lost): looked at again, and offered to it again, at
+    /// the next look at the server's list.
+    pub(crate) fn offer_again(&self, ids: &[HoldId]) {
+        let mut seen = lock(&self.seen);
+        for id in ids {
+            if seen.get(id) == Some(&Seen::Attached) {
+                seen.remove(id);
+            }
+        }
+    }
+
     /// The transfer no longer wants these holds as a source (they failed verification
     /// or are gone): never offered to it again by this process.
     pub(crate) fn reject(&self, ids: &[HoldId]) {
@@ -594,6 +606,11 @@ async fn inspect(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: HoldStatus) {
     lock(&rt.seen).insert(id, Seen::Busy);
     let verdict = examine(inner, rt, &hold).await;
     let mut seen = lock(&rt.seen);
+    // A hold given to a transfer is marked before it is sent, and the transfer may have
+    // given it back already (`Runtime::offer_again`): that is not overwritten.
+    if seen.get(&id) != Some(&Seen::Busy) {
+        return;
+    }
     match verdict {
         Some(v) => {
             seen.insert(id, v);
@@ -680,16 +697,21 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
         }
         return Some(Seen::Rejected);
     }
-    if let Some(t) = inner.incoming(&transfer) {
-        if t.peer != sender {
-            return reject("the send belongs to another contact");
-        }
-        t.send(InMsg::Hold(Box::new(attach)));
-        return Some(Seen::Attached);
-    }
     // A send this device does not know: it starts once every file's header is here.
     let ready = {
         let mut pending = lock(&rt.pending);
+        // Looked up under the lock of the pending headers: a send offered on a
+        // connection takes them (`Runtime::take_pending`) after it is registered, so a
+        // header is never left waiting for a send that already runs.
+        if let Some(t) = inner.incoming(&transfer) {
+            drop(pending);
+            if t.peer != sender {
+                return reject("the send belongs to another contact");
+            }
+            lock(&rt.seen).insert(id, Seen::Attached);
+            t.send(InMsg::Hold(Box::new(attach)));
+            return Some(Seen::Attached);
+        }
         let total: usize = pending.values().map(|p| p.bytes).sum();
         if total + attach.manifest.len() > PENDING_CAP {
             return None;
@@ -729,17 +751,21 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
         note: p.note,
     };
     let ids: Vec<HoldId> = attaches.iter().map(|a| a.hold_id).collect();
-    let accepted = receive::on_held(inner, sender, offer, attaches);
-    let verdict = if accepted {
-        Seen::Attached
-    } else {
-        Seen::Rejected
-    };
+    // Marked before the transfer gets them (it may give one back at once).
+    {
+        let mut seen = lock(&rt.seen);
+        for other in &ids {
+            seen.insert(*other, Seen::Attached);
+        }
+    }
+    if receive::on_held(inner, sender, offer, attaches) {
+        return Some(Seen::Attached);
+    }
     let mut seen = lock(&rt.seen);
     for other in ids {
-        seen.insert(other, verdict);
+        seen.insert(other, Seen::Rejected);
     }
-    Some(verdict)
+    Some(Seen::Rejected)
 }
 
 #[cfg(test)]
