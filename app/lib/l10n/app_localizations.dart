@@ -139,7 +139,7 @@ abstract class AppLocalizations {
   /// No description provided for @fileHeld.
   ///
   /// In en, this message translates to:
-  /// **'Held · {hours} h left'**
+  /// **'{hours, plural, =0{Held · < 1 h left} other{Held · {hours} h left}}'**
   String fileHeld(int hours);
 
   /// No description provided for @fileDelivered.

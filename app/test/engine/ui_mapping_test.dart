@@ -1,5 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:synk/components/file_bubble.dart';
 import 'package:synk/components/file_item.dart';
+import 'package:synk/l10n/app_localizations.dart';
 import 'package:synk/engine/models.dart';
 import 'package:synk/engine/native_engine.dart';
 import 'package:synk/engine/ui_mapping.dart';
@@ -29,6 +32,23 @@ TransferFile _file(int i, TransferPhase phase, {int done = 0, int? held}) =>
     );
 
 void main() {
+  test('Held shows the engine hours, and "< 1 h left" under half an hour', () {
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    String label(int hours) => FileBubble.stateLabel(
+      l10n,
+      FileItem(
+        name: 'a',
+        direction: FileDirection.outgoing,
+        state: FileState.held(hours),
+        totalBytes: 1,
+      ),
+    );
+    // The hours come from synk_core::held_hours_left (at most 24).
+    expect(label(24), 'Held · 24 h left');
+    expect(label(1), 'Held · 1 h left');
+    expect(label(0), 'Held · < 1 h left');
+  });
+
   test('every engine phase maps to the SPEC component state', () {
     expect(fileStateOf(TransferPhase.sending), FileState.sending);
     expect(fileStateOf(TransferPhase.receiving), FileState.receiving);
