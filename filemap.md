@@ -3,6 +3,7 @@
 - `plan.md` — the owner's original brief; do not edit
 - `CLAUDE.md` — short rules loaded into every session
 - `domain.env` — every GitHub variable and secret for production, site, and release (sample values only, placeholder domain `synk.net`), DNS records, and the `gh` commands and order of the first deployment; real values only in GitHub (optionally in git-ignored `domain.local.env`)
+- `deployment.md` — owner's step-by-step guide for the first production deployment (Vultr VM, DNS, keys, GitHub environments/variables/secrets, first Deploy and Site runs)
 - `docs/SPEC.md` — what Synk is and how it must behave; change only with the owner's approval
 - `docs/PLAN.md` — ordered tasks, tiers, dependencies, status
 - `docs/PROTOCOL.md` — wire protocol, iroh usage, keys, chunking, resume state, held-file encryption, server API
