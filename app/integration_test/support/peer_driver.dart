@@ -88,8 +88,20 @@ class PeerDriver {
     return (path: r['path']! as String, sha256: r['sha256']! as String);
   }
 
-  Future<void> send(String peer, String to, List<String> paths) =>
-      call('/peer/send', {'peer': peer, 'to': to, 'paths': paths});
+  /// `synk-cli send @to PATHS` in the background; with [wait] it stays until
+  /// the files are delivered (`--wait`). Stop the peer's `recv` first: two
+  /// processes on one state directory are two engines with one identity.
+  Future<void> send(
+    String peer,
+    String to,
+    List<String> paths, {
+    bool wait = false,
+  }) => call('/peer/send', {
+    'peer': peer,
+    'to': to,
+    'paths': paths,
+    'wait': wait,
+  });
 
   Future<Map<String, Object?>> waitSend(String peer) =>
       call('/peer/send/wait', {'peer': peer, 'timeout': 120});
@@ -104,14 +116,20 @@ class PeerDriver {
     return r['exists'] == true ? r['sha256']! as String : null;
   }
 
-  /// The SHA-256 of a file the app saved (looked up on the host), or null.
-  Future<String?> appFile(String platform, String name) async {
+  /// A file the app saved, looked up on the host where the person finds it
+  /// (macOS `~/Downloads/Synk`, Android the public `Download/Synk`): its
+  /// SHA-256 and the directory it was in, or null.
+  Future<({String sha256, String dir})?> appFile(
+    String platform,
+    String name,
+  ) async {
     final r = await call('/app/file', {
       'platform': platform,
       'name': name,
       'timeout': 30,
     });
-    return r['exists'] == true ? r['sha256']! as String : null;
+    if (r['exists'] != true) return null;
+    return (sha256: r['sha256']! as String, dir: r['dir']! as String);
   }
 
   Future<void> screenshot(String platform, String name) async {

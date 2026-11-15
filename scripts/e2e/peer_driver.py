@@ -15,7 +15,6 @@ printed to the log.
 """
 
 import argparse
-import base64
 import hashlib
 import json
 import os
@@ -295,38 +294,46 @@ def ep_received(body):
     return {"exists": False}
 
 
+def adb_file(path):
+    """SHA-256 and size of a file on the Android device, or None."""
+    out = subprocess.run(
+        ["adb", "-s", ARGS.android_serial, "shell", "sha256sum", path],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0 or not out.stdout.strip():
+        return None
+    size = subprocess.run(
+        ["adb", "-s", ARGS.android_serial, "shell", "stat", "-c", "%s", path],
+        capture_output=True, text=True,
+    ).stdout.strip()
+    return out.stdout.split()[0], int(size or 0)
+
+
 def ep_app_file(body):
-    """A file the app saved: macOS ~/Downloads/Synk, Android Download/Synk."""
+    """A file the app saved, where the person finds it: macOS ~/Downloads/Synk;
+    Android the public Download/Synk (published through MediaStore after the
+    engine saved it in the app's own Download/Synk). `dir` says where it was."""
     name = safe_name(body["name"])
     deadline = time.time() + float(body.get("timeout", 30))
+    public = "/sdcard/Download/Synk"
+    private = f"/sdcard/Android/data/{ARGS.android_package}/files/Download/Synk"
     while time.time() < deadline:
         if body["platform"] == "android":
-            for base in ("/sdcard/Download/Synk", f"/sdcard/Android/data/{ARGS.android_package}/files/Download/Synk"):
-                out = subprocess.run(
-                    ["adb", "-s", ARGS.android_serial, "shell", "sha256sum", f"{base}/{name}"],
-                    capture_output=True, text=True,
-                )
-                if out.returncode == 0 and out.stdout.strip():
-                    size = subprocess.run(
-                        ["adb", "-s", ARGS.android_serial, "shell", "stat", "-c", "%s", f"{base}/{name}"],
-                        capture_output=True, text=True,
-                    ).stdout.strip()
-                    return {"exists": True, "sha256": out.stdout.split()[0], "size": int(size or 0), "dir": base}
+            found = adb_file(f"{public}/{name}")
+            if found:
+                return {"exists": True, "sha256": found[0], "size": found[1], "dir": public}
         else:
             path = Path.home() / "Downloads" / "Synk" / name
             if path.exists():
                 return {"exists": True, "sha256": sha256_of(path), "size": path.stat().st_size, "dir": str(path.parent)}
         time.sleep(0.5)
+    if body["platform"] == "android":
+        # Saved by the engine but never published.
+        found = adb_file(f"{private}/{name}")
+        if found:
+            log(f"app file {name} only in {private}")
+            return {"exists": True, "sha256": found[0], "size": found[1], "dir": private}
     return {"exists": False}
-
-
-def ep_shot_app(body):
-    """A PNG the test rendered from the app's own layer tree."""
-    shots = Path(ARGS.shots)
-    shots.mkdir(parents=True, exist_ok=True)
-    path = shots / safe_name(f"{body['platform']}-{body['name']}.png")
-    path.write_bytes(base64.b64decode(body["png"]))
-    return {"path": str(path)}
 
 
 def ep_shot_host(body):
@@ -371,7 +378,6 @@ ROUTES = {
     "/peer/send/wait": ep_send_wait,
     "/peer/received": ep_received,
     "/app/file": ep_app_file,
-    "/shot/app": ep_shot_app,
     "/shot/host": ep_shot_host,
 }
 

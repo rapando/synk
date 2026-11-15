@@ -369,13 +369,23 @@ void main() {
         final name = 'e2e-$run-b.bin';
         final src = await driver.makeFile('bob', name, 400 * 1024);
         await openChat(bob);
-        await driver.send('bob', me, [src.path]);
+        // One engine per device: the sending synk-cli is bob's only process.
+        await driver.stopRecv('bob');
+        await driver.send('bob', me, [src.path], wait: true);
         await waitBubble(name, l10n.fileSaved);
         final sent = await driver.waitSend('bob');
         expect(sent['code'], 0, reason: 'synk-cli send: ${sent['tail']}');
         final t = transferOf(name);
         expect(t?.direction, TransferDirection.incoming);
-        expect(await driver.appFile(platform, name), src.sha256);
+        final saved = await driver.appFile(platform, name);
+        expect(saved?.sha256, src.sha256);
+        // Where the person finds it (Android: published to Download/Synk).
+        expect(
+          saved?.dir,
+          Platform.isAndroid
+              ? '/sdcard/Download/Synk'
+              : endsWith('/Downloads/Synk'),
+        );
         await shot('07-conversation-saved');
       },
     );

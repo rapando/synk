@@ -43,8 +43,18 @@ case "$target" in
     *) echo "usage: run.sh macos|android [DEVICE_ID]" >&2; exit 2 ;;
 esac
 
-cargo build --locked -p synk-server -p synk-cli
-cli="$root/target/debug/synk-cli"
+# Rust debug builds without full debug info: the app's debug library is then a
+# few hundred MB smaller per copy (Gradle copies it several times), which decides
+# whether an Android build fits on a nearly full disk. Set it to override.
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}"
+
+# SYNK_E2E_BIN_DIR: prebuilt synk-server and synk-cli (skips the cargo build).
+bin="${SYNK_E2E_BIN_DIR:-}"
+if [ -z "$bin" ]; then
+    cargo build --locked -p synk-server -p synk-cli
+    bin="$root/target/debug"
+fi
+cli="$bin/synk-cli"
 
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 api="$(free_port)"
@@ -54,7 +64,9 @@ drv="$(free_port)"
 cid=""
 spid=""
 dpid=""
+gpid=""
 cleanup() {
+    [ -n "$gpid" ] && kill "$gpid" >/dev/null 2>&1 || true
     [ -n "$dpid" ] && kill "$dpid" >/dev/null 2>&1 || true
     [ -n "$spid" ] && kill "$spid" >/dev/null 2>&1 || true
     [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true
@@ -86,7 +98,7 @@ SYNK_RATE_REGISTER_CHALLENGE_PER_IP=200/min SYNK_RATE_REGISTER_PER_IP=200/min \
 SYNK_RATE_LOGIN_PER_KEY=100/min SYNK_RATE_LOGIN_PER_IP=600/min \
 SYNK_RATE_INVITE_USE_PER_DEVICE=100/min SYNK_RATE_INVITE_USE_PER_IP=500/h \
 SYNK_RATE_INVITE_CREATE_PER_DEVICE=200/h SYNK_RATE_HOLD_CREATE_PER_DEVICE=300/h \
-    "$root/target/debug/synk-server" >"$work/server.log" 2>&1 &
+    "$bin/synk-server" >"$work/server.log" 2>&1 &
 spid=$!
 for _ in $(seq 1 120); do
     curl -fsS "http://127.0.0.1:${api}/healthz" >/dev/null 2>&1 && break
@@ -112,16 +124,37 @@ for _ in $(seq 1 40); do
     sleep 0.25
 done
 
+# The host as the app sees it: loopback (macOS; Android through `adb reverse`, so the
+# app and synk-cli name the same server and relay URLs). SYNK_E2E_ANDROID_HOST=10.0.2.2
+# uses the emulator's alias for the host's loopback instead (the app's relay URL then
+# differs from synk-cli's, as it would not in production).
+app_host=127.0.0.1
 if [ "$target" = android ]; then
-    for p in "$api" "$relay" "$drv"; do adb -s "$device" reverse "tcp:$p" "tcp:$p" >/dev/null; done
+    app_host="${SYNK_E2E_ANDROID_HOST:-127.0.0.1}"
+    adb -s "$device" reverse "tcp:$drv" "tcp:$drv" >/dev/null
+    if [ "$app_host" = 127.0.0.1 ]; then
+        for p in "$api" "$relay"; do adb -s "$device" reverse "tcp:$p" "tcp:$p" >/dev/null; done
+    fi
+    # Grant the notification permission as soon as the test APK is installed, so the
+    # system prompt of the first send does not cover the screenshots.
+    # SYNK_E2E_GRANT_NOTIFICATIONS=0 leaves the prompt up.
+    if [ "${SYNK_E2E_GRANT_NOTIFICATIONS:-1}" = 1 ]; then
+        (
+            while true; do
+                adb -s "$device" shell pm grant dev.synk.synk android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+                sleep 1
+            done
+        ) &
+        gpid=$!
+    fi
 fi
 
 status=0
 (
     cd app
     flutter test integration_test/e2e_test.dart -d "$device" \
-        --dart-define=SYNK_SERVER_URL="http://127.0.0.1:${api}" \
-        --dart-define=SYNK_RELAY_URL="http://127.0.0.1:${relay}" \
+        --dart-define=SYNK_SERVER_URL="http://${app_host}:${api}" \
+        --dart-define=SYNK_RELAY_URL="http://${app_host}:${relay}" \
         --dart-define=SYNK_INSECURE_KEYS=true \
         --dart-define=SYNK_E2E_DRIVER="http://127.0.0.1:${drv}" \
         --dart-define=SYNK_E2E_RUN="$run_id"
