@@ -207,6 +207,8 @@
   "transfersNone": "No transfers",
   "transfersActive": "{n} active",
   "@transfersActive": {"placeholders": {"n": {"type": "int"}}},
+  "transfersWaiting": "{n} waiting",
+  "@transfersWaiting": {"placeholders": {"n": {"type": "int"}}},
 
   "fileWaitingForWifi": "Waiting for Wi-Fi",
   "downloadNow": "Download now",

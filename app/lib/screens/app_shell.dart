@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../components/components.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
+import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/pending_sends.dart';
 import '../state/shell.dart';
@@ -171,7 +172,8 @@ class _SidebarState extends ConsumerState<_Sidebar> {
   }
 }
 
-/// "2 active · 94 MB/s" or "No transfers".
+/// "2 active · 94 MB/s" while sends move, else "2 waiting" (paused, held,
+/// waiting for Wi-Fi), else "No transfers".
 class _TransfersSummaryRow extends ConsumerWidget {
   const _TransfersSummaryRow({required this.selected, required this.onTap});
 
@@ -181,15 +183,8 @@ class _TransfersSummaryRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final active = ref.watch(
-      transfersProvider.select(
-        (all) => [
-          for (final t in all)
-            if (t.live && !t.status.isFinished) t.id,
-        ].join(','),
-      ),
-    );
-    final ids = active.isEmpty ? const <String>[] : active.split(',');
+    final counts = ref.watch(transfersProvider.select(TransferCounts.of));
+    final ids = counts.moving;
     var speed = 0.0;
     for (final id in ids) {
       speed +=
@@ -198,7 +193,9 @@ class _TransfersSummaryRow extends ConsumerWidget {
     }
     final String text;
     if (ids.isEmpty) {
-      text = l10n.transfersNone;
+      text = counts.waiting > 0
+          ? l10n.transfersWaiting(counts.waiting)
+          : l10n.transfersNone;
     } else if (speed > 0) {
       text = [
         l10n.transfersActive(ids.length),

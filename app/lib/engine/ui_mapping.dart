@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../components/file_item.dart';
 import 'models.dart';
 
@@ -70,4 +72,39 @@ extension TransferUi on Transfer {
   List<FileItem> toFileItems({Duration? timeLeft}) => [
     for (var i = 0; i < files.length; i++) fileItem(i, timeLeft: timeLeft),
   ];
+}
+
+/// The unfinished sends as the desktop Transfers row and the macOS menu bar
+/// count them: [moving] ("2 active": Sending or Receiving now) and [waiting]
+/// (Paused, Held, waiting for Wi-Fi: "2 waiting").
+@immutable
+class TransferCounts {
+  const TransferCounts({required this.moving, required this.waiting});
+
+  factory TransferCounts.of(Iterable<Transfer> all) {
+    final moving = <String>[];
+    var waiting = 0;
+    for (final t in all) {
+      if (t.status.isFinished) continue;
+      if (t.live && t.isMoving && !t.waitsForWifi) {
+        moving.add(t.id);
+      } else {
+        waiting += 1;
+      }
+    }
+    return TransferCounts(moving: moving, waiting: waiting);
+  }
+
+  /// Ids of the sends moving now.
+  final List<String> moving;
+  final int waiting;
+
+  @override
+  bool operator ==(Object other) =>
+      other is TransferCounts &&
+      listEquals(other.moving, moving) &&
+      other.waiting == waiting;
+
+  @override
+  int get hashCode => Object.hash(Object.hashAll(moving), waiting);
 }

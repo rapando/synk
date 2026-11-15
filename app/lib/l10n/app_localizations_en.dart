@@ -583,6 +583,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String transfersWaiting(int n) {
+    return '$n waiting';
+  }
+
+  @override
   String get fileWaitingForWifi => 'Waiting for Wi-Fi';
 
   @override

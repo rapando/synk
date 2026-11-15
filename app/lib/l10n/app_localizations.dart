@@ -1090,6 +1090,12 @@ abstract class AppLocalizations {
   /// **'{n} active'**
   String transfersActive(int n);
 
+  /// No description provided for @transfersWaiting.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} waiting'**
+  String transfersWaiting(int n);
+
   /// No description provided for @fileWaitingForWifi.
   ///
   /// In en, this message translates to:

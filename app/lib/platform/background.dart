@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../components/format.dart';
 import '../engine/models.dart';
+import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import 'synk_platform.dart';
 
@@ -26,7 +27,8 @@ bool keepsBackgroundAlive(Transfer t) {
 }
 
 /// The notification and menu-bar text for [transfers]:
-/// "Sending 2 files · 41%", "Receiving 1 file · 12%", "2 active · 94 MB/s".
+/// "Sending 2 files · 41%", "Receiving 1 file · 12%", "2 active · 94 MB/s"
+/// (menu bar; "1 waiting" when nothing moves).
 /// [speed] is the summed speed of the moving sends (bytes per second).
 BackgroundStatus backgroundStatusOf(
   AppLocalizations l10n,
@@ -61,11 +63,17 @@ BackgroundStatus backgroundStatusOf(
   final receiving = line(false);
   final total = active.fold(0, (n, t) => n + t.totalBytes);
   final done = active.fold(0, (n, t) => n + t.doneBytes);
-  final menu = [
-    l10n.transfersActive(active.length),
-    if (speed != null && speed >= 1)
-      l10n.speed(formatBytes(l10n, speed.round())),
-  ].join(sep);
+  // The menu bar counts only the sends moving now, like the desktop sidebar:
+  // "2 active · 94 MB/s", or "1 waiting" while a held download keeps the
+  // exemption with nothing moving.
+  final counts = TransferCounts.of(transfers);
+  final menu = counts.moving.isNotEmpty
+      ? [
+          l10n.transfersActive(counts.moving.length),
+          if (speed != null && speed >= 1)
+            l10n.speed(formatBytes(l10n, speed.round())),
+        ].join(sep)
+      : l10n.transfersWaiting(counts.waiting);
   return BackgroundStatus(
     active: true,
     title: sending ?? receiving ?? '',

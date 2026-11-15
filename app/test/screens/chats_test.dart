@@ -94,7 +94,8 @@ void main() {
   testWidgets('desktop: sidebar rows open panes', (tester) async {
     await pumpApp(tester, sampleEngine(), size: desktopSize);
     expect(find.text('Chats'), findsOneWidget);
-    expect(find.text('2 active'), findsOneWidget);
+    // The held send to amina.k waits: only the receive from elena.lens moves.
+    expect(find.text('1 active'), findsOneWidget);
     await tester.tap(find.text('@elena.lens'));
     await tester.pumpAndSettle();
     expect(find.byType(ConversationScreen), findsOneWidget);
@@ -130,5 +131,17 @@ void main() {
     await pumpApp(tester, sampleEngine(), size: desktopSize);
     expect(find.text('Pick a chat to send files.'), findsOneWidget);
     expect(find.text('No one here yet'), findsNothing);
+  });
+
+  testWidgets('desktop Transfers row: waiting sends are not active', (
+    tester,
+  ) async {
+    final engine = sampleEngine();
+    await pumpApp(tester, engine, size: desktopSize);
+    expect(find.text('1 active'), findsOneWidget);
+    await engine.pause('t3');
+    await tester.pumpAndSettle();
+    expect(find.text('2 waiting'), findsOneWidget);
+    expect(find.textContaining('active'), findsNothing);
   });
 }
