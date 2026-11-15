@@ -56,6 +56,9 @@ Checks: `.github/workflows/commitlint.yml` lints every PR commit and the PR titl
    changelog entry as notes.
 5. The same workflow builds the app from the tag and attaches
    `Synk-x.y.z-macos-arm64.zip` and `Synk-x.y.z-android.apk` to the Release.
+6. Its `site` job then copies both files to the server and updates the public
+   download page (below, "Download site"). The repository is private, so that page,
+   not the GitHub Release, is where testers download the app.
 
 Builds (`.github/workflows/build.yml`, a reusable workflow) pass:
 
@@ -150,6 +153,77 @@ remain repository secrets until you move them.
 
 Check a downloaded APK's signer with `apksigner verify --print-certs Synk-….apk`; the
 SHA-256 digest must match `keytool -list -v -keystore ~/synk-release.jks`.
+
+## Download site
+
+`https://<domain>/` is a one-page download site served by the project's own Caddy
+from `/srv/synk-site` on the server (deploy/RUNBOOK.md §19). Sources: `site/`
+(`template.html`, `site.css`, `site.js`, `fonts/`, `build.py`, `deploy.sh`). Preview
+it locally with `just site-preview`; test `build.py` with
+`python3 -m unittest discover -s site`.
+
+What a release does (`release.yml`, job `site`, after `attach`):
+
+1. Checks out the release tag and runs the `build.py` tests.
+2. `site/deploy.sh <version> always`: if the `site` environment has no `SITE_HOST`,
+   prints a notice and stops (the job succeeds).
+3. Lists `downloads/` on the server and reads `downloads/manifest.json` (none yet:
+   starts a new one). Versions whose files are missing there are dropped from it.
+4. `gh release download v<version>` (the two app files), then `build.py add`: sizes,
+   SHA-256, the date from `CHANGELOG.md`; keeps the newest 5 versions.
+5. `build.py render`: `index.html` for the newest version, with its `CHANGELOG.md`
+   section as "What's new" and up to 4 earlier versions.
+6. Uploads with rsync over SSH, in this order: the version's two files (appearing
+   together), `site.css`/`site.js`/`fonts/`, `manifest.json`, `index.html`; then
+   deletes version directories no longer in the manifest. The page never links to a
+   file that is not there yet.
+
+`site.yml` re-renders and redeploys the page for the latest release (or the `version`
+input) when `site/**` changes on `main`, or from Actions -> Site -> Run workflow. It
+reuses the files on the server and downloads them again only if that version's
+directory or manifest entry is missing; if the latest release has no files attached
+yet, it leaves the deploy to `release.yml`. Both jobs share one concurrency group, so
+deploys never overlap.
+
+Setup, once (after deploy/RUNBOOK.md §19 steps 1-4 created the `synk-site` account
+and key). Run on your Mac in the repository, with `gh` logged in as the owner:
+
+```sh
+REPO=rapando/synk
+
+# 1. Environment `site`, deployable only from main (release.yml and site.yml run there).
+echo '{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}' \
+  | gh api -X PUT "repos/$REPO/environments/site" --input -
+gh api -X POST "repos/$REPO/environments/site/deployment-branch-policies" -f name=main -f type=branch
+
+# 2. The deploy key (private half of ~/.ssh/synk-site-deploy).
+gh secret set SITE_SSH_KEY --env site --repo "$REPO" < ~/.ssh/synk-site-deploy
+
+# 3. The server's host key, for the exact name in SITE_HOST (domain or IP; with a
+#    SITE_PORT other than 22, `ssh-keyscan -p <port>` writes the [host]:port form).
+ssh-keyscan -t ed25519 example.com > /tmp/synk-site-known-hosts
+ssh-keygen -lf /tmp/synk-site-known-hosts   # must equal, on the VM: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+gh secret set SITE_KNOWN_HOSTS --env site --repo "$REPO" < /tmp/synk-site-known-hosts
+rm /tmp/synk-site-known-hosts
+
+# 4. Where to deploy. SITE_HOST is the switch: while it is unset, deploys are skipped.
+gh variable set SITE_USER --env site --repo "$REPO" --body synk-site
+gh variable set SITE_HOST --env site --repo "$REPO" --body example.com
+# Optional, only if sshd listens on another port:
+# gh variable set SITE_PORT --env site --repo "$REPO" --body 2222
+
+# 5. First deploy (the latest release), then open https://example.com/
+gh workflow run site.yml --repo "$REPO"
+```
+
+`SITE_HOST` may be the VM's IP address before DNS is set up; the page itself is
+served only on `https://<domain>/` (Caddy's apex site). The key is used only by
+`site/deploy.sh`, which writes it to a temporary file that is deleted when the script
+exits; it never reaches the log. To rotate the key, make a new pair, re-run
+`deploy/scripts/site-user-setup.sh` with the new public key, and update
+`SITE_SSH_KEY`. Until step 1 is done, the first release after this change creates the
+`site` environment by itself, without the branch rule; the secrets are only ever
+added to it in steps 2-3.
 
 ## GitHub settings the owner must set
 
