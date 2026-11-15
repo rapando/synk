@@ -713,8 +713,16 @@ and by hand: Actions -> Deploy -> Run workflow (branch `main`), with inputs
    first green run**; root keeps its password only for the Vultr web console.
 2. **Build** (no secrets in this job): `deploy/Dockerfile` for `linux/$SERVER_ARCH`
    (default `amd64`, on a native runner), tagged `synk-server:<version>` for releases
-   and `synk-server:sha-<12 hex>` otherwise, saved with `docker save | gzip` as a
-   one-day workflow artifact. No registry is involved.
+   and `synk-server:sha-<12 hex>` otherwise, pushed to
+   `ghcr.io/rapando/synk-server:<tag>` with the job's `GITHUB_TOKEN` (`packages: write`
+   on this job only) and the label `org.opencontainers.image.source`, which links the
+   package to the repository. The job outputs the image digest, and the deploy uses
+   `ghcr.io/rapando/synk-server@sha256:...` so the VM runs exactly what was built.
+   The package is public because the repository is public; to make it private later,
+   use the package's Settings page (Danger Zone -> Change visibility) or
+   `gh api -X PATCH /user/packages/container/synk-server/visibility -f visibility=private`
+   (check the current endpoint in GitHub's docs). The deploy still works then: the pull
+   uses the job token (`packages: read`), which the linked repository grants.
 3. **Deploy** (`ci-deploy.sh deploy`):
    - rsync of `deploy/` (from the built commit or tag) to `/opt/synk/deploy`, deleting
      stale files but never `.env`, `backups/`, or `secrets/`;
@@ -722,7 +730,13 @@ and by hand: Actions -> Deploy -> Run workflow (branch `main`), with inputs
      `deploy`; values single-quoted). **Do not edit it on the VM**: the next run
      replaces it. Change the GitHub variable or secret and run Deploy instead.
      Settings without their own variable go in `SYNK_SERVER_ENV_EXTRA`;
-   - `docker load` of the image over SSH; the hold directory and
+   - the image pull (`deploy/scripts/pull-image.sh`, run on the VM): kills any leftover
+     `docker load` of `deploy` from an older run, logs in to ghcr.io with the job token
+     (sent over SSH stdin, never written to disk or printed), `timeout 600 docker pull`
+     by digest, logs out again (also on failure), and tags it `synk-server:<tag>` so
+     compose and the steps below are unchanged. Large images are no longer streamed over
+     SSH (that hung for an hour once). Every blocking remote command has a `timeout`,
+     SSH sends keep-alives every 15 s, and the deploy job stops after 30 minutes; the hold directory and
      `secrets/fcm` handed to uid 10001 through a throwaway container (deploy has no
      sudo); the FCM key, if `SYNK_FCM_SERVICE_ACCOUNT_JSON` is set, written there as
      uid 10001, mode 600;

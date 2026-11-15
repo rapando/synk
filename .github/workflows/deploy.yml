@@ -11,9 +11,11 @@ name: Deploy
 #           upgrades, the deploy and synk-site users), check the deploy login, then turn
 #           off root and password logins.
 #   build   build synk-server from deploy/Dockerfile for linux/$SERVER_ARCH (no secrets
-#           in this job), saved as a gzip'd `docker save` archive.
+#           in this job) and push it to ghcr.io/rapando/synk-server:<tag> with the
+#           job's GITHUB_TOKEN; the deploy uses the pushed digest.
 #   deploy  copy deploy/ to /opt/synk/deploy, write its .env (mode 600) from the
-#           variables and secrets, `docker load` the image over SSH, `docker compose up`
+#           variables and secrets, pull the image on the VM by digest (login with the job token over SSH stdin,
+#           logout right after), `docker compose up`
 #           (migrations run at server start), check https://api.<domain>/healthz, and run
 #           deploy/scripts/smoke.sh without accounts (SMOKE_ACCOUNTS=0).
 #
@@ -128,44 +130,56 @@ jobs:
     if: needs.access.outputs.configured == 'true'
     # Native runners: no emulation. Vultr VMs are x86_64 (SERVER_ARCH=amd64).
     runs-on: ${{ needs.access.outputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     permissions:
       contents: read
+      packages: write # push to ghcr.io with GITHUB_TOKEN
+    outputs:
+      image: ${{ steps.push.outputs.image }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.access.outputs.ref }}
           persist-credentials: false
-      - name: Build and save
+      # Plain docker commands (buildx ships on the runner): no third-party action to pin
+      # or trust with the token.
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      - name: Build and push
+        id: push
         env:
           ARCH: ${{ needs.access.outputs.arch }}
           TAG: ${{ needs.access.outputs.tag }}
         run: |
+          repo="ghcr.io/rapando/synk-server"
           docker buildx build --platform "linux/$ARCH" -f deploy/Dockerfile \
-            -t "synk-server:$TAG" --load .
-          docker image inspect "synk-server:$TAG" --format '{{.Os}}/{{.Architecture}} {{.Size}} bytes'
-          mkdir -p "$RUNNER_TEMP/image"
-          docker save "synk-server:$TAG" | gzip -6 > "$RUNNER_TEMP/image/synk-server.tar.gz"
-          ls -l "$RUNNER_TEMP/image"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: synk-server-image
-          path: ${{ runner.temp }}/image/synk-server.tar.gz
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
+            --label "org.opencontainers.image.source=https://github.com/rapando/synk" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --push --metadata-file "$RUNNER_TEMP/build.json" \
+            -t "$repo:$TAG" .
+          digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no image digest in build metadata"; exit 1; }
+          echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $repo:$TAG ($digest)"
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io || true
 
   deploy:
     name: Deploy to the server
     needs: [access, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     environment: production
     concurrency:
       group: synk-production-server
       cancel-in-progress: false
     permissions:
       contents: read
+      packages: read # the VM pulls the image with this job's token
     steps:
       # The scripts come from this workflow's commit; the compose files from the
       # commit or tag that was built, so they always match the image.
@@ -179,13 +193,13 @@ jobs:
           path: src
           sparse-checkout: deploy
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: synk-server-image
-          path: ${{ runner.temp }}/image
       - name: Deploy
+        timeout-minutes: 25
         env:
+          IMAGE: ${{ needs.build.outputs.image }}
           TAG: ${{ needs.access.outputs.tag }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
           DEPLOY_SRC: src/deploy
           SERVER_HOST: ${{ vars.SERVER_HOST }}
           SERVER_ARCH: ${{ vars.SERVER_ARCH }}
@@ -212,8 +226,9 @@ jobs:
           SYNK_S3_ACCESS_KEY_ID: ${{ secrets.SYNK_S3_ACCESS_KEY_ID }}
           SYNK_S3_SECRET_ACCESS_KEY: ${{ secrets.SYNK_S3_SECRET_ACCESS_KEY }}
           SYNK_FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.SYNK_FCM_SERVICE_ACCOUNT_JSON }}
-        run: tools/deploy/scripts/ci-deploy.sh deploy "$RUNNER_TEMP/image/synk-server.tar.gz" "$TAG"
+        run: tools/deploy/scripts/ci-deploy.sh deploy "$IMAGE" "$TAG"
       - name: Health check
+        timeout-minutes: 8
         env:
           SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
         run: tools/deploy/scripts/ci-deploy.sh health
@@ -221,6 +236,7 @@ jobs:
       # accounts from CI (with SYNK_REQUIRE_APPROVAL=true they would stay pending).
       # The full smoke test is manual (deploy/RUNBOOK.md §9).
       - name: Smoke test (no accounts)
+        timeout-minutes: 5
         env:
           SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
           SMOKE_ACCOUNTS: "0"

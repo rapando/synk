@@ -136,6 +136,7 @@ jobs:
     if: needs.release-please.outputs.release_created == 'true'
     permissions:
       contents: read
+      packages: write # deploy.yml's build job pushes the image to ghcr.io
     uses: ./.github/workflows/deploy.yml
     with:
       ref: ${{ needs.release-please.outputs.tag_name }}
