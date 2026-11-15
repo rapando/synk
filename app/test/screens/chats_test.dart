@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:synk/components/components.dart';
 import 'package:synk/screens/add_person_screen.dart';
 import 'package:synk/screens/conversation_screen.dart';
 
@@ -103,5 +104,31 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Add a person'));
     await tester.pumpAndSettle();
     expect(find.byType(AddPersonScreen), findsOneWidget);
+  });
+
+  testWidgets('desktop without contacts: the empty state in the right pane', (
+    tester,
+  ) async {
+    await pumpApp(tester, registeredEngine(), size: desktopSize);
+    expect(find.text('Pick a chat to send files.'), findsNothing);
+    expect(find.text('No one here yet'), findsOneWidget);
+    expect(
+      find.text('Add someone by username or send them an invite link.'),
+      findsOneWidget,
+    );
+    // The sidebar keeps only its header and bottom rows.
+    expect(find.text('Chats'), findsOneWidget);
+    expect(find.text('No transfers'), findsOneWidget);
+    expect(find.text('@sam.pixel'), findsOneWidget);
+    await tester.tap(find.widgetWithText(PrimaryButton, 'Add a person'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AddPersonScreen), findsOneWidget);
+    expect(find.text('No one here yet'), findsNothing);
+  });
+
+  testWidgets('desktop with contacts: Pick a chat', (tester) async {
+    await pumpApp(tester, sampleEngine(), size: desktopSize);
+    expect(find.text('Pick a chat to send files.'), findsOneWidget);
+    expect(find.text('No one here yet'), findsNothing);
   });
 }

@@ -62,17 +62,23 @@ class AppShell extends ConsumerWidget {
   }
 }
 
-/// Desktop right pane before a chat is picked.
-class _EmptyPane extends StatelessWidget {
+/// Desktop right pane before a chat is picked: "Pick a chat to send files.",
+/// or the phone's empty state ("No one here yet", Add a person) while there
+/// are no contacts.
+class _EmptyPane extends ConsumerWidget {
   const _EmptyPane();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Text(
-      AppLocalizations.of(context).pickChat,
-      style: SynkText.body.copyWith(color: SynkColors.textMuted),
-    ),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    if (empty) return const ChatsEmpty();
+    return Center(
+      child: Text(
+        AppLocalizations.of(context).pickChat,
+        style: SynkText.body.copyWith(color: SynkColors.textMuted),
+      ),
+    );
+  }
 }
 
 class _Sidebar extends ConsumerStatefulWidget {
