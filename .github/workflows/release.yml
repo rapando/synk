@@ -141,6 +141,9 @@ jobs:
     with:
       ref: ${{ needs.release-please.outputs.tag_name }}
       version: ${{ needs.release-please.outputs.version }}
+    # A called workflow only sees the secrets its caller hands over; without this the
+    # production environment's secrets (DEPLOY_SSH_KEY, ...) are empty in deploy.yml.
+    secrets: inherit
 
   # Dev builds get no signing secrets (security review F-2): their APKs are
   # debug-signed and cannot update an installed release.
