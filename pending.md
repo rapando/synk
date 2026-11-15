@@ -97,7 +97,7 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 - Offline receiver: `recv` stopped → header "Offline" → send shows "Held · 24 h left" → `recv` started → Delivered, byte-identical.
 - Kill and resume: 50 MiB through the relay (about 8 MiB/s), receiver `SIGKILL`ed once 8–9 MiB were written. The send went to the hold store (Held) within about 20 s, the restarted receiver continued from what it had verified and the send ended Delivered, byte-identical. macOS: the restarted receiver started at 8,388,608 / 52,428,800 bytes and received 44,040,192 (the rest); Android: 9,175,040 and 43,253,760.
 - Transfers (Done today lists all four sends with name, peer and size), Transfer details (Delivered, size, Route "Direct" / "Direct · Wi-Fi", Compression "Not compressed", Verified "2 of 2 parts"), You.
-- Screenshots of every main screen on both platforms were looked at: no overflow, blank screens, or wrong wording (see "Open" below for two layout points).
+- Screenshots of every main screen on both platforms were looked at: no overflow, blank screens, or wrong wording (two layout points, fixed afterwards: see below).
 
 **Found and fixed:**
 - Android debug builds compiled the Rust library three times (aarch64, i686, x86_64): the cargokit template added x86 and x64 to every debug build, as an old `flutter.gradle` did. That is the build that filled the disk in task 18. Now only the ABIs Flutter builds (`fix(build)` commit; checked: `--target-platform android-arm64` runs cargo for aarch64 only).
@@ -111,11 +111,12 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 - Disk: one Android ABI of the debug Rust library is about 5 GB with full debug info, and its 390 MB `.so` is copied several times by Gradle. `run.sh` sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (3.3 GB). **Owner:** whether cargokit debug builds should use that by default.
 - Two `synk-cli` processes on one state directory (`recv` running while `send` runs) are two engines with one identity; the test stops `recv` before a cli send.
 
-**Open (UI decisions, not changed):**
-1. macOS with no contacts: the sidebar is empty and the right pane says "Pick a chat to send files."; the phone's empty state ("No one here yet", Add a person) has no desktop counterpart.
-2. macOS default window (800×600): with the Transfer details panel open the conversation column is about 250 pt wide and bubble names and state words are cut ("De…", "Hel…", "Sa…"). A larger default or minimum window size, or a different panel rule, is a design decision.
-3. The desktop sidebar's Transfers row and the macOS menu-bar title count every unfinished send ("1 active"), Held and Paused ones included, while Transfers lists those under Waiting and shows no Active section.
-4. You on macOS shows "Use mobile data".
+**UI points from this run, fixed afterwards (branch `fix/local-testing`; goldens of the desktop layouts to be regenerated on CI):**
+1. "Held · 25 h left" right after a hold completed (`held_hours_left` rounded up, and a clock a little behind the server's added an hour): now rounded to the nearest hour and capped at 24 in `synk_core::events::held_hours_left` (24 h → 24, 23 h 59 m → 24, 1 h 1 m → 1, 59 m → 1, under 30 min → 0, shown "Held · < 1 h left"). Tests: `events::tests::hours_left_round_to_the_nearest_hour_and_never_exceed_24`, Dart `ui_mapping_test`.
+2. macOS with no contacts: the right pane shows the phone's empty state ("No one here yet", Add a person opens Add a person in the pane); the sidebar keeps its header and bottom rows. Test: `chats_test` "desktop without contacts".
+3. Truncated bubbles with Transfer details open: macOS window minimum 1000×680, default 1180×780 (`MainFlutterWindow.swift`); below 480 px of conversation beside the panel, Transfer details cover the conversation as a sheet; a bubble widens to fit its whole status line when the pane allows and shortens the file name in the middle instead of the state word. Tests: `conversation_test` "details beside…" / "details cover…", `components_test` "a narrow bubble…".
+4. The sidebar Transfers row and the macOS menu-bar title counted Held and Paused sends as active: both now count only Sending/Receiving ("1 active"); with nothing moving the row shows "2 waiting", with nothing at all "No transfers". Tests: `chats_test` "desktop Transfers row…", `background_test` "the menu bar counts only moving sends".
+5. You on macOS showed "Use mobile data": the row is shown on Android only. Test: `you_test` "Use mobile data: Android only".
 
 **Not tested here:** real Touch ID / fingerprint, Secure Enclave and StrongBox keys (software keys); the system file picker, drag-and-drop, share sheet / "Send with Synk", `synk://` links (the test injects picked paths); killing or backgrounding the app itself (only the peer was killed), the Android foreground service, the macOS menu bar and App Nap; push (no `google-services.json`); the mobile-data question (> 100 MB); release builds; the `Pixel_9` AVD; the network-profile matrix. Speed numbers above are loopback/emulator figures, not network-testing profiles.
 
