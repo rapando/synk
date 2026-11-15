@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use synk_proto::api::PushTokenRequest;
 
-use crate::auth::Authed;
+use crate::auth::{AnyStatus, Authed};
 use crate::db;
 use crate::error::{ApiErr, ApiJson};
 use crate::state::AppState;
@@ -49,10 +49,11 @@ pub(super) async fn put(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `DELETE /v1/push-token` → 204 (idempotent; no body).
+/// `DELETE /v1/push-token` → 204 (idempotent; no body). Open to accounts of every
+/// status, so a device that is not approved can still stop being woken.
 pub(super) async fn delete(
     State(state): State<AppState>,
-    authed: Authed,
+    AnyStatus(authed): AnyStatus,
 ) -> Result<StatusCode, ApiErr> {
     limit(&state, &authed)?;
     db::push_tokens::delete(&state.db, authed.device_id).await?;

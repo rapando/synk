@@ -383,6 +383,30 @@ class AppLocalizationsEn extends AppLocalizations {
       'Synk uses your PIN, pattern or fingerprint to protect your key.';
 
   @override
+  String get approvalWaitingTitle => 'Waiting for approval';
+
+  @override
+  String approvalWaitingBody(String name) {
+    return '@$name is registered. The person running this Synk server needs to approve it before you can add people or send files.';
+  }
+
+  @override
+  String get approvalUpdatesItself => 'This screen updates on its own.';
+
+  @override
+  String get checkAgain => 'Check again';
+
+  @override
+  String get notApprovedTitle => 'Not approved';
+
+  @override
+  String get notApprovedBody =>
+      'This account was not approved. Ask the person running this Synk server.';
+
+  @override
+  String get accountDisabledTitle => 'Account disabled';
+
+  @override
   String get search => 'Search';
 
   @override

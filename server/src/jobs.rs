@@ -23,7 +23,7 @@ const INVITE_RETENTION_SECS: i64 = 30 * 86_400;
 pub struct MaintenanceReport {
     /// Devices whose username was released by this run.
     pub released: u64,
-    /// Expired sessions deleted.
+    /// Expired sessions deleted (API and admin dashboard).
     pub sessions_deleted: u64,
     /// Old challenges deleted.
     pub challenges_deleted: u64,
@@ -39,7 +39,9 @@ pub async fn run_once(state: &AppState) -> Result<MaintenanceReport, sqlx::Error
     // Former contacts get ContactRemoved; relay and event connections close (task 8).
     crate::events::devices_released(state, &released);
     let released = released.len() as u64;
-    let sessions_deleted = db::sessions::delete_expired(&state.db, now).await?;
+    // Expired API sessions and admin dashboard sessions.
+    let sessions_deleted = db::sessions::delete_expired(&state.db, now).await?
+        + db::admin::delete_expired_sessions(&state.db, now).await?;
     let challenges_deleted =
         db::challenges::delete_expired(&state.db, now - CHALLENGE_GRACE_SECS).await?;
     let invites_deleted =

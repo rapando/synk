@@ -22,7 +22,7 @@ use synk_proto::api::{
     AcceptInviteResponse, AddContactRequest, AddContactResponse, ApiError, ApiErrorCode,
     ChallengeResponse, ContactList, CreateHoldRequest, CreateInviteResponse, HoldDeliveredRequest,
     HoldList, HoldStatus, InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest,
-    LoginRequest, OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse,
+    LoginRequest, MeResponse, OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse,
     PublishPresenceRequest, PushTokenRequest, RegisterChallengeRequest, RegisterRequest,
     RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse, paths,
 };
@@ -138,6 +138,11 @@ impl ApiCallError {
             }
             ApiCallError::Protocol(_) => false,
         }
+    }
+
+    /// True for `403 not_approved` (the account is pending, rejected, or disabled).
+    pub fn is_not_approved(&self) -> bool {
+        self.code() == Some(ApiErrorCode::NotApproved)
     }
 
     /// True for `401 unauthorized` (missing or expired session, refused signature).
@@ -570,6 +575,13 @@ impl ServerClient {
     ) -> Result<(), ApiCallError> {
         let m = reqwest::Method::POST;
         self.no_content(m, paths::CERT, Some(req), Some(session), Repeat::Once)
+            .await
+    }
+
+    /// `GET /v1/me`: username and account status (answers for every status).
+    pub async fn me(&self, session: &SessionToken) -> Result<MeResponse, ApiCallError> {
+        let m = reqwest::Method::GET;
+        self.json::<(), _>(m, paths::ME, None, Some(session), Repeat::Safe)
             .await
     }
 

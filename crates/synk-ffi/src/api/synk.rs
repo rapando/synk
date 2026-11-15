@@ -130,6 +130,13 @@ impl SynkEngine {
         run(async move { app.register(username).await }).await
     }
 
+    /// Reads the account status from the server now and returns the identity with it
+    /// (the "Check again" button). `IdentityChanged` follows when it changed.
+    pub async fn check_account_status(&self) -> Result<IdentityStatus, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.check_account_status().await }).await
+    }
+
     /// Logs in now (no prompt; also done automatically when needed).
     pub async fn login(&self) -> Result<(), SynkError> {
         let app = self.app.clone();

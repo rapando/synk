@@ -7,6 +7,7 @@ mod health;
 mod holds;
 mod invites;
 mod login;
+mod me;
 mod presence;
 mod push;
 mod register;
@@ -59,15 +60,20 @@ pub fn router(state: AppState) -> Router {
         .route(paths::EVENTS, get(events::connect))
         // Push tokens (task 18).
         .route(paths::PUSH_TOKEN, put(push::put).delete(push::delete))
+        // Account approval: the caller's status, for every status.
+        .route(paths::ME, get(me::get))
         .route_layer(from_fn(require_protocol_header))
         .route_layer(from_fn(log_request));
     let ops = Router::new()
         .route("/healthz", get(health::healthz))
         .route_layer(from_fn(log_request));
-    Router::new()
-        .merge(v1)
-        .merge(ops)
-        .fallback(not_found)
+    let mut app = Router::new().merge(v1).merge(ops);
+    // The admin dashboard exists only with a password configured; otherwise `/admin`
+    // falls through to the 404 below.
+    if state.config.admin.is_some() {
+        app = app.merge(crate::admin::router().route_layer(from_fn(log_request)));
+    }
+    app.fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
         .layer(from_fn(add_protocol_header))

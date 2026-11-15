@@ -36,7 +36,7 @@ use synk_core::{
     SignError, SoftwareDeviceSigner, TransferEvent,
 };
 use synk_proto::FromBase64;
-use synk_proto::api::PushPlatform;
+use synk_proto::api::{AccountStatus, PushPlatform};
 use synk_proto::ids::{InviteId, TransferId};
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -275,7 +275,7 @@ impl App {
                 Backend::Platform { slot, secrets }
             }
         };
-        let mut model = Model::new(identity_status(None, false));
+        let mut model = Model::new(identity_status(None, false, None));
         model.load_history(records);
         let prompt = cfg
             .metered_prompt_bytes
@@ -348,7 +348,7 @@ impl App {
         match self.open_keystore(create).await {
             Ok(Some(ks)) => {
                 self.open_link(ks)?;
-                if self.is_registered() {
+                if self.is_registered() && self.account_allows_engine() {
                     let _ = self.start_engine().await;
                 }
                 Ok(())
@@ -419,12 +419,39 @@ impl App {
         self.link().is_some_and(|l| l.keys().is_registered())
     }
 
+    /// The engine runs only for an approved account (PROTOCOL §8.2 "Account
+    /// approval"), or one whose status is not known yet (an installation from before
+    /// approval existed: the server refuses it anyway if it is not approved).
+    fn account_allows_engine(&self) -> bool {
+        self.link()
+            .is_none_or(|l| matches!(l.account_status(), None | Some(AccountStatus::Approved)))
+    }
+
+    /// The account status changed: start the engine once approved, stop it when the
+    /// account is no longer approved.
+    async fn apply_account_status(&self) {
+        let _l = self.lifecycle.lock().await;
+        if self.check().is_err() || !self.is_registered() {
+            return;
+        }
+        let running = self.engine.read().await.is_some();
+        match (self.account_allows_engine(), running) {
+            (true, false) => {
+                let _ = self.start_engine().await;
+            }
+            (false, true) => self.stop_engine().await,
+            _ => {}
+        }
+    }
+
     fn refresh_identity(&self) {
-        let username = self
-            .link()
+        let link = self.link();
+        let username = link
+            .as_ref()
             .and_then(|l| l.keys().username())
             .map(|u| u.to_string());
-        let status = identity_status(username, self.invalidated.load(Ordering::SeqCst));
+        let account = link.and_then(|l| l.account_status());
+        let status = identity_status(username, self.invalidated.load(Ordering::SeqCst), account);
         self.model().set_identity(status);
         self.changed();
     }
@@ -501,7 +528,10 @@ impl App {
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(60));
                 let _l = app.lifecycle.lock().await;
-                if app.check().is_err() || !app.is_registered() || app.engine.read().await.is_some()
+                if app.check().is_err()
+                    || !app.is_registered()
+                    || !app.account_allows_engine()
+                    || app.engine.read().await.is_some()
                 {
                     break;
                 }
@@ -542,6 +572,7 @@ impl App {
             tracing::warn!(error = %e, "could not delete every key item");
         }
         let _ = std::fs::remove_file(self.paths.link.join("contacts.cbor"));
+        let _ = std::fs::remove_file(self.paths.link.join(synk_core::link::ACCOUNT_FILE));
         self.invalidated.store(invalidated, Ordering::SeqCst);
         {
             let mut m = self.model();
@@ -603,6 +634,11 @@ impl App {
                     self.refresh_contacts_model();
                     self.model()
                         .notice(Notice::KeyChanged(username.to_string()));
+                }
+                LinkEvent::AccountStatus(_) => {
+                    self.refresh_identity();
+                    let app = self.clone();
+                    tokio::spawn(async move { app.apply_account_status().await });
                 }
                 LinkEvent::KeysRotated { .. } => {
                     // The endpoint's identity is the transport key: restart.
@@ -701,10 +737,24 @@ impl App {
         }
         self.invalidated.store(false, Ordering::SeqCst);
         self.refresh_identity();
-        // A push token set before registering goes to the server now (task 18).
+        // A push token set before registering goes to the server now (task 18); a
+        // pending account cannot store one yet (sent again at the next start).
         self.send_push_token(&link).await;
-        // Registered even if the engine cannot start yet (it retries).
-        let _ = self.start_engine().await;
+        // Registered even if the engine cannot start yet (it retries); a pending
+        // account starts it once approved.
+        if self.account_allows_engine() {
+            let _ = self.start_engine().await;
+        }
+        Ok(self.model().identity().clone())
+    }
+
+    /// Reads the account status from the server now ("Check again").
+    pub(crate) async fn check_account_status(&self) -> Result<IdentityStatus, SynkError> {
+        let link = self.need_link()?;
+        link.refresh_account_status()
+            .await
+            .map_err(|e| link_err(&e))?;
+        self.refresh_identity();
         Ok(self.model().identity().clone())
     }
 

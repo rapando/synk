@@ -19,7 +19,9 @@
 //! - [`relay`], [`presence`], [`events`]: the in-process iroh relay with device-key
 //!   access, presence, and the server-event bus (task 8).
 //! - [`push`]: push tokens and the held-file wake-up (task 18).
+//! - [`admin`]: the admin dashboard at `/admin` (account approval).
 
+pub mod admin;
 pub mod auth;
 pub mod client_ip;
 pub mod clock;

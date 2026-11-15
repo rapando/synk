@@ -47,6 +47,15 @@ impl ApiErr {
         )
     }
 
+    /// 403 `not_approved`: the account is pending, rejected, or disabled.
+    pub fn not_approved() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            ApiErrorCode::NotApproved,
+            "this account is not approved",
+        )
+    }
+
     /// 404 `not_found`.
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, ApiErrorCode::NotFound, "not found")

@@ -24,6 +24,9 @@ class IdentityRepository {
 
   Future<void> login() => _backend.login();
 
+  /// "Check again" on the approval screens: reads the account status now.
+  Future<Identity> checkAccountStatus() => _backend.checkAccountStatus();
+
   /// "Reset this device": forgets the keys and contacts (history stays).
   Future<Identity> reset() => _backend.wipeIdentity();
 }

@@ -76,6 +76,7 @@ UI vocabulary for routes: Direct, Relayed, Held, Offline.
 - **Login:** challenge–response per session, signed by the certified transport key so background work (reconnects, held downloads) needs no unlock prompt. The hardware device key signs registration and key rotation. No passwords.
 - **App lock:** native unlock on open and after 5 minutes in background. Running transfers continue while locked.
 - **No recovery.** A username is released after 90 days without a login.
+- **Approval:** the person running the server approves every new account before it can be used (`SYNK_REQUIRE_APPROVAL`, on by default). Registration succeeds and the app shows "Waiting for approval" until then; a pending, rejected, or disabled account cannot add people, use invites, send or receive files, or use the relay, and others cannot find it. The administrator approves, rejects, disables, and enables accounts on a small web dashboard at `/admin` on the API host (`SYNK_ADMIN_PASSWORD`). Details: PROTOCOL §8.2 "Account approval", "Admin dashboard".
 
 ### Contacts
 

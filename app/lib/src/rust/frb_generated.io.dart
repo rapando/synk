@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountStatusKind dco_decode_account_status_kind(dynamic raw);
+
+  @protected
   AddContactResult dco_decode_add_contact_result(dynamic raw);
 
   @protected
@@ -340,6 +343,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
+
+  @protected
+  AccountStatusKind sse_decode_account_status_kind(
+    SseDeserializer deserializer,
+  );
 
   @protected
   AddContactResult sse_decode_add_contact_result(SseDeserializer deserializer);
@@ -664,6 +672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_status_kind(
+    AccountStatusKind self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_add_contact_result(

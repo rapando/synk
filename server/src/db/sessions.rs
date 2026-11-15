@@ -1,6 +1,7 @@
 //! `sessions`: bearer sessions, stored as SHA-256 of the token.
 
 use sqlx::PgPool;
+use synk_proto::api::AccountStatus;
 use synk_proto::identity::DeviceKey;
 
 use crate::error::ApiErr;
@@ -12,6 +13,8 @@ pub struct SessionDevice {
     pub device_id: i64,
     /// Its device key.
     pub device_key: DeviceKey,
+    /// Its account status.
+    pub status: AccountStatus,
 }
 
 /// Stores a session.
@@ -41,15 +44,15 @@ pub async fn lookup(
     token_hash: &[u8; 32],
     now: i64,
 ) -> Result<Option<SessionDevice>, ApiErr> {
-    let row: Option<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT d.id, d.device_key FROM sessions s JOIN devices d ON d.id = s.device_id
+    let row: Option<(i64, Vec<u8>, String)> = sqlx::query_as(
+        "SELECT d.id, d.device_key, d.status FROM sessions s JOIN devices d ON d.id = s.device_id
          WHERE s.token_hash = $1 AND s.expires_at > $2 AND d.released_at IS NULL",
     )
     .bind(token_hash.as_slice())
     .bind(now)
     .fetch_optional(db)
     .await?;
-    row.map(|(device_id, key)| {
+    row.map(|(device_id, key, status)| {
         let device_key = DeviceKey::from_slice(&key).map_err(|_| {
             tracing::error!("stored device key has the wrong length");
             ApiErr::internal()
@@ -57,9 +60,19 @@ pub async fn lookup(
         Ok(SessionDevice {
             device_id,
             device_key,
+            status: AccountStatus::from_name(&status),
         })
     })
     .transpose()
+}
+
+/// Deletes every session of `device_id`. Returns the count.
+pub async fn delete_for_device(db: &PgPool, device_id: i64) -> Result<u64, ApiErr> {
+    let r = sqlx::query("DELETE FROM sessions WHERE device_id = $1")
+        .bind(device_id)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected())
 }
 
 /// Deletes sessions that expired at or before `now`. Returns the count.

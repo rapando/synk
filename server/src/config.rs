@@ -54,6 +54,10 @@ pub struct RateLimits {
     pub relay_connect_ip: Limit,
     /// `PUT` and `DELETE /v1/push-token` per device (task 18).
     pub push_token_device: Limit,
+    /// `GET /v1/me` per device.
+    pub me_device: Limit,
+    /// Admin dashboard login attempts per IP (5/min).
+    pub admin_login_ip: Limit,
 }
 
 impl Default for RateLimits {
@@ -79,6 +83,8 @@ impl Default for RateLimits {
             relay_connect_key: Limit::per_minute(30),
             relay_connect_ip: Limit::per_minute(300),
             push_token_device: Limit::per_hour(30),
+            me_device: Limit::per_minute(60),
+            admin_login_ip: Limit::per_minute(5),
         }
     }
 }
@@ -294,6 +300,12 @@ pub struct Config {
     pub presence: PresenceSettings,
     /// Push wake-up (task 18).
     pub push: PushConfig,
+    /// New accounts start `pending` and need the administrator's approval
+    /// (`SYNK_REQUIRE_APPROVAL`, default true); when false they start `approved`.
+    pub require_approval: bool,
+    /// The admin dashboard at `/admin`, enabled by `SYNK_ADMIN_PASSWORD` (only its
+    /// Argon2id hash is kept). `None`: the `/admin` routes answer 404.
+    pub admin: Option<crate::admin::AdminPassword>,
     /// `tracing` filter directive.
     pub log_filter: String,
     /// Log format.
@@ -321,6 +333,8 @@ impl Config {
             relay: RelaySettings::default(),
             presence: PresenceSettings::default(),
             push: PushConfig::default(),
+            require_approval: true,
+            admin: None,
             log_filter: "info".into(),
             log_format: LogFormat::Text,
         }
@@ -442,6 +456,13 @@ impl Config {
             "SYNK_RATE_PUSH_TOKEN_PER_DEVICE",
             limit
         );
+        set!(rl.me_device, "SYNK_RATE_ME_PER_DEVICE", limit);
+        set!(rl.admin_login_ip, "SYNK_RATE_ADMIN_LOGIN_PER_IP", limit);
+        set!(c.require_approval, "SYNK_REQUIRE_APPROVAL", parse_bool);
+        // The password itself is not kept: only its Argon2id hash (and never logged).
+        if let Some(pw) = get("SYNK_ADMIN_PASSWORD").filter(|v| !v.is_empty()) {
+            c.admin = Some(crate::admin::AdminPassword::new(&pw).context("SYNK_ADMIN_PASSWORD")?);
+        }
         let r = &mut c.relay;
         set!(r.enabled, "SYNK_RELAY_ENABLED", parse_bool);
         set!(r.http_addr, "SYNK_RELAY_HTTP_ADDR", parse_from);
@@ -723,6 +744,29 @@ mod tests {
                 min_interval_secs: 60,
             }
         );
+    }
+
+    #[test]
+    fn approval_and_admin_settings() {
+        let db = ("SYNK_DATABASE_URL", "postgres://x");
+        let c = Config::from_lookup(lookup(&[db])).expect("config");
+        assert!(c.require_approval, "approval is required by default");
+        assert!(c.admin.is_none(), "no dashboard without a password");
+        assert_eq!(c.rate_limits.admin_login_ip, Limit::per_minute(5));
+        let c = Config::from_lookup(lookup(&[
+            db,
+            ("SYNK_REQUIRE_APPROVAL", "false"),
+            ("SYNK_ADMIN_PASSWORD", "correct horse"),
+        ]))
+        .expect("config");
+        assert!(!c.require_approval);
+        let admin = c.admin.expect("dashboard enabled");
+        assert!(admin.verify("correct horse"));
+        assert!(!admin.verify("wrong"));
+        // Only the hash is kept, and Debug shows neither.
+        let debug = format!("{admin:?}");
+        assert!(!debug.contains("correct horse") && !debug.contains("$argon2"));
+        assert!(Config::from_lookup(lookup(&[db, ("SYNK_REQUIRE_APPROVAL", "maybe")])).is_err());
     }
 
     #[test]

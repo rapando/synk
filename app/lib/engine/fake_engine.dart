@@ -35,10 +35,15 @@ class FakeEngine implements EngineBackend {
     List<Contact> contacts = const [],
     List<Transfer> transfers = const [],
     DateTime Function()? clock,
+    AccountStatus account = AccountStatus.unknown,
   }) => FakeEngine(
     clock: clock,
     initial: EngineState(
-      identity: Identity(kind: IdentityKind.registered, username: username),
+      identity: Identity(
+        kind: IdentityKind.registered,
+        username: username,
+        account: account,
+      ),
       link: const LinkInfo(
         connection: LinkConnection.online,
         relay: RelayConnection.connected,
@@ -80,6 +85,14 @@ class FakeEngine implements EngineBackend {
 
   /// Usernames someone else has (register fails with `usernameTaken`).
   final Set<String> takenUsernames = {};
+
+  /// New registrations start [AccountStatus.pending] (the server requires
+  /// approval); otherwise they start [AccountStatus.approved].
+  bool requireApproval = false;
+
+  /// What [checkAccountStatus] finds on the server next (then cleared); null
+  /// keeps the current status.
+  AccountStatus? serverAccountStatus;
 
   /// Usernames that already added this device (an add connects at once).
   final Set<String> mutualAdds = {};
@@ -351,6 +364,25 @@ class FakeEngine implements EngineBackend {
       ),
     );
     _emit((seq) => NoticeEvent(seq, KeyChangedNotice(username)));
+  }
+
+  /// The person running the server changed this account's status (approval,
+  /// rejection, disable, enable). The engine runs only while approved.
+  void simulateAccountStatus(AccountStatus status) {
+    final current = _state.identity;
+    setIdentity(
+      Identity(kind: current.kind, username: current.username, account: status),
+    );
+    final running = status == AccountStatus.approved;
+    if (_state.link.engineRunning != running) {
+      setLink(
+        LinkInfo(
+          connection: _state.link.connection,
+          relay: running ? RelayConnection.connected : RelayConnection.unknown,
+          engineRunning: running,
+        ),
+      );
+    }
   }
 
   /// The device key was invalidated: identity reset.
@@ -631,13 +663,16 @@ class FakeEngine implements EngineBackend {
     final identity = Identity(
       kind: IdentityKind.registered,
       username: check.normalized,
+      account: requireApproval ? AccountStatus.pending : AccountStatus.approved,
     );
     setIdentity(identity);
     setLink(
-      const LinkInfo(
+      LinkInfo(
         connection: LinkConnection.online,
-        relay: RelayConnection.connected,
-        engineRunning: true,
+        relay: requireApproval
+            ? RelayConnection.unknown
+            : RelayConnection.connected,
+        engineRunning: !requireApproval,
       ),
     );
     return identity;
@@ -645,6 +680,18 @@ class FakeEngine implements EngineBackend {
 
   @override
   Future<void> login() async => _check('login');
+
+  @override
+  Future<Identity> checkAccountStatus() async {
+    _check('checkAccountStatus');
+    _needRegistered();
+    final next = serverAccountStatus;
+    serverAccountStatus = null;
+    if (next != null && next != _state.identity.account) {
+      simulateAccountStatus(next);
+    }
+    return _state.identity;
+  }
 
   @override
   Future<Identity> wipeIdentity() async {

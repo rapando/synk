@@ -38,6 +38,17 @@ void main() {
       await golden(tester, 'set_up_invalid_$label');
     });
 
+    for (final status in [
+      AccountStatus.pending,
+      AccountStatus.rejected,
+      AccountStatus.disabled,
+    ]) {
+      testWidgets('Account ${status.name}, $label', (tester) async {
+        await pumpApp(tester, registeredEngine(account: status), size: size);
+        await golden(tester, 'account_${status.name}_$label');
+      });
+    }
+
     testWidgets('Chats, $label', (tester) async {
       await pumpApp(tester, sampleEngine(), size: size);
       await golden(tester, 'chats_$label');

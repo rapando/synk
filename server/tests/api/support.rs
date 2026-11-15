@@ -204,6 +204,8 @@ fn relaxed_limits() -> RateLimits {
         relay_connect_key: lots,
         relay_connect_ip: lots,
         push_token_device: lots,
+        me_device: lots,
+        admin_login_ip: lots,
     }
 }
 
@@ -302,6 +304,8 @@ impl TestServer {
         let mut config = Config::with_database_url(url);
         config.db_max_connections = 5;
         config.rate_limits = relaxed_limits();
+        // New accounts start approved unless a test turns approval on (approval.rs).
+        config.require_approval = false;
         tweak(&mut config);
         let pool = synk_server::db::connect(&config)
             .await

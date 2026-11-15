@@ -24,6 +24,7 @@ use synk_core::history::{
 };
 use synk_core::link::{ContactStatus, ContactsView, LinkState};
 use synk_core::{PauseReason, RelayState, Route, TransferEvent, TransferState};
+use synk_proto::api::AccountStatus;
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::TransferId;
 use synk_proto::peer::{DeferReason, ErrorCode};
@@ -33,10 +34,10 @@ use super::errors::{
     INTERRUPTED, UNKNOWN, code_name, code_text, history_code_text, is_key_warning,
 };
 use crate::api::types::{
-    AppEvent, AppEventKind, AppSnapshot, ContactList, ContactStatusKind, ContactView, FileView,
-    IdentityKind, IdentityStatus, LinkStateKind, LinkStatus, PauseKind, Phase, RelayStateKind,
-    RouteKind, SynkError, TransferDetails, TransferDirection, TransferStatus, TransferView,
-    WaitingView,
+    AccountStatusKind, AppEvent, AppEventKind, AppSnapshot, ContactList, ContactStatusKind,
+    ContactView, FileView, IdentityKind, IdentityStatus, LinkStateKind, LinkStatus, PauseKind,
+    Phase, RelayStateKind, RouteKind, SynkError, TransferDetails, TransferDirection,
+    TransferStatus, TransferView, WaitingView,
 };
 
 /// Shortest spacing of two events about one transfer.
@@ -1075,20 +1076,38 @@ impl Model {
 }
 
 /// The identity status for a username (or none) and the invalidated flag.
-pub(crate) fn identity_status(username: Option<String>, invalidated: bool) -> IdentityStatus {
+pub(crate) fn identity_status(
+    username: Option<String>,
+    invalidated: bool,
+    account: Option<AccountStatus>,
+) -> IdentityStatus {
     match (invalidated, username) {
         (true, _) => IdentityStatus {
             kind: IdentityKind::KeyInvalidated,
             username: None,
+            account: AccountStatusKind::Unknown,
         },
         (false, Some(u)) => IdentityStatus {
             kind: IdentityKind::Registered,
             username: Some(u),
+            account: account_kind(account),
         },
         (false, None) => IdentityStatus {
             kind: IdentityKind::Unregistered,
             username: None,
+            account: AccountStatusKind::Unknown,
         },
+    }
+}
+
+/// The bridge form of an account status.
+pub(crate) fn account_kind(status: Option<AccountStatus>) -> AccountStatusKind {
+    match status {
+        None | Some(AccountStatus::Unknown) => AccountStatusKind::Unknown,
+        Some(AccountStatus::Pending) => AccountStatusKind::Pending,
+        Some(AccountStatus::Approved) => AccountStatusKind::Approved,
+        Some(AccountStatus::Rejected) => AccountStatusKind::Rejected,
+        Some(AccountStatus::Disabled) => AccountStatusKind::Disabled,
     }
 }
 

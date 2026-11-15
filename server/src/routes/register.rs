@@ -3,7 +3,7 @@
 
 use axum::extract::State;
 use synk_proto::api::{
-    ChallengeResponse, RegisterChallengeRequest, RegisterRequest, SessionResponse,
+    AccountStatus, ChallengeResponse, RegisterChallengeRequest, RegisterRequest, SessionResponse,
 };
 use synk_proto::verify::verify_registration;
 
@@ -73,14 +73,22 @@ pub(super) async fn register(
         tracing::info!(reason = %e, "registration proof rejected");
         ApiErr::unauthorized(e.to_string())
     })?;
-    let device_id = devices::insert(&state.db, &req.username, &req.cert, now)
+    // Account approval (PROTOCOL §8.2): a new device waits for the administrator unless
+    // approval is switched off. Either way it gets a session, so the app can show its
+    // status (`GET /v1/me`).
+    let status = if state.config.require_approval {
+        AccountStatus::Pending
+    } else {
+        AccountStatus::Approved
+    };
+    let device_id = devices::insert(&state.db, &req.username, &req.cert, status, now)
         .await?
         .map_err(|taken| {
             tracing::debug!(username = %req.username, ?taken, "registration conflict");
             taken.into_api()
         })?;
     let (session, expires_at) = auth::issue_session(&state, device_id).await?;
-    tracing::info!(device_id, "device registered");
+    tracing::info!(device_id, status = status.as_str(), "device registered");
     tracing::debug!(device_id, username = %req.username, "device registered");
     Ok(ApiJson(SessionResponse {
         session,

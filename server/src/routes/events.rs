@@ -14,14 +14,18 @@
 //! `event_close::SESSION_ENDED` (log in again), `TOO_SLOW` (reconnect), `REPLACED`
 //! (a newer connection of this device took over). Frames from the client other than
 //! pong and close are ignored.
+//!
+//! Accounts of every status may connect (PROTOCOL §8.2 "Account approval"): a pending
+//! device hears `AccountStatus` here when it is approved. Its snapshot is empty while
+//! it is not approved.
 
 use axum::extract::State;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use synk_proto::api::ServerEvent;
+use synk_proto::api::{AccountStatus, ServerEvent};
 
-use crate::auth::Authed;
+use crate::auth::{AnyStatus, Authed};
 use crate::db;
 use crate::error::ApiErr;
 use crate::events::CloseReason;
@@ -37,7 +41,7 @@ const INTERNAL_ERROR: u16 = 1011;
 /// `GET /v1/events`.
 pub(super) async fn connect(
     State(state): State<AppState>,
-    authed: Authed,
+    AnyStatus(authed): AnyStatus,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiErr> {
     let upgrade = upgrade.map_err(|_| ApiErr::bad_request("expected a WebSocket upgrade"))?;
@@ -62,12 +66,16 @@ async fn serve(state: AppState, authed: Authed, mut socket: WebSocket) -> &'stat
     let settings = &state.config.presence;
     // Subscribe before reading the snapshot, so nothing that happens in between is lost.
     let mut sub = state.events.subscribe(authed.device_id);
-    let contacts = match db::contacts::connected_contacts_of(&state.db, authed.device_id).await {
-        Ok(c) => c,
-        Err(_) => {
-            close(&mut socket, INTERNAL_ERROR, "internal error", &state).await;
-            return "database error";
+    let contacts = if authed.status == AccountStatus::Approved {
+        match db::contacts::connected_contacts_of(&state.db, authed.device_id).await {
+            Ok(c) => c,
+            Err(_) => {
+                close(&mut socket, INTERNAL_ERROR, "internal error", &state).await;
+                return "database error";
+            }
         }
+    } else {
+        Vec::new()
     };
     let snapshot = ServerEvent::PresenceSnapshot {
         contacts: presence::snapshot(&state, &contacts),

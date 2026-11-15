@@ -8,9 +8,31 @@ import 'package:flutter/foundation.dart';
 
 enum IdentityKind { unregistered, registered, keyInvalidated }
 
+/// Whether the server lets this account work (PROTOCOL §8.2 "Account
+/// approval"). Only an approved account can add people or send files.
+enum AccountStatus {
+  /// Not registered, or not known yet: treated like [approved] until the
+  /// server says otherwise.
+  unknown,
+
+  /// Waiting for the person running the server to approve it.
+  pending,
+  approved,
+
+  /// Not approved by the person running the server.
+  rejected,
+
+  /// Switched off by the person running the server.
+  disabled,
+}
+
 @immutable
 class Identity {
-  const Identity({required this.kind, this.username});
+  const Identity({
+    required this.kind,
+    this.username,
+    this.account = AccountStatus.unknown,
+  });
 
   static const unregistered = Identity(kind: IdentityKind.unregistered);
 
@@ -19,17 +41,29 @@ class Identity {
   /// Without `@`; set when [kind] is [IdentityKind.registered].
   final String? username;
 
+  /// The account's status on the server.
+  final AccountStatus account;
+
   bool get isRegistered => kind == IdentityKind.registered;
+
+  /// Registered and allowed to work: approved, or not known yet. Otherwise the
+  /// root shows the account status screen instead of the app.
+  bool get canUseApp =>
+      isRegistered &&
+      (account == AccountStatus.approved || account == AccountStatus.unknown);
 
   @override
   bool operator ==(Object other) =>
-      other is Identity && other.kind == kind && other.username == username;
+      other is Identity &&
+      other.kind == kind &&
+      other.username == username &&
+      other.account == account;
 
   @override
-  int get hashCode => Object.hash(kind, username);
+  int get hashCode => Object.hash(kind, username, account);
 
   @override
-  String toString() => 'Identity($kind, $username)';
+  String toString() => 'Identity($kind, $username, $account)';
 }
 
 enum UsernameProblem { length, character }
@@ -698,6 +732,9 @@ enum EngineErrorCode {
   notRegistered,
   alreadyRegistered,
   unauthorised,
+
+  /// The account is pending, rejected, or disabled ([Identity.account]).
+  notApproved,
   unlockCancelled,
   keyInvalidated,
   keyUnavailable,

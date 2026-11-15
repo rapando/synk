@@ -24,8 +24,8 @@ typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
 
 /// Opens the Invite confirmation for [link] (`synk://i/<token>` or
 /// `https://<domain>/i/<token>`): on top of whatever is showing when this
-/// device is registered and the app is up; otherwise it waits, and the root
-/// shows it after the engine start and Set up.
+/// device is registered (and approved) and the app is up; otherwise it waits,
+/// and the root shows it after the engine start, Set up, and the approval.
 ///
 /// ```dart
 /// openInvite(ref.read, link);        // in a widget
@@ -36,7 +36,7 @@ void openInvite(ProviderReader read, String link) {
   if (trimmed.isEmpty) return;
   final navigator = synkNavigatorKey.currentState;
   final ready = read(engineBootProvider).hasValue;
-  if (ready && navigator != null && read(identityProvider).isRegistered) {
+  if (ready && navigator != null && read(identityProvider).canUseApp) {
     navigator.push(inviteRoute(trimmed));
   } else {
     read(pendingInviteProvider.notifier).open(trimmed);

@@ -46,6 +46,23 @@ pub enum IdentityKind {
     KeyInvalidated,
 }
 
+/// Whether the server lets this account work (PROTOCOL §8.2 "Account approval").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountStatusKind {
+    /// Not registered, or not known yet (the server has not answered since an update).
+    /// Treated like `Approved` until the server says otherwise.
+    Unknown,
+    /// Registered; waiting for the person running the server to approve it. Nothing
+    /// but the status works; the engine is not running.
+    Pending,
+    /// Works normally.
+    Approved,
+    /// Not approved by the person running the server. Reset to start over.
+    Rejected,
+    /// Switched off by the person running the server.
+    Disabled,
+}
+
 /// This device's identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdentityStatus {
@@ -53,6 +70,8 @@ pub struct IdentityStatus {
     pub kind: IdentityKind,
     /// The username, without `@`, when registered.
     pub username: Option<String>,
+    /// The account's status on the server (`Unknown` when not registered).
+    pub account: AccountStatusKind,
 }
 
 /// Result of [`crate::api::synk::validate_username`].
@@ -414,7 +433,7 @@ pub enum AppEventKind {
     KeyChanged,
     /// `link` is the new server/relay/engine state.
     LinkChanged,
-    /// `identity` changed (registered, reset).
+    /// `identity` changed (registered, reset, account status).
     IdentityChanged,
     /// The device key was invalidated; the identity was reset (`identity`).
     IdentityInvalidated,
@@ -487,6 +506,9 @@ pub enum SynkErrorCode {
     AlreadyRegistered,
     /// The server no longer accepts this device.
     Unauthorised,
+    /// The account is not approved (pending, rejected, or disabled): see
+    /// `IdentityStatus::account`.
+    NotApproved,
     /// The person cancelled the unlock prompt.
     UnlockCancelled,
     /// The device key is gone for good; the identity was reset.

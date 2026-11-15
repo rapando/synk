@@ -5,7 +5,8 @@
 //! - **Access**: [`SynkRelayAccess`] admits an endpoint only if its id (proven by the relay
 //!   handshake) is the current transport key of a registered, non-released device;
 //!   otherwise the client sees `RelayStatus::auth_denied_reason() ==
-//!   Some("not a registered device")`. Connection attempts are rate limited per key (and
+//!   Some("not a registered device")`; a registered device whose account is not
+//!   approved is refused with `Some("not approved")`. Connection attempts are rate limited per key (and
 //!   per client IP when `SYNK_TRUST_FORWARDED_FOR` is set and a proxy sends
 //!   `X-Forwarded-For`).
 //! - **Presence**: admitted and closed connections feed [`crate::presence`].
@@ -39,6 +40,7 @@ use iroh_relay::server::{
     RelayConfig, Server, ServerConfig, TlsConfig, reloading_resolver,
 };
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use synk_proto::api::AccountStatus;
 use synk_proto::identity::{DeviceKey, TransportKey};
 use tracing_subscriber::EnvFilter;
 
@@ -50,6 +52,9 @@ use crate::state::AppState;
 
 /// Denial reason for a key that is not the current transport key of a registered device.
 pub const DENY_UNREGISTERED: &str = "not a registered device";
+/// Denial reason for a registered device whose account is not approved (pending,
+/// rejected, or disabled).
+pub const DENY_NOT_APPROVED: &str = "not approved";
 /// Denial reason when the per-key or per-IP connect limit is reached.
 pub const DENY_RATE_LIMITED: &str = "too many connection attempts";
 /// Denial reason when the database could not be asked.
@@ -227,7 +232,11 @@ impl AccessControl for SynkRelayAccess {
             return Self::deny(DENY_RATE_LIMITED);
         }
         match db::devices::active_by_transport_key(&state.db, &key).await {
-            Ok(Some((device, device_key))) => {
+            Ok(Some((device, _, status))) if status != AccountStatus::Approved => {
+                tracing::info!(device_id = device, "relay connection refused: not approved");
+                Self::deny(DENY_NOT_APPROVED)
+            }
+            Ok(Some((device, device_key, _))) => {
                 let conn = state.relay.register(
                     request.connection_id(),
                     request.endpoint_id(),
@@ -439,7 +448,8 @@ async fn audit_loop(state: AppState, every: Duration) {
 }
 
 /// Closes every live relay connection whose key is no longer the current transport key
-/// of an active device (rotated away or released while connecting). Returns how many.
+/// of an active, approved device (rotated away, released, or disabled while
+/// connecting). Returns how many.
 pub async fn audit_once(state: &AppState) -> usize {
     let conns: Vec<(ConnectionId, Conn)> =
         state.relay.lock().iter().map(|(id, c)| (*id, *c)).collect();

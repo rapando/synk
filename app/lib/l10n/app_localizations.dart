@@ -748,6 +748,48 @@ abstract class AppLocalizations {
   /// **'Synk uses your PIN, pattern or fingerprint to protect your key.'**
   String get noScreenLockDetail;
 
+  /// No description provided for @approvalWaitingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for approval'**
+  String get approvalWaitingTitle;
+
+  /// No description provided for @approvalWaitingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'@{name} is registered. The person running this Synk server needs to approve it before you can add people or send files.'**
+  String approvalWaitingBody(String name);
+
+  /// No description provided for @approvalUpdatesItself.
+  ///
+  /// In en, this message translates to:
+  /// **'This screen updates on its own.'**
+  String get approvalUpdatesItself;
+
+  /// No description provided for @checkAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Check again'**
+  String get checkAgain;
+
+  /// No description provided for @notApprovedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Not approved'**
+  String get notApprovedTitle;
+
+  /// No description provided for @notApprovedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This account was not approved. Ask the person running this Synk server.'**
+  String get notApprovedBody;
+
+  /// No description provided for @accountDisabledTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Account disabled'**
+  String get accountDisabledTitle;
+
   /// No description provided for @search.
   ///
   /// In en, this message translates to:

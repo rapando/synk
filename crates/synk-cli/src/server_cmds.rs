@@ -474,6 +474,7 @@ fn print_link_event(ev: &LinkEvent) {
         LinkEvent::State(s) => println!("[link] {s:?}"),
         LinkEvent::Relay(r) => println!("[link] relay {r:?}"),
         LinkEvent::ContactsChanged => println!("[link] contacts changed"),
+        LinkEvent::AccountStatus(s) => println!("[link] account {}", s.as_str()),
         LinkEvent::ContactOnline { username, .. } => println!("[link] @{username} online"),
         LinkEvent::ContactOffline { username, .. } => println!("[link] @{username} offline"),
         LinkEvent::KeyChanged { username, .. } => {

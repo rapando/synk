@@ -22,7 +22,7 @@ pub fn token_hash(token: &InviteToken) -> [u8; 32] {
 /// Why an invite cannot be previewed or accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InviteRefusal {
-    /// Unknown token, cancelled invite, or released owner.
+    /// Unknown token, cancelled invite, or released or not approved owner.
     NotFound,
     /// Already accepted (by someone else, or by the caller who is no longer connected).
     Used,
@@ -169,6 +169,7 @@ async fn find(
         "SELECT i.id, i.owner_device, d.username, d.device_key, d.cert, i.expires_at,
                 i.used_at, i.cancelled_at
          FROM invites i JOIN devices d ON d.id = i.owner_device AND d.released_at IS NULL
+           AND d.status = 'approved'
          WHERE i.token_hash = $1{}",
         if for_update { " FOR UPDATE OF i" } else { "" }
     );

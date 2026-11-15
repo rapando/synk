@@ -240,6 +240,29 @@ event connection when a hold for it is ready, at most once per 30 s per device
 To turn push off again, unset both variables and restart. Rotate the key by generating
 a new one, replacing the file, restarting, then deleting the old key in the console.
 
+### 5b. Account approval and the admin dashboard
+
+New accounts wait for your approval before they can add people or send files
+(`SYNK_REQUIRE_APPROVAL=true`, the default; set `false` to let anyone in). Accounts that
+existed before this feature are already approved. You approve them on a small web page:
+
+1. Pick a long passphrase and put it in `.env`: `SYNK_ADMIN_PASSWORD=<passphrase>`
+   (a secret, like the database password). Without it the dashboard does not exist
+   (`/admin` answers 404).
+2. `docker compose up -d synk-server` (the server hashes the passphrase with Argon2id at
+   start-up and keeps only the hash).
+3. Open `https://api.<SYNK_DOMAIN>/admin` in a browser, log in as `admin` with the
+   passphrase. Sessions last 8 hours; Log out ends one sooner. Five wrong attempts per
+   minute per IP are allowed, then it waits.
+4. "Waiting for approval" lists new accounts (username, when they registered, a short
+   device-key fingerprint). Approve the usernames you expect; Reject the rest. The app
+   switches from "Waiting for approval" to the normal screens by itself.
+5. "Accounts" lists approved and disabled accounts. Disable logs the device out at once,
+   cuts its relay connection, and hides it from everyone; Enable undoes it.
+
+To change the passphrase, edit `.env` and restart `synk-server`. Failed logins appear in
+the logs as `admin login failed` (never with the password).
+
 ## 6. Hold storage
 
 Choose one. Held files are always encrypted end to end; the server cannot read them.

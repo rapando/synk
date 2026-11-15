@@ -22,9 +22,17 @@
 //!   (`PUT /v1/presence`) after every relay (re)connect and address change; a contact
 //!   coming online makes the engine dial it at once instead of waiting for its backoff.
 //!
+//! - **Account approval** (PROTOCOL §8.2 "Account approval"): the account status
+//!   (pending, approved, rejected, disabled) is read with `GET /v1/me` after
+//!   registration and every event-stream connect, updated by `AccountStatus` events and
+//!   by any `403 not_approved`, and kept in `account` next to the pins so it is known
+//!   before the server answers. While the account is not approved the link keeps only
+//!   its event stream: it does not read contacts, and callers do not start the engine
+//!   ([`ServerLink::account_status`]).
+//!
 //! What the UI sees arrives as [`LinkEvent`]s: link state (online, offline,
 //! unauthorised), relay state (including "the relay refuses this device"), contact list
-//! changes, contacts online/offline, and the key-change warning.
+//! changes, contacts online/offline, the key-change warning, and account status.
 //!
 //! Nothing here logs keys, tokens, signatures, nonces, or invite tokens.
 
@@ -41,10 +49,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use synk_proto::FromBase64;
 use synk_proto::api::{
-    AddContactRequest, ApiErrorCode, ContactState, CreateInviteResponse, InvitePreview,
-    InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, PushPlatform, PushTokenRequest,
-    RegisterChallengeRequest, RegisterRequest, RemoveContactRequest, RotateCertRequest,
-    ServerEvent, SessionResponse, WaitingAdd,
+    AccountStatus, AddContactRequest, ApiErrorCode, ContactState, CreateInviteResponse,
+    InvitePreview, InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, PushPlatform,
+    PushTokenRequest, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
+    RotateCertRequest, ServerEvent, SessionResponse, WaitingAdd,
 };
 use synk_proto::identity::{DeviceCert, DeviceKey, registration_proof_bytes, rotation_proof_bytes};
 use synk_proto::ids::{InviteId, InviteToken, SessionToken};
@@ -62,6 +70,9 @@ use crate::identity::{SignError, SignPurpose, unsigned_cert, with_signature};
 use crate::keystore::{KeySlot, KeyStore, KeyStoreError, Session, login_message, new_secrets};
 use crate::net::RelayState;
 use directory::{DirState, PinFile, lock};
+
+/// File in [`LinkConfig::state_dir`] holding the last known account status.
+pub const ACCOUNT_FILE: &str = "account";
 
 /// A session this close to its expiry is renewed before use.
 const SESSION_MARGIN_SECS: i64 = 60;
@@ -160,6 +171,10 @@ pub enum LinkError {
     /// The server's challenge expired before the device key signed (a slow unlock).
     #[error("the request expired before it was signed; try again")]
     ChallengeExpired,
+    /// The account is not approved (pending, rejected, or disabled): only the account
+    /// status can be read ([`ServerLink::account_status`]).
+    #[error("this account is not approved")]
+    NotApproved,
     /// The link is shut down.
     #[error("the server link has shut down")]
     ShutDown,
@@ -284,6 +299,9 @@ pub enum LinkEvent {
         /// New certificate generation.
         generation: u32,
     },
+    /// The account status changed (or became known): start the engine only while it
+    /// is `Approved`.
+    AccountStatus(AccountStatus),
 }
 
 /// Receiver of [`LinkEvent`]s.
@@ -305,6 +323,8 @@ pub(crate) struct Shared {
     pub(crate) client: ServerClient,
     pub(crate) keys: KeyStore,
     pub(crate) dir: Mutex<DirState>,
+    /// Last known account status (`None`: not known yet), mirrored in [`ACCOUNT_FILE`].
+    account: Mutex<Option<AccountStatus>>,
     /// The pins file; every pin change goes through [`Shared::update_pins`].
     pub(crate) pins: PinFile,
     /// Serialises pin changes (copy, write, install).
@@ -380,21 +400,63 @@ impl Shared {
         Ok(self.login().await?.token)
     }
 
-    /// Runs `call` with a session; on `401` logs in again once and repeats it.
+    /// Runs `call` with a session; on `401` logs in again once and repeats it. A
+    /// `403 not_approved` becomes [`LinkError::NotApproved`] and re-reads the account
+    /// status.
     pub(crate) async fn authed<T, F, Fut>(&self, call: F) -> Result<T, LinkError>
     where
         F: Fn(SessionToken) -> Fut,
         Fut: std::future::Future<Output = Result<T, ApiCallError>>,
     {
-        let token = self.session().await?;
-        match call(token).await {
-            Err(e) if e.is_unauthorized() => {
-                self.keys.clear_session(&token)?;
-                let token = self.login().await?.token;
-                call(token).await.map_err(LinkError::from)
+        let mut token = self.session().await?;
+        let mut result = call(token).await;
+        if matches!(&result, Err(e) if e.is_unauthorized()) {
+            self.keys.clear_session(&token)?;
+            token = self.login().await?.token;
+            result = call(token).await;
+        }
+        match result {
+            Err(e) if e.is_not_approved() => {
+                // The status changed since it was last read: learn the new one.
+                match self.client.me(&token).await {
+                    Ok(me) => self.set_account(Some(me.status)),
+                    Err(e) => tracing::debug!(error = %e, "account status look-up failed"),
+                }
+                Err(LinkError::NotApproved)
             }
             other => other.map_err(LinkError::from),
         }
+    }
+
+    /// The last known account status.
+    pub(crate) fn account(&self) -> Option<AccountStatus> {
+        *lock(&self.account)
+    }
+
+    /// Records the account status (on disk too, best effort) and reports a change.
+    pub(crate) fn set_account(&self, status: Option<AccountStatus>) {
+        let changed = {
+            let mut a = lock(&self.account);
+            let changed = *a != status;
+            *a = status;
+            changed
+        };
+        if !changed {
+            return;
+        }
+        save_account(&self.cfg.state_dir, status);
+        tracing::debug!(?status, "account status");
+        if let Some(status) = status {
+            self.emit(LinkEvent::AccountStatus(status));
+        }
+    }
+
+    /// `GET /v1/me` into [`Self::set_account`].
+    pub(crate) async fn fetch_account(&self) -> Result<AccountStatus, LinkError> {
+        let client = &self.client;
+        let me = self.authed(|t| async move { client.me(&t).await }).await?;
+        self.set_account(Some(me.status));
+        Ok(me.status)
     }
 
     /// Logs in with the transport key (no prompt). Finishes a rotation that was in
@@ -673,6 +735,31 @@ impl fmt::Debug for ServerLink {
     }
 }
 
+/// The account status stored in `state_dir` ([`ACCOUNT_FILE`]), if any.
+fn load_account(state_dir: &std::path::Path) -> Option<AccountStatus> {
+    let text = std::fs::read_to_string(state_dir.join(ACCOUNT_FILE)).ok()?;
+    match AccountStatus::from_name(text.trim()) {
+        AccountStatus::Unknown => None,
+        s => Some(s),
+    }
+}
+
+/// Stores (or, for `None`, deletes) the account status. Best effort: it is read again
+/// from the server at every event-stream connect.
+fn save_account(state_dir: &std::path::Path, status: Option<AccountStatus>) {
+    let path = state_dir.join(ACCOUNT_FILE);
+    let r = match status {
+        Some(s) => std::fs::write(&path, s.as_str()),
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    if let Err(e) = r {
+        tracing::debug!(error = %e, "account status not saved");
+    }
+}
+
 /// A bare token, `synk://i/<token>`, or `https://<domain>/i/<token>`.
 pub fn parse_invite(text: &str) -> Result<InviteToken, LinkError> {
     let text = text.trim();
@@ -702,6 +789,7 @@ impl ServerLink {
             .map_err(|e| KeyStoreError::Io(format!("creating the link directory: {e}")))?;
         let path = cfg.state_dir.join("contacts.cbor");
         let dir = directory::load(&path);
+        let account = load_account(&cfg.state_dir);
         let (events, rx) = mpsc::unbounded_channel();
         let (state, _) = watch::channel(LinkState::Connecting);
         let (stop, _) = watch::channel(false);
@@ -710,6 +798,7 @@ impl ServerLink {
             client,
             keys,
             dir: Mutex::new(dir),
+            account: Mutex::new(account),
             pins: PinFile::new(path),
             pins_lock: tokio::sync::Mutex::new(()),
             events,
@@ -756,6 +845,18 @@ impl ServerLink {
     /// Current link state.
     pub fn state(&self) -> LinkState {
         *self.shared.state.borrow()
+    }
+
+    /// The last known account status (`None`: not known yet, e.g. an installation from
+    /// before account approval that has not reached the server since). Start the
+    /// engine only when it is `Approved` (or not known).
+    pub fn account_status(&self) -> Option<AccountStatus> {
+        self.shared.account()
+    }
+
+    /// Reads the account status from the server now (`GET /v1/me`).
+    pub async fn refresh_account_status(&self) -> Result<AccountStatus, LinkError> {
+        self.shared.fetch_account().await
     }
 
     /// Engine settings for this device: its identity, this link's directory as contact
@@ -905,7 +1006,18 @@ impl ServerLink {
             expires_at: resp.expires_at,
         })?;
         tracing::info!("device registered");
+        self.after_registration().await;
         Ok(resp.username)
+    }
+
+    /// A new registration: whatever status an earlier identity had is forgotten, and the
+    /// new account's status is read (best effort; the event stream reads it again).
+    async fn after_registration(&self) {
+        let s = &self.shared;
+        s.set_account(None);
+        if let Err(e) = s.fetch_account().await {
+            tracing::debug!(error = %e, "account status not read after registration");
+        }
     }
 
     /// After an unclear registration: if the server knows this device's transport key,
@@ -925,6 +1037,7 @@ impl ServerLink {
                     token: resp.session,
                     expires_at: resp.expires_at,
                 })?;
+                self.after_registration().await;
                 Ok(Some(resp.username))
             }
             Ok(None) => Ok(None),
@@ -1250,6 +1363,73 @@ mod tests {
             assert!(ServerLink::open(cfg, keys()).is_ok());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A link to a server that never answers, with its event receiver.
+    pub(super) fn offline_link(dir: &std::path::Path) -> (ServerLink, LinkEvents) {
+        use crate::identity::SoftwareDeviceSigner;
+        use crate::keystore::MemorySecretStore;
+        let secrets = Arc::new(MemorySecretStore::new());
+        let signer = Arc::new(SoftwareDeviceSigner::generate().expect("signer"));
+        let keys = KeyStore::open(secrets, signer).expect("keys");
+        ServerLink::open(LinkConfig::new("http://127.0.0.1:9", dir), keys).expect("link")
+    }
+
+    pub(super) fn temp_dir(what: &str) -> PathBuf {
+        let n = u64::from_be_bytes(crate::identity::random_bytes().expect("rng"));
+        std::env::temp_dir().join(format!("synk-link-{what}-{n:016x}"))
+    }
+
+    #[tokio::test]
+    async fn account_status_is_reported_on_change_and_kept_on_disk() {
+        let dir = temp_dir("account");
+        let (link, mut rx) = offline_link(&dir);
+        assert_eq!(link.account_status(), None);
+        let s = &link.shared;
+        s.set_account(Some(AccountStatus::Pending));
+        s.set_account(Some(AccountStatus::Pending));
+        s.set_account(Some(AccountStatus::Approved));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(LinkEvent::AccountStatus(AccountStatus::Pending))
+        );
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(LinkEvent::AccountStatus(AccountStatus::Approved))
+        );
+        assert!(rx.try_recv().is_err(), "no event without a change");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(ACCOUNT_FILE)).expect("file"),
+            "approved"
+        );
+        // A new link (the next start) knows the status before the server answers.
+        drop(link);
+        let (again, _rx) = offline_link(&dir);
+        assert_eq!(again.account_status(), Some(AccountStatus::Approved));
+        // Forgetting it (a new registration) deletes the file and reports nothing.
+        again.shared.set_account(None);
+        assert_eq!(again.account_status(), None);
+        assert!(!dir.join(ACCOUNT_FILE).exists());
+        std::fs::write(dir.join(ACCOUNT_FILE), "something-new").expect("write");
+        let (third, _rx) = offline_link(&dir);
+        assert_eq!(third.account_status(), None, "unknown text is not a status");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn not_approved_maps_to_its_own_error() {
+        let e = ApiCallError::Api {
+            status: 403,
+            code: ApiErrorCode::NotApproved,
+            message: "this account is not approved".into(),
+            retry_after_secs: None,
+        };
+        assert!(e.is_not_approved());
+        assert!(!e.is_unauthorized());
+        assert_eq!(
+            LinkError::NotApproved.to_string(),
+            "this account is not approved"
+        );
     }
 
     #[test]

@@ -232,6 +232,8 @@ fn relaxed_limits() -> RateLimits {
         relay_connect_key: lots,
         relay_connect_ip: lots,
         push_token_device: lots,
+        me_device: lots,
+        admin_login_ip: lots,
     }
 }
 
@@ -599,6 +601,8 @@ impl TestServer {
         let mut c = Config::with_database_url(self.db_url.clone());
         c.db_max_connections = 5;
         c.rate_limits = relaxed_limits();
+        // New accounts start approved: approval is tested in the server's API tests.
+        c.require_approval = false;
         c.listen_addr = self.api_addr();
         c.relay.http_addr = SocketAddr::from(([127, 0, 0, 1], self.relay_port));
         c.relay.https_addr = None;

@@ -157,12 +157,15 @@ pub fn tell_if_online(state: &AppState, to: i64, about: i64, about_key: DeviceKe
     }
 }
 
-/// The presence of each contact, for the first frame of an event connection.
+/// The presence of each contact, for the first frame of an event connection. Contacts
+/// whose account is not approved (disabled) are left out: they are invisible in
+/// presence.
 pub fn snapshot(state: &AppState, contacts: &[ConnectedContact]) -> Vec<PresenceResponse> {
     let _order = state.presence.order();
     let now = state.now();
     contacts
         .iter()
+        .filter(|c| c.approved)
         .map(|c| {
             state
                 .presence

@@ -72,6 +72,9 @@ pub mod paths {
     pub const HOLD_DELIVERED: &str = "/v1/holds/{hold_id}/delivered";
     /// `PUT` [`super::PushTokenRequest`] → 204; `DELETE` → 204.
     pub const PUSH_TOKEN: &str = "/v1/push-token";
+    /// `GET` → [`super::MeResponse`]: the caller's username and account status.
+    /// Authenticated; answers for every account status.
+    pub const ME: &str = "/v1/me";
 }
 
 /// Step 1 of registration.
@@ -136,6 +139,58 @@ pub struct SessionResponse {
     pub username: Username,
     /// The certificate the server holds for this device.
     pub cert: DeviceCert,
+}
+
+/// Whether an account may use the server (PROTOCOL §8.2 "Account approval"). Only an
+/// `Approved` account can add contacts, use invites, publish presence, hold files, or
+/// connect to the relay; the others get `403` [`ApiErrorCode::NotApproved`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountStatus {
+    /// Registered; waiting for the server's administrator.
+    Pending,
+    /// May use the server.
+    Approved,
+    /// The administrator did not approve it.
+    Rejected,
+    /// Approved before, now switched off by the administrator.
+    Disabled,
+    /// A status this version does not know (treated like `Pending`).
+    #[serde(other)]
+    Unknown,
+}
+
+impl AccountStatus {
+    /// The wire name (`pending`, `approved`, `rejected`, `disabled`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
+            Self::Disabled => "disabled",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Parses a wire name; anything else is `Unknown`.
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "pending" => Self::Pending,
+            "approved" => Self::Approved,
+            "rejected" => Self::Rejected,
+            "disabled" => Self::Disabled,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// `GET /v1/me`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeResponse {
+    /// The account's username.
+    pub username: Username,
+    /// Its status.
+    pub status: AccountStatus,
 }
 
 /// Replace the certificate (new transport and/or hold key). Needs the device key.
@@ -382,6 +437,13 @@ pub enum ServerEvent {
         /// One entry per connected contact.
         contacts: Vec<PresenceResponse>,
     },
+    /// The caller's account status changed (approved, rejected, disabled, enabled
+    /// again). Event connections are open to accounts of every status, so a pending
+    /// device hears its approval here.
+    AccountStatus {
+        /// The new status.
+        status: AccountStatus,
+    },
     /// An event this version does not know.
     #[serde(other)]
     Unknown,
@@ -511,6 +573,8 @@ pub enum ApiErrorCode {
     UnsupportedVersion,
     /// Server failure; retry later.
     Internal,
+    /// The account is not approved (pending, rejected, or disabled); see `GET /v1/me`.
+    NotApproved,
     /// A code this version does not know.
     #[serde(other)]
     Unknown,
@@ -562,6 +626,29 @@ mod tests {
         let empty: ServerEvent =
             serde_json::from_str(r#"{"type":"presence_snapshot","contacts":[]}"#).expect("decode");
         assert_eq!(empty, ServerEvent::PresenceSnapshot { contacts: vec![] });
+    }
+
+    #[test]
+    fn account_status_wire_names() {
+        for s in [
+            AccountStatus::Pending,
+            AccountStatus::Approved,
+            AccountStatus::Rejected,
+            AccountStatus::Disabled,
+        ] {
+            let text = serde_json::to_string(&s).expect("encode");
+            assert_eq!(text, format!("\"{}\"", s.as_str()));
+            assert_eq!(AccountStatus::from_name(s.as_str()), s);
+        }
+        let later: AccountStatus = serde_json::from_str("\"suspended\"").expect("decode");
+        assert_eq!(later, AccountStatus::Unknown);
+        let ev = ServerEvent::AccountStatus {
+            status: AccountStatus::Approved,
+        };
+        let text = serde_json::to_string(&ev).expect("encode");
+        assert_eq!(text, r#"{"type":"account_status","status":"approved"}"#);
+        let code: ApiErrorCode = serde_json::from_str("\"not_approved\"").expect("decode");
+        assert_eq!(code, ApiErrorCode::NotApproved);
     }
 
     #[test]
