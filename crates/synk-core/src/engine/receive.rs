@@ -268,7 +268,8 @@ pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, offer: Offer) {
 /// A send this device learns of from the hold store alone (the sender is not
 /// connected): `offer` was put together from the sealed headers of all its files, each
 /// verified against the sender's certificate. It is checked and decided exactly like an
-/// offer on a connection; `false` when it is refused.
+/// offer on a connection; `false` when it is refused. If the sender offered the send on
+/// a connection meanwhile, that transfer takes the holds.
 pub(crate) fn on_held(
     inner: &Arc<Inner>,
     peer: DeviceKey,
@@ -276,10 +277,16 @@ pub(crate) fn on_held(
     attaches: Vec<HoldAttach>,
 ) -> bool {
     let id = offer.transfer_id;
-    if inner.outgoing(&id).is_some()
-        || inner.incoming(&id).is_some()
-        || inner.tombstone(&id).is_some()
-    {
+    if let Some(t) = inner.incoming(&id) {
+        if t.peer != peer {
+            return false;
+        }
+        for attach in attaches {
+            t.send(InMsg::Hold(Box::new(attach)));
+        }
+        return true;
+    }
+    if inner.outgoing(&id).is_some() || inner.tombstone(&id).is_some() {
         return false;
     }
     let Ok(total) = validate(&offer) else {
@@ -1063,7 +1070,8 @@ impl Task {
     /// Takes a hold the manager verified and opened for one of this transfer's files:
     /// it must describe exactly the offered file. Its manifest (already checked against
     /// the root) is stored if the file has none yet; the hold is remembered so that its
-    /// delivery is confirmed to the server once the file is saved.
+    /// delivery is confirmed to the server once the file is saved. A hold whose manifest
+    /// cannot be stored is no source: the manager offers it again at its next look.
     async fn attach_hold(&mut self, a: HoldAttach) {
         let fi = a.file_index as usize;
         let matches = self.record.offer.files.get(fi).is_some_and(|f| {
@@ -1090,8 +1098,13 @@ impl Task {
                     s.manifest(id, index)
                 })
                 .await;
-            if let Ok(m) = stored {
-                *lock(&sh.files[fi].manifest) = m;
+            match stored {
+                Ok(Some(m)) => *lock(&sh.files[fi].manifest) = Some(m),
+                _ => {
+                    tracing::warn!("a held file's manifest could not be stored; asking again");
+                    self.release_holds(&[a.hold_id]);
+                    return;
+                }
             }
         }
         {
@@ -1110,6 +1123,50 @@ impl Task {
                 cipher: a.key.cipher(),
             }),
         );
+        #[cfg(test)]
+        self.inner
+            .cfg
+            .hooks
+            .holds_attached
+            .fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Gives holds this transfer cannot fetch from back to the manager, which offers
+    /// them again at its next look at the server's list (each link (re)connect, and
+    /// `HeldTuning::resync`), so a ready hold is not lost for this process.
+    fn release_holds(&mut self, ids: &[HoldId]) {
+        self.holds.retain(|_, h| !ids.contains(&h.hold_id));
+        if let Some(rt) = &self.inner.hold {
+            rt.offer_again(ids);
+        }
+    }
+
+    /// The holds of unfinished files that have no manifest to check their leaves
+    /// against (recovery dropped a damaged one): released, so their manifests come
+    /// again with them.
+    fn release_holds_without_manifest(&mut self, sh: &Shared) {
+        let ids: Vec<HoldId> = {
+            let s = lock(&sh.sched);
+            self.holds
+                .iter()
+                .filter(|(fi, _)| {
+                    let i = **fi as usize;
+                    s.files
+                        .get(i)
+                        .is_some_and(|f| !f.settled() && !f.finalizing)
+                        && sh.files[i].needs_manifest()
+                        && sh.files[i].manifest().is_none()
+                })
+                .map(|(_, h)| h.hold_id)
+                .collect()
+        };
+        if !ids.is_empty() {
+            tracing::warn!(
+                count = ids.len(),
+                "held files without a manifest; asking again"
+            );
+            self.release_holds(&ids);
+        }
     }
 
     /// Stops using the hold store for this transfer's unfinished files (what it served
@@ -1449,9 +1506,11 @@ impl Task {
         if let Err(e) = ready {
             return PullEnd::Error(e);
         }
+        self.release_holds_without_manifest(sh);
         let sources = self.hold_sources(sh);
         if sources.is_empty() {
-            // Recovery found the files complete, or their manifests unusable.
+            // Recovery found the files complete, or dropped their manifests (those
+            // holds were given back above).
             sh.queue_complete();
             if !sh.busy() && !sh.all_done() {
                 // Nothing the hold store can add: wait for the sender.
@@ -2961,6 +3020,12 @@ fn recover_file(
 /// Runs [`recover_file`] for every file that is neither saved, failed, nor with the
 /// finisher. Called when a stored transfer is loaded and before every pull; no lane is
 /// running then.
+///
+/// A manifest stored while recovery runs is kept: a pull's setup handles messages
+/// meanwhile, and a hold attached then stores the manifest it brings. What recovery read
+/// from the store before that is older. Before, recovery put back the "no manifest" it
+/// had read, so the hold's file was never fetched from the hold store and the transfer
+/// waited for its sender (CI run 43709753927, `offline_receiver_fetches_held_files`).
 async fn recover_files(inner: &Arc<Inner>, sh: &Arc<Shared>) -> Result<(), TransferError> {
     let work: Vec<(u32, IndexSet, IndexSet, Option<String>)> = lock(&sh.sched)
         .files
@@ -2980,8 +3045,15 @@ async fn recover_files(inner: &Arc<Inner>, sh: &Arc<Shared>) -> Result<(), Trans
         return Ok(());
     }
     lock(&sh.handles).clear();
+    // Before the store is read: a manifest that differs at the end was stored meanwhile.
+    let known: Vec<Option<Arc<dyn ManifestRead>>> = work
+        .iter()
+        .map(|(fi, ..)| sh.files[*fi as usize].manifest())
+        .collect();
     let store = inner.cfg.store.clone();
     let sh2 = sh.clone();
+    #[cfg(test)]
+    let hooks = inner.cfg.hooks.clone();
     let results = inner
         .blocking(move || {
             let mut out = Vec::with_capacity(work.len());
@@ -2999,15 +3071,22 @@ async fn recover_files(inner: &Arc<Inner>, sh: &Arc<Shared>) -> Result<(), Trans
                 )?;
                 out.push((fi, r));
             }
+            #[cfg(test)]
+            hooks.pause_recovery();
             Ok::<_, std::io::Error>(out)
         })
         .await
         .map_err(TransferError::Io)?
         .map_err(TransferError::Io)?;
     let mut s = lock(&sh.sched);
-    for (fi, r) in results {
+    for ((fi, r), known) in results.into_iter().zip(known) {
         let n = sh.files[fi as usize].layout.leaf_count();
-        *lock(&sh.files[fi as usize].manifest) = r.manifest;
+        {
+            let mut manifest = lock(&sh.files[fi as usize].manifest);
+            if same_manifest(&manifest, &known) {
+                *manifest = r.manifest;
+            }
+        }
         let f = &mut s.files[fi as usize];
         if f.finalizing || f.settled() {
             continue;
@@ -3027,6 +3106,15 @@ async fn recover_files(inner: &Arc<Inner>, sh: &Arc<Shared>) -> Result<(), Trans
         }
     }
     Ok(())
+}
+
+/// Both are no manifest, or the same one.
+fn same_manifest(a: &Option<Arc<dyn ManifestRead>>, b: &Option<Arc<dyn ManifestRead>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
 }
 
 /// Checkpoint (PROTOCOL §6), in the order that keeps the state truthful:
