@@ -13,12 +13,12 @@ check: fmt-check lint test
 # Format Rust and Dart sources in place.
 fmt:
     cargo fmt --all
-    cd {{app}} && dart format lib test test_native
+    cd {{app}} && dart format lib test test_native integration_test
 
 # Fail if anything is not formatted.
 fmt-check:
     cargo fmt --all -- --check
-    cd {{app}} && dart format --output=none --set-exit-if-changed lib test test_native
+    cd {{app}} && dart format --output=none --set-exit-if-changed lib test test_native integration_test
 
 # Clippy (warnings are errors) and flutter analyze.
 lint:
@@ -40,7 +40,7 @@ test-server:
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-server-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -61,7 +61,7 @@ test-link:
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-link-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -83,7 +83,7 @@ test-held runs="1":
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-held-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -115,7 +115,7 @@ test-app-engine:
     spid=""
     cleanup() {
         [ -n "$spid" ] && kill "$spid" >/dev/null 2>&1 || true
-        docker rm -f "$cid" >/dev/null 2>&1 || true
+        docker rm -f -v "$cid" >/dev/null 2>&1 || true
         rm -rf "$work"
     }
     trap cleanup EXIT
@@ -145,6 +145,19 @@ test-app-engine:
         --dart-define=SYNK_TEST_SERVER="http://127.0.0.1:${api}" \
         --dart-define=SYNK_TEST_RELAY="http://127.0.0.1:${relay}" \
         || { echo "--- server log ---" >&2; tail -n 50 "$work/server.log" >&2; exit 1; }
+
+# Real app UI + native engine against a local server, with synk-cli as the second
+# device: onboarding, invites both ways, sends both ways, offline receiver (held),
+# kill + resume, Transfers, Transfer details, You. Needs Docker; screenshots go to
+# $SYNK_E2E_SHOTS (scripts/e2e/run.sh).
+# End-to-end test of the macOS app (app/integration_test/e2e_test.dart).
+e2e-macos:
+    scripts/e2e/run.sh macos
+
+# `just e2e-android emulator-5554`; default: the first emulator in `adb devices`.
+# End-to-end test of the Android app on a running emulator (as e2e-macos).
+e2e-android device="":
+    scripts/e2e/run.sh android {{device}}
 
 # Engine large-file test (multi-GB sparse file, release mode). Needs that much free
 # disk for the received copy; `SYNK_LARGE_TEST_GIB=1 just test-large` for 1 GiB.

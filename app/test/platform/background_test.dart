@@ -105,4 +105,27 @@ void main() {
     expect(s.text, '');
     expect(s.menuTitle, '1 active');
   });
+
+  test('the menu bar counts only moving sends', () {
+    final held = t(
+      '3',
+      into,
+      TransferPhase.paused,
+      pause: PauseKind.offline,
+      route: TransferRoute.held,
+    );
+    final paused = t('4', out, TransferPhase.paused, pause: PauseKind.user);
+    final heldOut = t('5', out, TransferPhase.held);
+    var s = backgroundStatusOf(l10n, [
+      t('1', out, TransferPhase.sending),
+      held,
+      paused,
+      heldOut,
+    ]);
+    expect(s.menuTitle, '1 active');
+    // Nothing moving: a held download still keeps the exemption.
+    s = backgroundStatusOf(l10n, [held, paused, heldOut]);
+    expect(s.active, isTrue);
+    expect(s.menuTitle, '3 waiting');
+  });
 }

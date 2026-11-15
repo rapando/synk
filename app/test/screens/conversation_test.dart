@@ -5,7 +5,9 @@ import 'package:synk/engine/fake_engine.dart';
 import 'package:synk/engine/models.dart';
 import 'package:synk/engine/providers.dart';
 import 'package:synk/platform/file_picker.dart';
+import 'package:synk/components/components.dart';
 import 'package:synk/screens/conversation_screen.dart';
+import 'package:synk/screens/transfer_details.dart';
 import 'package:synk/state/pending_sends.dart';
 
 import '../support/app_host.dart';
@@ -172,7 +174,22 @@ void main() {
     expect(sent.files.single.name, _photo.name);
     // The tray is cleared and the new file shows in the conversation.
     expect(find.text('Add a note'), findsNothing);
-    expect(find.text(_photo.name), findsOneWidget);
+    // A name too long for the bubble is shortened in the middle; the status
+    // line stays whole.
+    expect(
+      find.bySemanticsLabel(RegExp(RegExp.escape(_photo.name))),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Text &&
+            (w.data ?? '').startsWith('Lisbon_2026') &&
+            (w.data ?? '').contains('…') &&
+            (w.data ?? '').endsWith('.jpg'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a key-changed contact: rose banner, composer disabled', (
@@ -325,6 +342,48 @@ void main() {
       expect(find.text('Transfer details'), findsNothing);
     });
 
+    testWidgets('details beside the conversation while it keeps 480 px', (
+      tester,
+    ) async {
+      await pumpApp(tester, onlineConversation(), size: desktopSize);
+      await openChatWith(tester, 'elena.lens');
+      await tester.tap(find.text('Design_System_v3.fig'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransferDetailsPanel), findsOneWidget);
+      expect(_sheetBarrier, findsNothing);
+      final conversation = tester.getSize(find.byType(ConversationScreen));
+      final panel = tester.getSize(find.byType(TransferDetailsPanel));
+      expect(conversation.width - panel.width, greaterThanOrEqualTo(480));
+    });
+
+    testWidgets('details cover a narrower conversation as a sheet', (
+      tester,
+    ) async {
+      // The smallest macOS window: the pane is 750 px, 410 px beside the
+      // panel.
+      await pumpApp(tester, onlineConversation(), size: const Size(1000, 680));
+      await openChatWith(tester, 'elena.lens');
+      await tester.tap(find.text('Design_System_v3.fig'));
+      await tester.pumpAndSettle();
+      expect(find.text('Transfer details'), findsOneWidget);
+      expect(_sheetBarrier, findsOneWidget);
+      // The conversation keeps the whole pane under the sheet.
+      final pane = tester.getSize(find.byType(ConversationScreen));
+      final composer = find.descendant(
+        of: find.byType(ConversationScreen),
+        matching: find.byType(Composer),
+      );
+      expect(tester.getSize(composer).width, pane.width);
+      // A click outside the sheet closes it.
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(ConversationScreen)) +
+            const Offset(40, 300),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Transfer details'), findsNothing);
+      expect(_sheetBarrier, findsNothing);
+    });
+
     testWidgets('dropped files go to the tray', (tester) async {
       await pumpApp(
         tester,
@@ -356,6 +415,12 @@ void main() {
     });
   });
 }
+
+/// The scrim of Transfer details shown as a sheet over the conversation.
+final _sheetBarrier = find.descendant(
+  of: find.byType(ConversationScreen),
+  matching: find.byType(ModalBarrier),
+);
 
 class _FakeDropItem extends DropItem {
   _FakeDropItem(super.path, this._name, this._length);

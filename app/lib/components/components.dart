@@ -12,6 +12,7 @@ export 'file_bubble.dart';
 export 'file_item.dart';
 export 'format.dart';
 export 'list_row.dart';
+export 'middle_ellipsis.dart';
 export 'pill.dart';
 export 'progress_bar.dart';
 export 'scaffold.dart';

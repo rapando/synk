@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../components/components.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
+import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/pending_sends.dart';
 import '../state/shell.dart';
@@ -62,17 +63,23 @@ class AppShell extends ConsumerWidget {
   }
 }
 
-/// Desktop right pane before a chat is picked.
-class _EmptyPane extends StatelessWidget {
+/// Desktop right pane before a chat is picked: "Pick a chat to send files.",
+/// or the phone's empty state ("No one here yet", Add a person) while there
+/// are no contacts.
+class _EmptyPane extends ConsumerWidget {
   const _EmptyPane();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Text(
-      AppLocalizations.of(context).pickChat,
-      style: SynkText.body.copyWith(color: SynkColors.textMuted),
-    ),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    if (empty) return const ChatsEmpty();
+    return Center(
+      child: Text(
+        AppLocalizations.of(context).pickChat,
+        style: SynkText.body.copyWith(color: SynkColors.textMuted),
+      ),
+    );
+  }
 }
 
 class _Sidebar extends ConsumerStatefulWidget {
@@ -165,7 +172,8 @@ class _SidebarState extends ConsumerState<_Sidebar> {
   }
 }
 
-/// "2 active · 94 MB/s" or "No transfers".
+/// "2 active · 94 MB/s" while sends move, else "2 waiting" (paused, held,
+/// waiting for Wi-Fi), else "No transfers".
 class _TransfersSummaryRow extends ConsumerWidget {
   const _TransfersSummaryRow({required this.selected, required this.onTap});
 
@@ -175,15 +183,8 @@ class _TransfersSummaryRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final active = ref.watch(
-      transfersProvider.select(
-        (all) => [
-          for (final t in all)
-            if (t.live && !t.status.isFinished) t.id,
-        ].join(','),
-      ),
-    );
-    final ids = active.isEmpty ? const <String>[] : active.split(',');
+    final counts = ref.watch(transfersProvider.select(TransferCounts.of));
+    final ids = counts.moving;
     var speed = 0.0;
     for (final id in ids) {
       speed +=
@@ -192,7 +193,9 @@ class _TransfersSummaryRow extends ConsumerWidget {
     }
     final String text;
     if (ids.isEmpty) {
-      text = l10n.transfersNone;
+      text = counts.waiting > 0
+          ? l10n.transfersWaiting(counts.waiting)
+          : l10n.transfersNone;
     } else if (speed > 0) {
       text = [
         l10n.transfersActive(ids.length),

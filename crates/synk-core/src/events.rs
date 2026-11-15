@@ -108,11 +108,18 @@ impl TransferState {
     }
 }
 
-/// Whole hours left until `expires_at`, rounded up, for "Held · N h left" (0 once the
-/// time has passed). Both in Unix seconds.
+/// How long the server holds a file after its upload completed (SPEC, hold store).
+pub const HOLD_HOURS: u32 = 24;
+
+/// Hours left until `expires_at`, for "Held · N h left": rounded to the nearest hour and
+/// never more than [`HOLD_HOURS`] (a clock a little behind the server's must not show
+/// "25 h left"), so a fresh hold shows 24 and the last hour shows 1 until 30 min are
+/// left. 0 (shown "< 1 h left") under 30 min and once the time has passed. Both in Unix
+/// seconds.
 pub fn held_hours_left(expires_at: i64, now: i64) -> u32 {
     let left = expires_at.saturating_sub(now).max(0);
-    u32::try_from((left + 3599) / 3600).unwrap_or(u32::MAX)
+    let hours = left.saturating_add(1800) / 3600;
+    u32::try_from(hours).unwrap_or(u32::MAX).min(HOLD_HOURS)
 }
 
 /// One file of a transfer, as shown in the UI.
@@ -231,12 +238,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hours_left_round_up_and_stop_at_zero() {
-        assert_eq!(held_hours_left(86_400, 0), 24);
-        assert_eq!(held_hours_left(86_400, 1), 24);
-        assert_eq!(held_hours_left(3_601, 0), 2);
-        assert_eq!(held_hours_left(3_600, 0), 1);
-        assert_eq!(held_hours_left(1, 0), 1);
+    fn hours_left_round_to_the_nearest_hour_and_never_exceed_24() {
+        const H: i64 = 3_600;
+        const M: i64 = 60;
+        // Exactly 24 h, and a fresh hold seen a moment later.
+        assert_eq!(held_hours_left(24 * H, 0), 24);
+        assert_eq!(held_hours_left(24 * H, 1), 24);
+        assert_eq!(held_hours_left(23 * H + 59 * M, 0), 24);
+        // A clock behind the server's: never "25 h left".
+        assert_eq!(held_hours_left(24 * H + 1, 0), 24);
+        assert_eq!(held_hours_left(24 * H + 59 * M, 0), 24);
+        assert_eq!(held_hours_left(48 * H, 0), 24);
+        assert_eq!(held_hours_left(i64::MAX, i64::MIN), 24);
+        // The last hour.
+        assert_eq!(held_hours_left(H + M, 0), 1);
+        assert_eq!(held_hours_left(H, 0), 1);
+        assert_eq!(held_hours_left(59 * M, 0), 1);
+        assert_eq!(held_hours_left(30 * M, 0), 1);
+        // "< 1 h left", then passed.
+        assert_eq!(held_hours_left(30 * M - 1, 0), 0);
+        assert_eq!(held_hours_left(1, 0), 0);
         assert_eq!(held_hours_left(0, 0), 0);
         assert_eq!(held_hours_left(0, 50), 0);
         assert!(TransferState::Expired.is_terminal());

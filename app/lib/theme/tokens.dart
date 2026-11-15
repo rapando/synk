@@ -171,6 +171,10 @@ abstract final class SynkSizes {
   /// Transfer details as a right-hand panel on desktop.
   static const double detailsPanel = 340;
 
+  /// Narrowest conversation beside the details panel; below it the panel
+  /// covers the conversation as a sheet.
+  static const double conversationMin = 480;
+
   /// Maximum width of the You pane on desktop.
   static const double youPane = 560;
 

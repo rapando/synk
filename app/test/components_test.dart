@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:synk/components/components.dart';
@@ -29,6 +30,70 @@ void main() {
         );
       });
     }
+
+    testWidgets('a narrow bubble shortens the name, never the state', (
+      t,
+    ) async {
+      const item = FileItem(
+        name: 'e2e-9470-a-rather-long-file-name-from-the-test-run.bin',
+        direction: FileDirection.outgoing,
+        state: FileState.delivered,
+        totalBytes: 52428800,
+      );
+      for (final width in [240.0, 140.0]) {
+        await t.pumpWidget(
+          themed(
+            Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: width,
+                  child: FileBubble(item: item),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(t.takeException(), isNull);
+        final name = t.widget<Text>(find.textContaining('…'));
+        expect(name.data, startsWith('e2e-9'));
+        expect(name.data, contains('…'));
+        expect(name.data, endsWith('.bin'));
+        // The whole state word is laid out.
+        final state = find.textContaining('Delivered', findRichText: true);
+        expect(state, findsOneWidget);
+        final paragraph = t.renderObject<RenderParagraph>(state);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          t.getSize(find.byType(FileBubble)).width,
+          lessThanOrEqualTo(width),
+        );
+      }
+    });
+
+    testWidgets('a pane too narrow for the state word does not overflow', (
+      t,
+    ) async {
+      await t.pumpWidget(
+        themed(
+          const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 90,
+                child: FileBubble(
+                  item: FileItem(
+                    name: 'report.pdf',
+                    direction: FileDirection.incoming,
+                    state: FileState.delivered,
+                    totalBytes: 1000,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(t.takeException(), isNull);
+    });
 
     testWidgets('expired offers Send again, failed offers Retry', (t) async {
       var sent = 0;
@@ -124,5 +189,17 @@ void main() {
       expect(find.text('chats body'), findsOneWidget);
       expect(find.text('Transfers'), findsNothing);
     });
+  });
+
+  test('middleEllipsis keeps the start and the end', () {
+    const style = TextStyle(fontSize: 10);
+    const name = 'Lisbon_2026_very_long_file_name_final.jpg';
+    expect(middleEllipsis(name, style, 10000), name);
+    final short = middleEllipsis(name, style, 120);
+    expect(short, contains('…'));
+    expect(short, startsWith('Lisbon'));
+    expect(short, endsWith('.jpg'));
+    expect(textWidth(short, style), lessThanOrEqualTo(120));
+    expect(middleEllipsis(name, style, 0), '…');
   });
 }

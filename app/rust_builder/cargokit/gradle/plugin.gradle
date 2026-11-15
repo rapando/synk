@@ -144,11 +144,12 @@ class CargoKitPlugin implements Plugin<Project> {
                 platforms = plugin.getTargetPlatforms().collect()
             }
 
-            // Same thing addFlutterDependencies does in flutter.gradle
-            if (buildType == "debug") {
-                platforms.add("android-x86")
-                platforms.add("android-x64")
-            }
+            // Synk: build only the platforms Flutter builds. The template added
+            // android-x86 and android-x64 to every debug build, mirroring an old
+            // flutter.gradle; current Flutter neither ships x86 nor adds x64 when a
+            // target platform is given (`flutter run -d <device>`,
+            // `--target-platform android-arm64`), so each debug build compiled the
+            // Rust library three times and filled the disk.
 
             // The task name depends on plugin properties, which are not available
             // at this point

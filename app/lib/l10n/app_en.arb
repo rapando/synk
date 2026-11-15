@@ -10,7 +10,7 @@
   "fileSending": "Sending",
   "fileReceiving": "Receiving",
   "filePaused": "Paused",
-  "fileHeld": "Held · {hours} h left",
+  "fileHeld": "{hours, plural, =0{Held · < 1 h left} other{Held · {hours} h left}}",
   "@fileHeld": {"placeholders": {"hours": {"type": "int"}}},
   "fileDelivered": "Delivered",
   "fileSaved": "Saved",
@@ -207,6 +207,8 @@
   "transfersNone": "No transfers",
   "transfersActive": "{n} active",
   "@transfersActive": {"placeholders": {"n": {"type": "int"}}},
+  "transfersWaiting": "{n} waiting",
+  "@transfersWaiting": {"placeholders": {"n": {"type": "int"}}},
 
   "fileWaitingForWifi": "Waiting for Wi-Fi",
   "downloadNow": "Download now",

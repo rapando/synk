@@ -98,17 +98,18 @@ class YouScreen extends ConsumerWidget {
                     onTap: () => openAddPerson(context, ref),
                   ),
                   SectionLabel(l10n.transfersSection),
-                  SynkListRow(
-                    title: l10n.useMobileData,
-                    subtitle: settings.useMobileData
-                        ? null
-                        : l10n.mobileDataOff,
-                    trailing: SynkToggle(
-                      value: settings.useMobileData,
-                      semanticLabel: l10n.useMobileData,
-                      onChanged: notifier.setUseMobileData,
+                  if (ref.watch(mobileDataSettingProvider))
+                    SynkListRow(
+                      title: l10n.useMobileData,
+                      subtitle: settings.useMobileData
+                          ? null
+                          : l10n.mobileDataOff,
+                      trailing: SynkToggle(
+                        value: settings.useMobileData,
+                        semanticLabel: l10n.useMobileData,
+                        onChanged: notifier.setUseMobileData,
+                      ),
                     ),
-                  ),
                   SynkListRow(
                     title: l10n.compress,
                     trailing: SynkToggle(

@@ -6,6 +6,7 @@ import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'format.dart';
+import 'middle_ellipsis.dart';
 import 'synk_icon.dart';
 import 'tappable.dart';
 
@@ -142,67 +143,6 @@ class _TrayRow extends StatelessWidget {
       ],
     );
   }
-}
-
-/// One line of text shortened in the middle ("Very_long_na…_v3.fig") so the
-/// extension stays visible.
-class MiddleEllipsisText extends StatelessWidget {
-  const MiddleEllipsisText(this.text, {super.key, required this.style});
-
-  final String text;
-  final TextStyle style;
-
-  static const String _ellipsis = '…';
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final max = constraints.maxWidth;
-      final direction = Directionality.of(context);
-      final scaler = MediaQuery.textScalerOf(context);
-      final effective = DefaultTextStyle.of(context).style.merge(style);
-      bool fits(String s) {
-        final painter = TextPainter(
-          text: TextSpan(text: s, style: effective),
-          textDirection: direction,
-          textScaler: scaler,
-          maxLines: 1,
-        )..layout();
-        final ok = painter.width <= max;
-        painter.dispose();
-        return ok;
-      }
-
-      var shown = text;
-      if (max.isFinite && !fits(text)) {
-        final chars = text.characters.toList();
-        var lo = 0;
-        var hi = chars.length;
-        var best = _ellipsis;
-        // Longest kept length whose shortened form fits.
-        while (lo <= hi) {
-          final keep = (lo + hi) ~/ 2;
-          final head = (keep + 1) ~/ 2;
-          final tail = keep - head;
-          final candidate =
-              '${chars.take(head).join()}$_ellipsis'
-              '${chars.skip(chars.length - tail).join()}';
-          if (fits(candidate)) {
-            best = candidate;
-            lo = keep + 1;
-          } else {
-            hi = keep - 1;
-          }
-        }
-        shown = best;
-      }
-      return Semantics(
-        label: text,
-        excludeSemantics: true,
-        child: Text(shown, style: style, maxLines: 1, softWrap: false),
-      );
-    },
-  );
 }
 
 /// Keeps a text at most [max] Unicode scalar values (the engine's note

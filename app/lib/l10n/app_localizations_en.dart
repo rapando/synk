@@ -32,7 +32,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String fileHeld(int hours) {
-    return 'Held · $hours h left';
+    String _temp0 = intl.Intl.pluralLogic(
+      hours,
+      locale: localeName,
+      other: 'Held · $hours h left',
+      zero: 'Held · < 1 h left',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -574,6 +580,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String transfersActive(int n) {
     return '$n active';
+  }
+
+  @override
+  String transfersWaiting(int n) {
+    return '$n waiting';
   }
 
   @override
