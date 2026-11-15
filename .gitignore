@@ -38,6 +38,8 @@ app/rust_builder/android/build/
 /tests/net/results/
 /tests/net/.state.json
 __pycache__/
+# Download page preview (just site-preview)
+/site/_preview/
 # Push (task 18): Firebase files are owner-provided and never committed.
 /deploy/secrets/
 *service-account*.json

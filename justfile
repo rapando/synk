@@ -264,6 +264,13 @@ deploy-down-local:
         down --volumes --remove-orphans
     rm -rf local/backups
 
+# The 0.2.1 "What's new" comes from CHANGELOG.md; sizes and SHA-256 values are FAKE
+# (site/preview-manifest.json). View: python3 -m http.server -d site/_preview
+# Render the download page (site/) with sample data into site/_preview (git-ignored).
+site-preview:
+    python3 site/build.py render --manifest site/preview-manifest.json --changelog CHANGELOG.md --out site/_preview
+    @echo "Preview (fake sizes and checksums): $(pwd)/site/_preview/index.html"
+
 # Install the commit-msg hook that enforces Conventional Commits (docs/RELEASING.md).
 install-hooks:
     install -m 0755 scripts/git-hooks/commit-msg "$(git rev-parse --git-path hooks)/commit-msg"
