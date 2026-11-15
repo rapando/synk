@@ -1,6 +1,7 @@
 //! `devices`: the username registry and each device's current certificate.
 
 use sqlx::PgPool;
+use synk_proto::api::AccountStatus;
 use synk_proto::identity::{DeviceCert, DeviceKey, TransportKey};
 use synk_proto::username::Username;
 
@@ -98,18 +99,23 @@ pub async fn check_available(
     }))
 }
 
-/// Registers a device. Concurrent registrations of one username: exactly one succeeds,
-/// the others get [`Taken`].
+/// Registers a device with account status `status` (`Pending`, or `Approved` when
+/// approval is not required: recorded as changed by `auto`). Concurrent registrations
+/// of one username: exactly one succeeds, the others get [`Taken`].
 pub async fn insert(
     db: &PgPool,
     username: &Username,
     cert: &DeviceCert,
+    status: AccountStatus,
     now: i64,
 ) -> Result<Result<i64, Taken>, ApiErr> {
+    let auto = status == AccountStatus::Approved;
     let r: Result<(i64,), sqlx::Error> = sqlx::query_as(
         "INSERT INTO devices (username, device_key, transport_key, hold_key, cert,
-                              cert_generation, created_at, last_login_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+                              cert_generation, created_at, last_login_at, status,
+                              status_changed_at, status_changed_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8,
+                 CASE WHEN $9 THEN $7 END, CASE WHEN $9 THEN 'auto' END)
          RETURNING id",
     )
     .bind(username.as_str())
@@ -119,6 +125,8 @@ pub async fn insert(
     .bind(encode_cert(cert)?)
     .bind(i64::from(cert.generation))
     .bind(now)
+    .bind(status.as_str())
+    .bind(auto)
     .fetch_one(db)
     .await;
     match r {
@@ -299,19 +307,38 @@ pub async fn release_inactive(
     Ok(released)
 }
 
-/// The active device whose current transport key is `key`: `(devices.id, device key)`.
-/// The relay's access check.
+/// The active device whose current transport key is `key`: `(devices.id, device key,
+/// account status)`. The relay's access check.
 pub async fn active_by_transport_key(
     db: &PgPool,
     key: &TransportKey,
-) -> Result<Option<(i64, DeviceKey)>, ApiErr> {
-    let row: Option<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, device_key FROM devices WHERE transport_key = $1 AND released_at IS NULL",
+) -> Result<Option<(i64, DeviceKey, AccountStatus)>, ApiErr> {
+    let row: Option<(i64, Vec<u8>, String)> = sqlx::query_as(
+        "SELECT id, device_key, status FROM devices
+         WHERE transport_key = $1 AND released_at IS NULL",
     )
     .bind(key.as_bytes().as_slice())
     .fetch_optional(db)
     .await?;
-    row.map(|(id, k)| Ok((id, stored_device_key(&k)?)))
+    row.map(|(id, k, status)| {
+        Ok((
+            id,
+            stored_device_key(&k)?,
+            AccountStatus::from_name(&status),
+        ))
+    })
+    .transpose()
+}
+
+/// Username and account status of active device `id`.
+pub async fn account_of(db: &PgPool, id: i64) -> Result<Option<(Username, AccountStatus)>, ApiErr> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT username, status FROM devices WHERE id = $1 AND released_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    row.map(|(name, status)| Ok((decode_username(name)?, AccountStatus::from_name(&status))))
         .transpose()
 }
 
@@ -332,14 +359,15 @@ pub async fn transport_key_of(db: &PgPool, id: i64) -> Result<Option<TransportKe
     .transpose()
 }
 
-/// The current transport keys of the active devices among `ids` (released ones are
-/// absent). The relay audit.
+/// The current transport keys of the active, approved devices among `ids` (released
+/// and not approved ones are absent). The relay audit.
 pub async fn current_transport_keys(
     db: &PgPool,
     ids: &[i64],
 ) -> Result<Vec<(i64, TransportKey)>, ApiErr> {
     let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-        "SELECT id, transport_key FROM devices WHERE id = ANY($1) AND released_at IS NULL",
+        "SELECT id, transport_key FROM devices
+         WHERE id = ANY($1) AND released_at IS NULL AND status = 'approved'",
     )
     .bind(ids)
     .fetch_all(db)

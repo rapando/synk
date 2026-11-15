@@ -85,6 +85,8 @@ curve25519-dalek = "5.0.0"
 # custom endpoint and path-style addressing; ring instead of aws-lc-rs, reqwest shared.
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "reqwest", "ring"] }
 bytes = "1.12.1"
+# Admin dashboard password (server only): Argon2id, RustCrypto. The salt comes from ring.
+argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

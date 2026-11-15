@@ -107,6 +107,7 @@ services:
       SYNK_DATABASE_URL: postgres://synk:synk@10.77.3.11:5432/synk
       SYNK_LISTEN_ADDR: 0.0.0.0:8080
       SYNK_RELAY_ENABLED: "true"
+      SYNK_REQUIRE_APPROVAL: "false"
       SYNK_RELAY_HTTP_ADDR: 0.0.0.0:3340
       SYNK_RELAY_CERT: none
       SYNK_RELAY_PUBLIC_URL: http://10.77.3.10:3340

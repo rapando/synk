@@ -4,6 +4,8 @@
 
 mod support;
 
+mod admin;
+mod approval;
 mod certs;
 mod contacts;
 mod events;

@@ -28,6 +28,9 @@ pub struct ConnectedContact {
     pub device_id: i64,
     /// What the API returns for it.
     pub contact: Contact,
+    /// Its account is approved (a disabled contact stays connected but is invisible in
+    /// presence).
+    pub approved: bool,
 }
 
 /// Result of [`add`].
@@ -70,8 +73,8 @@ pub async fn connected_contacts_of(
 }
 
 /// `devices.id` of `me`'s connected contact whose device key is `key`, or `None` when
-/// there is none: unknown key, released device, one-sided add, or a stranger all look
-/// the same. One indexed query either way (presence lookups must not reveal more).
+/// there is none: unknown key, released or not approved device, one-sided add, or a
+/// stranger all look the same. One indexed query either way (presence lookups must not reveal more).
 pub async fn connected_contact_by_key(
     db: &PgPool,
     me: i64,
@@ -82,7 +85,7 @@ pub async fn connected_contact_by_key(
          JOIN contact_edges e ON e.from_device = $1 AND e.to_device = d.id
          JOIN contact_edges r ON r.from_device = d.id AND r.to_device = $1
          JOIN devices m ON m.id = $1 AND m.released_at IS NULL
-         WHERE d.device_key = $2 AND d.released_at IS NULL",
+         WHERE d.device_key = $2 AND d.released_at IS NULL AND d.status = 'approved'",
     )
     .bind(me)
     .bind(key.as_bytes().as_slice())
@@ -124,7 +127,9 @@ pub async fn list(db: &PgPool, me: i64) -> Result<ContactList, ApiErr> {
 }
 
 /// Adds `target` for device `me`. Does the same database work whether or not the
-/// username exists, so the waiting answer and its timing do not reveal it. The caller
+/// username exists, so the waiting answer and its timing do not reveal it. A username
+/// whose account is not approved counts as not existing: the edge stays unbound and is
+/// bound later, when either side adds again after the approval. The caller
 /// rejects self-adds before calling.
 pub async fn add(
     db: &PgPool,
@@ -135,11 +140,13 @@ pub async fn add(
 ) -> Result<AddOutcome, ApiErr> {
     let mut tx = db.begin().await?;
     lock_pair(&mut tx, my_name, target).await?;
-    let target_id: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM devices WHERE username = $1 AND released_at IS NULL")
-            .bind(target.as_str())
-            .fetch_optional(&mut *tx)
-            .await?;
+    let target_id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM devices
+             WHERE username = $1 AND released_at IS NULL AND status = 'approved'",
+    )
+    .bind(target.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
     // The caller's edge; idempotent. A previously unbound edge is bound once the
     // username has an owner.
     sqlx::query(
@@ -252,9 +259,10 @@ pub(crate) async fn connected_rows(
     other: Option<i64>,
 ) -> Result<Vec<ConnectedContact>, ApiErr> {
     /// `devices.id`, username, device key, cert (CBOR), since.
-    type Raw = (i64, String, Vec<u8>, Vec<u8>, i64);
+    type Raw = (i64, String, Vec<u8>, Vec<u8>, i64, bool);
     let rows: Vec<Raw> = sqlx::query_as(
-        "SELECT d.id, d.username, d.device_key, d.cert, GREATEST(e.created_at, r.created_at)
+        "SELECT d.id, d.username, d.device_key, d.cert, GREATEST(e.created_at, r.created_at),
+                d.status = 'approved'
          FROM contact_edges e
          JOIN contact_edges r ON r.from_device = e.to_device AND r.to_device = e.from_device
          JOIN devices d ON d.id = e.to_device AND d.released_at IS NULL
@@ -267,7 +275,7 @@ pub(crate) async fn connected_rows(
     .fetch_all(&mut *conn)
     .await?;
     rows.into_iter()
-        .map(|(device_id, name, key, cert, since)| {
+        .map(|(device_id, name, key, cert, since, approved)| {
             Ok(ConnectedContact {
                 device_id,
                 contact: Contact {
@@ -279,6 +287,7 @@ pub(crate) async fn connected_rows(
                     cert: decode_cert(&cert)?,
                     since,
                 },
+                approved,
             })
         })
         .collect()

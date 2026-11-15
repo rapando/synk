@@ -4,6 +4,7 @@
 //!
 //! One module per table group.
 
+pub mod admin;
 pub mod challenges;
 pub mod contacts;
 pub mod devices;

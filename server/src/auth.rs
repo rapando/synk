@@ -1,10 +1,15 @@
-//! Sessions: issuing bearer tokens and the [`Authed`] extractor every authenticated
-//! endpoint takes (contacts, presence, holds, push in later tasks).
+//! Sessions: issuing bearer tokens and the extractors authenticated endpoints take.
+//!
+//! [`Authed`] admits only an **approved** account; any other status (pending, rejected,
+//! disabled) is refused with `403 not_approved` (PROTOCOL §8.2 "Account approval").
+//! [`AnyStatus`] admits every status and is used only by `GET /v1/me`, certificate
+//! rotation, the event stream, and `DELETE /v1/push-token`.
 
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use synk_proto::FromBase64;
+use synk_proto::api::AccountStatus;
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::SessionToken;
 
@@ -34,7 +39,8 @@ pub async fn issue_session(
     Ok((token, expires_at))
 }
 
-/// A request with a valid `Authorization: Bearer <session>` for an active device.
+/// A request with a valid `Authorization: Bearer <session>` for an active device whose
+/// account is approved.
 #[derive(Debug, Clone)]
 pub struct Authed {
     /// `devices.id`.
@@ -43,9 +49,15 @@ pub struct Authed {
     pub device_key: DeviceKey,
     /// Hash of the presented token (binds rotation challenges to the session).
     pub session_hash: [u8; 32],
+    /// The account's status when the request arrived.
+    pub status: AccountStatus,
 }
 
-impl FromRequestParts<AppState> for Authed {
+/// A request with a valid session for an active device, whatever its account status.
+#[derive(Debug, Clone)]
+pub struct AnyStatus(pub Authed);
+
+impl FromRequestParts<AppState> for AnyStatus {
     type Rejection = ApiErr;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiErr> {
@@ -54,11 +66,28 @@ impl FromRequestParts<AppState> for Authed {
         let found = db::sessions::lookup(&state.db, &hash, state.now())
             .await?
             .ok_or_else(|| ApiErr::unauthorized("session expired or unknown"))?;
-        Ok(Self {
+        Ok(Self(Authed {
             device_id: found.device_id,
             device_key: found.device_key,
             session_hash: hash,
-        })
+            status: found.status,
+        }))
+    }
+}
+
+impl FromRequestParts<AppState> for Authed {
+    type Rejection = ApiErr;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiErr> {
+        let AnyStatus(authed) = AnyStatus::from_request_parts(parts, state).await?;
+        if authed.status != AccountStatus::Approved {
+            tracing::debug!(
+                device_id = authed.device_id,
+                "request from an account that is not approved"
+            );
+            return Err(ApiErr::not_approved());
+        }
+        Ok(authed)
     }
 }
 

@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
-use synk_proto::api::{HoldStatus, ServerEvent, event_close};
+use synk_proto::api::{AccountStatus, HoldStatus, ServerEvent, event_close};
 use synk_proto::identity::{DeviceCert, DeviceKey};
 use synk_proto::ids::HoldId;
 use tokio::sync::mpsc;
@@ -285,6 +285,31 @@ pub async fn cert_rotated(state: &AppState, device: i64, cert: &DeviceCert) {
             connections = dropped,
             "relay connections of a rotated-away key closed"
         );
+    }
+}
+
+/// The administrator changed `device`'s account status to `status` (PROTOCOL §8.2
+/// "Account approval"): its event connections get `AccountStatus`. A device that is no
+/// longer approved loses its relay connections (its contacts see it go offline) and
+/// its published address; a disabled one (whose sessions were just deleted) also has
+/// its event connections closed with `SESSION_ENDED` after that event.
+pub fn account_status_changed(state: &AppState, device: i64, status: AccountStatus) {
+    state
+        .events
+        .publish_to(device, ServerEvent::AccountStatus { status });
+    if status != AccountStatus::Approved {
+        state.presence.store().clear_addr(device);
+        let closed = state.relay.disconnect_device(device, None);
+        if closed > 0 {
+            tracing::info!(
+                device_id = device,
+                connections = closed,
+                "relay connections of an account that is no longer approved closed"
+            );
+        }
+    }
+    if status == AccountStatus::Disabled {
+        state.events.close_device(device, CloseReason::SessionEnded);
     }
 }
 

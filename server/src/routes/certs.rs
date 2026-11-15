@@ -1,12 +1,13 @@
 //! Certificate rotation (PROTOCOL §3.3): new transport and/or hold key, same device
-//! key, generation + 1, proven by the device key.
+//! key, generation + 1, proven by the device key. Open to accounts of every status
+//! (a pending device keeps its keys healthy while it waits).
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use synk_proto::api::{ChallengeResponse, RotateCertRequest};
 use synk_proto::verify::verify_rotation;
 
-use crate::auth::Authed;
+use crate::auth::AnyStatus;
 use crate::db::challenges::{self, Purpose, Subject};
 use crate::db::devices::{self, RotateOutcome};
 use crate::error::{ApiErr, ApiJson};
@@ -15,7 +16,7 @@ use crate::state::AppState;
 /// `POST /v1/certs/challenge` (empty body). Bound to the caller's session.
 pub(super) async fn challenge(
     State(state): State<AppState>,
-    authed: Authed,
+    AnyStatus(authed): AnyStatus,
 ) -> Result<ApiJson<ChallengeResponse>, ApiErr> {
     state.limiter.check(
         "certs_device",
@@ -36,7 +37,7 @@ pub(super) async fn challenge(
 /// `POST /v1/certs` → 204.
 pub(super) async fn rotate(
     State(state): State<AppState>,
-    authed: Authed,
+    AnyStatus(authed): AnyStatus,
     ApiJson(req): ApiJson<RotateCertRequest>,
 ) -> Result<StatusCode, ApiErr> {
     state.limiter.check(
