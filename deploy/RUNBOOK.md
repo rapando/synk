@@ -13,7 +13,7 @@ One Vultr VM runs everything with Docker Compose (`deploy/docker-compose.yml`):
 
 | Container | Job | Reachable from the internet |
 |---|---|---|
-| `caddy` | TLS (automatic Let's Encrypt certificates), reverse proxy, invite page | TCP 80, TCP 443 |
+| `caddy` | TLS (automatic Let's Encrypt certificates), reverse proxy, invite page, download page (§19) | TCP 80, TCP 443 |
 | `synk-server` | API + `/v1/events` WebSocket (8080), iroh relay (3340), QUIC address discovery | UDP 7842 only (8080/3340 only through Caddy) |
 | `postgres` | PostgreSQL 17: usernames, device keys, contacts, invites, hold metadata | no |
 | `cert-sync` | Copies Caddy's `relay.<domain>` certificate to `synk-server` for QUIC (see below) | no (no network at all) |
@@ -25,7 +25,7 @@ Hostnames (all on one IPv4 address):
 |---|---|
 | `api.example.com` | the API and `/v1/events` |
 | `relay.example.com` | the iroh relay (WebSocket) over HTTPS; QUIC address discovery on UDP 7842; `http://relay.example.com/generate_204` over plain HTTP (no redirect) |
-| `example.com` | invite links `https://example.com/i/<token>` and `/.well-known/assetlinks.json` |
+| `example.com` | the download page `https://example.com/` (§19), invite links `https://example.com/i/<token>`, and `/.well-known/assetlinks.json` |
 
 **Why `api.` and not the apex for the API:** the apex then serves only static pages
 for people (invite links, App Links), with its own rules: it writes no access log (so
@@ -531,7 +531,8 @@ Ways to lower cost: more direct connections (no relay), lower
    The app's manifest also needs an `autoVerify` intent filter for `https://example.com/i/`
    (app task, not deployment).
 6. **Invite page wording and download link**: `deploy/www/invite.html` has placeholder
-   text; set `SYNK_APP_DOWNLOAD_URL` once there is a download page.
+   text; set `SYNK_APP_DOWNLOAD_URL=https://example.com/` once the download page is
+   live (§19).
 7. **Relay rate cap and VM size** from real measurements (network-testing profiles,
    task 19) rather than the estimates in §1.
 8. **Your IP for SSH**: if your home IP changes, update the Vultr firewall and `ufw`
@@ -545,3 +546,95 @@ Caddy's local CA instead of Let's Encrypt, SeaweedFS as the S3 store, host ports
 removes it with its volumes. Differences from production: no ACME, and the smoke
 test's online device uses a plain-HTTP relay listener that exists only in the local
 overlay (synk-cli's relay client trusts only public certificate authorities).
+
+## 19. Download site
+
+The GitHub repository is private, so testers cannot download the Release assets.
+Instead `https://example.com/` serves a download page with the app files, from
+`/srv/synk-site` on the VM (outside the repository checkout):
+
+    /srv/synk-site/index.html  site.css  site.js  fonts/
+    /srv/synk-site/downloads/manifest.json            versions, sizes, SHA-256, dates
+    /srv/synk-site/downloads/<version>/Synk-<version>-macos-arm64.zip
+    /srv/synk-site/downloads/<version>/Synk-<version>-android.apk
+
+GitHub Actions fills it on every release (the `site` job in `release.yml`) and when
+the page's sources in `site/` change (`site.yml`); it keeps the newest 5 versions.
+Caddy mounts the directory read-only (`SYNK_SITE_DIR`, default `/srv/synk-site`) and
+serves `/` (5-minute cache), `/site.css`, `/site.js`, `/fonts/*` (long cache), and
+`/downloads/*` (`.apk` as `application/vnd.android.package-archive`, `.zip` as
+`application/zip`, always `Content-Disposition: attachment`, long cache). Like the
+invite page, the apex host writes no access log. Until the first upload, `/` answers
+404. Workflow setup (GitHub environment, secrets, variables): `docs/RELEASING.md`
+"Download site".
+
+Uploads use their own account, `synk-site`, which can do nothing but rsync inside
+`/srv/synk-site`:
+
+- its only SSH key is forced to `rrsync -munge /srv/synk-site` (both in
+  `authorized_keys`, with `restrict`, and by an sshd `Match User synk-site` block with
+  `ForceCommand`): no shell, no other command, no port/agent/X11 forwarding, no tty,
+  paths outside the directory (`..`, absolute paths) refused, symlinks munged;
+- `authorized_keys` belongs to root, so the account cannot change it;
+- it has no password and is not in `sudo` or `docker`.
+
+`rrsync` comes with Ubuntu 24.04's `rsync` package (`/usr/bin/rrsync`, rsync 3.2.7;
+options `-ro`, `-wo`, `-munge`, `-no-del`, `-no-lock`) and needs `python3`. The account
+is deliberately not `-wo` (write-only): each deploy reads back
+`downloads/manifest.json` and the directory listing (all public on the website anyway)
+and deletes versions beyond the newest 5.
+
+1. On your Mac, make a key pair used only by GitHub Actions:
+
+       $ ssh-keygen -t ed25519 -N '' -C synk-site-deploy -f ~/.ssh/synk-site-deploy
+
+2. Get the repository onto the VM (§4 or §11), then create the account (idempotent;
+   re-run it to replace the key):
+
+       $ scp ~/.ssh/synk-site-deploy.pub deploy@VM_IP:/tmp/
+       vm$ sudo /opt/synk/deploy/scripts/site-user-setup.sh /tmp/synk-site-deploy.pub
+       vm$ rm /tmp/synk-site-deploy.pub
+
+   It prints the VM's ed25519 host key; compare its fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the VM.
+
+3. **Let GitHub's runners reach SSH.** §3 allows TCP 22 only from your own IP, but
+   GitHub-hosted runners connect from changing addresses (thousands of ranges listed
+   under `actions` in `https://api.github.com/meta`, too many for the Vultr firewall).
+   The simple choice is to open TCP 22 to everyone: password logins are already off
+   (§3), every account needs a key, and `fail2ban` bans repeated failures.
+
+       Vultr Firewall: TCP 22, source anywhere (IPv4)
+       vm$ sudo ufw allow 22/tcp
+
+   If you do not want SSH open to the internet, the alternatives are a self-hosted
+   runner or a VPN such as Tailscale on the runner; both are outside this runbook. A
+   different SSH port is possible: set the `SITE_PORT` variable (docs/RELEASING.md).
+
+4. Mount the directory into Caddy (once, after updating the repository on the VM; the
+   mount is in `docker-compose.yml`):
+
+       vm$ cd /opt/synk/deploy && docker compose up -d caddy
+
+   If Docker started before step 2, it created `/srv/synk-site` as root; the script
+   already handed it to `synk-site`.
+
+5. Check from your Mac that the account is locked down (each must fail as shown):
+
+       $ ssh -i ~/.ssh/synk-site-deploy synk-site@VM_IP              # PTY allocation request failed
+       $ ssh -i ~/.ssh/synk-site-deploy synk-site@VM_IP id           # rrsync error: ... does not run rsync
+       $ rsync -e "ssh -i ~/.ssh/synk-site-deploy" /etc/hosts synk-site@VM_IP:../x   # do not use .. in arg
+
+   (macOS's own `rsync` is openrsync; use Homebrew's `rsync` for the last one if it
+   complains.)
+
+6. Add the key and host key to GitHub (docs/RELEASING.md "Download site"), then run
+   Actions -> Site -> Run workflow once. Afterwards set
+   `SYNK_APP_DOWNLOAD_URL=https://example.com/` in `.env` and
+   `docker compose up -d caddy`, so the invite page's "Get Synk" link points here.
+
+Disk: two files per version, five versions (about 0.7 GB at today's sizes). Bandwidth:
+every download is VM egress (§16). To remove a version by hand, delete its directory
+and run the Site workflow; the next deploy drops it from the manifest. To revoke the
+key, empty `/var/lib/synk-site/.ssh/authorized_keys` (or `sudo userdel synk-site`;
+the files stay).

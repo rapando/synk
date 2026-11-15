@@ -2,7 +2,8 @@
 # SYNK_DOMAIN (set in deploy/.env):
 #   api.<domain>    HTTPS + JSON API and the /v1/events WebSocket -> synk-server:8080
 #   relay.<domain>  iroh relay (WebSocket upgrade)                -> synk-server:3340
-#   <domain>        invite links /i/<token> and Android App Links (static, no access log)
+#   <domain>        download page (/srv/synk-site), invite links /i/<token>, and
+#                   Android App Links (static, no access log)
 # PROTOCOL.md §8.1 and §8.2 "Relay deployment" are the source of these rules.
 
 {
@@ -31,6 +32,12 @@
 	# Caddy sets X-Forwarded-For to the client address it saw (an untrusted incoming
 	# X-Forwarded-For is replaced), so the last entry is always the real client.
 	# synk-server runs with SYNK_TRUST_FORWARDED_FOR=true and uses that last entry.
+}
+
+# Download-page binaries (apex site): long cache, always a download.
+(download_headers) {
+	header Content-Disposition attachment
+	header Cache-Control "public, max-age=31536000, immutable"
 }
 
 (json_access_log) {
@@ -70,16 +77,18 @@ http://relay.{$SYNK_DOMAIN} {
 	}
 }
 
-# Apex: invite links and App Links. Deliberately NO `log` directive here, so the
-# invite token in /i/<token> never reaches an access log. The page reads the token in
-# the browser and never sends it anywhere (deploy/www/invite.js).
+# Apex: the download page, invite links, and App Links. Deliberately NO `log`
+# directive here, so the invite token in /i/<token> never reaches an access log. The
+# invite page reads the token in the browser and never sends it anywhere
+# (deploy/www/invite.js). The download page (site/, uploaded by GitHub Actions into
+# /srv/synk-site; docs/RELEASING.md "Download site") loads nothing from other origins.
 {$SYNK_DOMAIN} {
 	root * /srv/www
 	header {
 		Referrer-Policy no-referrer
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
-		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
@@ -112,6 +121,85 @@ http://relay.{$SYNK_DOMAIN} {
 	}
 	handle /invite.css {
 		file_server
+	}
+
+	# --- Download page: /srv/synk-site (index.html, site.css, site.js, fonts/,
+	# downloads/<version>/…, downloads/manifest.json). Absent until the first deploy;
+	# until then these paths answer 404 like any unknown path. Each matcher checks that
+	# the file exists (`file`), so a missing file is a plain 404 without the cache
+	# headers below.
+	@page {
+		path / /index.html
+		file {
+			root /srv/synk-site
+			try_files /index.html
+		}
+	}
+	handle @page {
+		root * /srv/synk-site
+		# Re-rendered on every release: short cache.
+		header Cache-Control "public, max-age=300"
+		rewrite * /index.html
+		file_server
+	}
+
+	# index.html references these as site.css?v=<hash> / site.js?v=<hash>, so a
+	# changed file gets a new URL; fonts never change.
+	@assets {
+		path /site.css /site.js /fonts/*.ttf /fonts/*.txt
+		file {
+			root /srv/synk-site
+		}
+	}
+	handle @assets {
+		root * /srv/synk-site
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server {
+			hide .*
+		}
+	}
+
+	@manifest {
+		path /downloads/manifest.json
+		file {
+			root /srv/synk-site
+		}
+	}
+	handle @manifest {
+		root * /srv/synk-site
+		header Content-Type application/json
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
+
+	# Versioned app files: never change once uploaded, always saved, never shown.
+	@apk {
+		path_regexp ^/downloads/[0-9]+\.[0-9]+\.[0-9]+/[^/.][^/]*\.apk$
+		file {
+			root /srv/synk-site
+		}
+	}
+	@zip {
+		path_regexp ^/downloads/[0-9]+\.[0-9]+\.[0-9]+/[^/.][^/]*\.zip$
+		file {
+			root /srv/synk-site
+		}
+	}
+	handle @apk {
+		root * /srv/synk-site
+		header Content-Type application/vnd.android.package-archive
+		import download_headers
+		file_server {
+			hide .*
+		}
+	}
+	handle @zip {
+		root * /srv/synk-site
+		header Content-Type application/zip
+		import download_headers
+		file_server {
+			hide .*
+		}
 	}
 
 	handle {
