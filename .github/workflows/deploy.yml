@@ -1,0 +1,227 @@
+name: Deploy
+
+# Sets up and updates the production server (one Vultr VM, Ubuntu 24.04) from GitHub
+# variables and secrets of the `production` environment only (all listed in domain.env;
+# deploy/RUNBOOK.md "Deploying with GitHub Actions"). Until SERVER_HOST is set, every
+# run prints a notice and succeeds.
+#
+#   access  check the settings; log in as `deploy` with DEPLOY_SSH_KEY. If that fails
+#           and SERVER_ROOT_PASSWORD (or SERVER_ROOT_SSH_KEY) exists: bootstrap as root
+#           (deploy/scripts/server-bootstrap.sh: Docker, ufw, fail2ban, unattended
+#           upgrades, the deploy and synk-site users), check the deploy login, then turn
+#           off root and password logins.
+#   build   build synk-server from deploy/Dockerfile for linux/$SERVER_ARCH (no secrets
+#           in this job), saved as a gzip'd `docker save` archive.
+#   deploy  copy deploy/ to /opt/synk/deploy, write its .env (mode 600) from the
+#           variables and secrets, `docker load` the image over SSH, `docker compose up`
+#           (migrations run at server start), check https://api.<domain>/healthz, and run
+#           deploy/scripts/smoke.sh without accounts (SMOKE_ACCOUNTS=0).
+#
+# Triggers: a push to main that changes deploy/ or server/; release.yml after each
+# release (workflow_call, builds the release tag); Actions -> Deploy -> Run workflow
+# (inputs: bootstrap, ref = a release tag vX.Y.Z to roll back to).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/**"
+      - "server/**"
+      - "!deploy/**/*.md"
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: "First run on a new VM: bootstrap as root if the deploy login fails (it is skipped when deploy already works)"
+        type: boolean
+        default: false
+      ref:
+        description: "Release tag to deploy, vX.Y.Z (rollback); empty = the selected branch's commit"
+        type: string
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      ref:
+        description: "Release tag to build and deploy (vX.Y.Z)"
+        type: string
+        required: false
+        default: ""
+      version:
+        description: "Image tag (x.y.z)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  access:
+    name: Settings and server access
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    # One server change at a time (shared with the deploy job); never cancel part-way.
+    concurrency:
+      group: synk-production-server
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      configured: ${{ steps.config.outputs.configured }}
+      arch: ${{ steps.config.outputs.arch }}
+      ref: ${{ steps.config.outputs.ref }}
+      tag: ${{ steps.config.outputs.tag }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Check settings
+        id: config
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+          SERVER_ARCH: ${{ vars.SERVER_ARCH }}
+          SERVER_ROOT_USER: ${{ vars.SERVER_ROOT_USER }}
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+          SYNK_ACME_EMAIL: ${{ vars.SYNK_ACME_EMAIL }}
+          SYNK_REQUIRE_APPROVAL: ${{ vars.SYNK_REQUIRE_APPROVAL }}
+          SYNK_HOLD_STORAGE: ${{ vars.SYNK_HOLD_STORAGE }}
+          SYNK_HOLDS_DIR: ${{ vars.SYNK_HOLDS_DIR }}
+          SYNK_S3_ENDPOINT: ${{ vars.SYNK_S3_ENDPOINT }}
+          SYNK_S3_REGION: ${{ vars.SYNK_S3_REGION }}
+          SYNK_S3_BUCKET: ${{ vars.SYNK_S3_BUCKET }}
+          SYNK_S3_PATH_STYLE: ${{ vars.SYNK_S3_PATH_STYLE }}
+          SYNK_S3_PREFIX: ${{ vars.SYNK_S3_PREFIX }}
+          SYNK_ANDROID_PACKAGE: ${{ vars.SYNK_ANDROID_PACKAGE }}
+          SYNK_ANDROID_CERT_SHA256: ${{ vars.SYNK_ANDROID_CERT_SHA256 }}
+          SYNK_APP_DOWNLOAD_URL: ${{ vars.SYNK_APP_DOWNLOAD_URL }}
+          SYNK_FCM_PROJECT_ID: ${{ vars.SYNK_FCM_PROJECT_ID }}
+          SYNK_LOG: ${{ vars.SYNK_LOG }}
+          SYNK_SERVER_ENV_EXTRA: ${{ vars.SYNK_SERVER_ENV_EXTRA }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+          SYNK_DB_PASSWORD: ${{ secrets.SYNK_DB_PASSWORD }}
+          SYNK_ADMIN_PASSWORD: ${{ secrets.SYNK_ADMIN_PASSWORD }}
+          SYNK_S3_ACCESS_KEY_ID: ${{ secrets.SYNK_S3_ACCESS_KEY_ID }}
+          SYNK_S3_SECRET_ACCESS_KEY: ${{ secrets.SYNK_S3_SECRET_ACCESS_KEY }}
+          SYNK_FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.SYNK_FCM_SERVICE_ACCOUNT_JSON }}
+        run: deploy/scripts/ci-deploy.sh config
+      - name: Log in as deploy (bootstrap the VM as root if needed)
+        if: steps.config.outputs.configured == 'true'
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+          SERVER_ROOT_USER: ${{ vars.SERVER_ROOT_USER }}
+          SERVER_ADMIN_SSH_KEYS: ${{ vars.SERVER_ADMIN_SSH_KEYS }}
+          SITE_SSH_PUBLIC_KEY: ${{ vars.SITE_SSH_PUBLIC_KEY }}
+          SYNK_HOLDS_DIR: ${{ vars.SYNK_HOLDS_DIR }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+          SERVER_ROOT_PASSWORD: ${{ secrets.SERVER_ROOT_PASSWORD }}
+          SERVER_ROOT_SSH_KEY: ${{ secrets.SERVER_ROOT_SSH_KEY }}
+        run: deploy/scripts/ci-deploy.sh access "${BOOTSTRAP:-false}"
+
+  build:
+    name: Build server image (linux/${{ needs.access.outputs.arch }})
+    needs: access
+    if: needs.access.outputs.configured == 'true'
+    # Native runners: no emulation. Vultr VMs are x86_64 (SERVER_ARCH=amd64).
+    runs-on: ${{ needs.access.outputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.access.outputs.ref }}
+          persist-credentials: false
+      - name: Build and save
+        env:
+          ARCH: ${{ needs.access.outputs.arch }}
+          TAG: ${{ needs.access.outputs.tag }}
+        run: |
+          docker buildx build --platform "linux/$ARCH" -f deploy/Dockerfile \
+            -t "synk-server:$TAG" --load .
+          docker image inspect "synk-server:$TAG" --format '{{.Os}}/{{.Architecture}} {{.Size}} bytes'
+          mkdir -p "$RUNNER_TEMP/image"
+          docker save "synk-server:$TAG" | gzip -6 > "$RUNNER_TEMP/image/synk-server.tar.gz"
+          ls -l "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synk-server-image
+          path: ${{ runner.temp }}/image/synk-server.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to the server
+    needs: [access, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    concurrency:
+      group: synk-production-server
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      # The scripts come from this workflow's commit; the compose files from the
+      # commit or tag that was built, so they always match the image.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          path: tools
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ needs.access.outputs.ref }}
+          path: src
+          sparse-checkout: deploy
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: synk-server-image
+          path: ${{ runner.temp }}/image
+      - name: Deploy
+        env:
+          TAG: ${{ needs.access.outputs.tag }}
+          DEPLOY_SRC: src/deploy
+          SERVER_HOST: ${{ vars.SERVER_HOST }}
+          SERVER_ARCH: ${{ vars.SERVER_ARCH }}
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+          SYNK_ACME_EMAIL: ${{ vars.SYNK_ACME_EMAIL }}
+          SYNK_REQUIRE_APPROVAL: ${{ vars.SYNK_REQUIRE_APPROVAL }}
+          SYNK_HOLD_STORAGE: ${{ vars.SYNK_HOLD_STORAGE }}
+          SYNK_HOLDS_DIR: ${{ vars.SYNK_HOLDS_DIR }}
+          SYNK_S3_ENDPOINT: ${{ vars.SYNK_S3_ENDPOINT }}
+          SYNK_S3_REGION: ${{ vars.SYNK_S3_REGION }}
+          SYNK_S3_BUCKET: ${{ vars.SYNK_S3_BUCKET }}
+          SYNK_S3_PATH_STYLE: ${{ vars.SYNK_S3_PATH_STYLE }}
+          SYNK_S3_PREFIX: ${{ vars.SYNK_S3_PREFIX }}
+          SYNK_ANDROID_PACKAGE: ${{ vars.SYNK_ANDROID_PACKAGE }}
+          SYNK_ANDROID_CERT_SHA256: ${{ vars.SYNK_ANDROID_CERT_SHA256 }}
+          SYNK_APP_DOWNLOAD_URL: ${{ vars.SYNK_APP_DOWNLOAD_URL }}
+          SYNK_FCM_PROJECT_ID: ${{ vars.SYNK_FCM_PROJECT_ID }}
+          SYNK_LOG: ${{ vars.SYNK_LOG }}
+          SYNK_SERVER_ENV_EXTRA: ${{ vars.SYNK_SERVER_ENV_EXTRA }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+          SYNK_DB_PASSWORD: ${{ secrets.SYNK_DB_PASSWORD }}
+          SYNK_ADMIN_PASSWORD: ${{ secrets.SYNK_ADMIN_PASSWORD }}
+          SYNK_S3_ACCESS_KEY_ID: ${{ secrets.SYNK_S3_ACCESS_KEY_ID }}
+          SYNK_S3_SECRET_ACCESS_KEY: ${{ secrets.SYNK_S3_SECRET_ACCESS_KEY }}
+          SYNK_FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.SYNK_FCM_SERVICE_ACCOUNT_JSON }}
+        run: tools/deploy/scripts/ci-deploy.sh deploy "$RUNNER_TEMP/image/synk-server.tar.gz" "$TAG"
+      - name: Health check
+        env:
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+        run: tools/deploy/scripts/ci-deploy.sh health
+      # Only the checks that need no account: production never gets throwaway
+      # accounts from CI (with SYNK_REQUIRE_APPROVAL=true they would stay pending).
+      # The full smoke test is manual (deploy/RUNBOOK.md §9).
+      - name: Smoke test (no accounts)
+        env:
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+          SMOKE_ACCOUNTS: "0"
+        run: sh tools/deploy/scripts/smoke.sh

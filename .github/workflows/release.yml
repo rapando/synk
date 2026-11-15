@@ -6,6 +6,8 @@ name: Release
 #   2. If that push merged the release PR, release-please tags v<version> and creates
 #      the GitHub Release; the app is built from the tag and attached to it as
 #      Synk-<version>-macos-arm64.zip and Synk-<version>-android.apk.
+#      Its `site` job updates the download page; its `server` job redeploys the
+#      production server from the tag (deploy.yml).
 #   3. Otherwise a dev build runs (Synk-<version>-dev.<run_number>+<sha> artifacts).
 # Both kinds of build run here, not in a separate push workflow, so github.run_number
 # (the --build-number) is one counter that only grows.
@@ -123,6 +125,21 @@ jobs:
           SITE_SSH_KEY: ${{ secrets.SITE_SSH_KEY }}
           SITE_KNOWN_HOSTS: ${{ secrets.SITE_KNOWN_HOSTS }}
         run: site/deploy.sh "$VERSION" always
+
+  # Redeploys the production server from the release tag (deploy.yml; RUNBOOK.md
+  # "Deploying with GitHub Actions"). Independent of the app build. Until the
+  # `production` environment has SERVER_HOST, it prints a notice and succeeds. Its
+  # secrets are environment secrets of `production`, so none are passed from here.
+  server:
+    name: Server deploy
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag_name }}
+      version: ${{ needs.release-please.outputs.version }}
 
   # Dev builds get no signing secrets (security review F-2): their APKs are
   # debug-signed and cannot update an installed release.
