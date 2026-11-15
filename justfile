@@ -13,12 +13,12 @@ check: fmt-check lint test
 # Format Rust and Dart sources in place.
 fmt:
     cargo fmt --all
-    cd {{app}} && dart format lib test test_native
+    cd {{app}} && dart format lib test test_native integration_test
 
 # Fail if anything is not formatted.
 fmt-check:
     cargo fmt --all -- --check
-    cd {{app}} && dart format --output=none --set-exit-if-changed lib test test_native
+    cd {{app}} && dart format --output=none --set-exit-if-changed lib test test_native integration_test
 
 # Clippy (warnings are errors) and flutter analyze.
 lint:
@@ -145,6 +145,19 @@ test-app-engine:
         --dart-define=SYNK_TEST_SERVER="http://127.0.0.1:${api}" \
         --dart-define=SYNK_TEST_RELAY="http://127.0.0.1:${relay}" \
         || { echo "--- server log ---" >&2; tail -n 50 "$work/server.log" >&2; exit 1; }
+
+# Real app UI + native engine against a local server, with synk-cli as the second
+# device: onboarding, invites both ways, sends both ways, offline receiver (held),
+# kill + resume, Transfers, Transfer details, You. Needs Docker; screenshots go to
+# $SYNK_E2E_SHOTS (scripts/e2e/run.sh).
+# End-to-end test of the macOS app (app/integration_test/e2e_test.dart).
+e2e-macos:
+    scripts/e2e/run.sh macos
+
+# `just e2e-android emulator-5554`; default: the first emulator in `adb devices`.
+# End-to-end test of the Android app on a running emulator (as e2e-macos).
+e2e-android device="":
+    scripts/e2e/run.sh android {{device}}
 
 # Engine large-file test (multi-GB sparse file, release mode). Needs that much free
 # disk for the received copy; `SYNK_LARGE_TEST_GIB=1 just test-large` for 1 GiB.

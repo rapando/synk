@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
@@ -11,7 +12,13 @@ import 'lock/unlocker.dart';
 import 'platform/headless.dart';
 import 'platform/synk_platform.dart';
 
-void main() {
+void main() => runSynk();
+
+/// Starts the app with the native engine. [overrides] are added to the root
+/// container after the app's own; only the end-to-end tests pass any
+/// (`app/integration_test`, e.g. a file picker that needs no system dialog).
+/// Returns the root container.
+ProviderContainer runSynk({List<Override> overrides = const []}) {
   WidgetsFlutterBinding.ensureInitialized();
   // English only; prompts are built before the widget tree exists.
   final l10n = lookupAppLocalizations(const Locale('en'));
@@ -44,6 +51,7 @@ void main() {
         () => startEngine(keys: keys, platform: platform),
       ),
       synkPlatformProvider.overrideWithValue(platform),
+      ...overrides,
     ],
   );
   // The engine also starts without a window (an Android push for a held
@@ -59,4 +67,5 @@ void main() {
   );
   // The open-time prompt, once the first frame (the lock screen) is up.
   WidgetsBinding.instance.addPostFrameCallback((_) => lock.start());
+  return container;
 }
