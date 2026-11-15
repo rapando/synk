@@ -35,6 +35,9 @@ class SynkRoot extends ConsumerWidget {
       AsyncData() => const _EngineReady(),
       AsyncError(:final error) => StartFailedScreen(
         detail: switch (error) {
+          EngineNoServerAddress() => AppLocalizations.of(
+            context,
+          ).startNoServerAddress,
           EngineStartFailure(:final detail) => detail,
           _ => error.runtimeType.toString(),
         },

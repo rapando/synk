@@ -336,6 +336,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startFailed => 'Synk couldn\'t start.';
 
   @override
+  String get startNoServerAddress =>
+      'This build has no server address. Download Synk from your server\'s page.';
+
+  @override
   String get tryAgain => 'Try again';
 
   @override

@@ -664,6 +664,12 @@ abstract class AppLocalizations {
   /// **'Synk couldn\'t start.'**
   String get startFailed;
 
+  /// No description provided for @startNoServerAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'This build has no server address. Download Synk from your server\'s page.'**
+  String get startNoServerAddress;
+
   /// No description provided for @tryAgain.
   ///
   /// In en, this message translates to:

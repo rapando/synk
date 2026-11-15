@@ -1,0 +1,7 @@
+Your order of steps (details in domain.env §4):
+1. Buy the domain, create the VM, and add three A records for the apex, api. and relay., all pointing at the VM's IP.
+2. Set the variables and secrets in GitHub as domain.env lists them.
+3. Run the Deploy workflow with bootstrap=true.
+4. Delete the SERVER_ROOT_PASSWORD secret.
+5. Run the Site workflow.
+

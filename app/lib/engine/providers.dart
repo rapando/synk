@@ -27,6 +27,13 @@ class EngineStartFailure implements Exception {
   String toString() => 'EngineStartFailure($detail)';
 }
 
+/// A release build made without `SYNK_SERVER_URL` (no `SYNK_DOMAIN` in CI):
+/// the start screen tells the user to download Synk from their server's page
+/// instead of showing a technical error.
+class EngineNoServerAddress extends EngineStartFailure {
+  const EngineNoServerAddress() : super('SYNK_SERVER_URL is not set');
+}
+
 /// Starts the engine (loads the native library, opens the store, …). Override
 /// it in the root `ProviderScope`: `main.dart` with the native start, tests
 /// with a `FakeEngine`.
