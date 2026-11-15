@@ -85,6 +85,38 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 
 ## Testing later (deferred by owner decision)
 
+### Tested locally on 2026-11-15 (branch `fix/local-testing`)
+
+**How.** `just e2e-macos` and `just e2e-android [emulator-id]` (`app/integration_test/e2e_test.dart`, `scripts/e2e/run.sh`, `scripts/e2e/peer_driver.py`): the real app UI with the native engine (debug build, `SYNK_INSECURE_KEYS=true`, so no Touch ID / fingerprint) against a local `synk-server` (PostgreSQL 17 in Docker, `fs` hold store), with `synk-cli` in server mode as the second device (`@bob`, `@carol`), driven from the test through a loopback-only HTTP helper. The system file picker is replaced by a test picker in the test's own root container (`runSynk(overrides:)`; nothing ships in the app). macOS 27 arm64, default 800×600 window (desktop two-column layout). Android emulator `Pixel_8`, API 37, arm64 (phone layout; the emulator reports mobile data "5G", so the app runs as metered). On Android the emulator reaches the server, relay and helper through `adb reverse`, so the app and `synk-cli` name the same relay URL; `SYNK_E2E_ANDROID_HOST=10.0.2.2` runs the app against `10.0.2.2` instead.
+
+**Passed on both platforms** (macOS: 3 full passing runs, 2 of them through `just e2e-macos`; Android: 3 passing runs through `adb reverse` and 1 with the app on `10.0.2.2`; earlier runs failed only on test-side mistakes, and on `10.0.2.2` once on the two-process `synk-cli` setup noted below):
+- First launch → Set up → register → Chats.
+- The app's invite link (Add a person) accepted by `synk-cli` → the contact appears in Chats; `synk-cli`'s link pasted into the app → Invite confirmation → Connect → contact in Chats.
+- App → cli, 300 KiB: Delivered, received file byte-identical (SHA-256).
+- Cli → app, 400 KiB: Saved in the conversation, byte-identical; macOS in `~/Downloads/Synk`, Android published to the public `Download/Synk` (MediaStore).
+- Offline receiver: `recv` stopped → header "Offline" → send shows "Held · 24 h left" → `recv` started → Delivered, byte-identical.
+- Kill and resume: 50 MiB through the relay (about 8 MiB/s), receiver `SIGKILL`ed once 8–9 MiB were written. The send went to the hold store (Held) within about 20 s, the restarted receiver continued from what it had verified and the send ended Delivered, byte-identical. macOS: the restarted receiver started at 8,388,608 / 52,428,800 bytes and received 44,040,192 (the rest); Android: 9,175,040 and 43,253,760.
+- Transfers (Done today lists all four sends with name, peer and size), Transfer details (Delivered, size, Route "Direct" / "Direct · Wi-Fi", Compression "Not compressed", Verified "2 of 2 parts"), You.
+- Screenshots of every main screen on both platforms were looked at: no overflow, blank screens, or wrong wording (see "Open" below for two layout points).
+
+**Found and fixed:**
+- Android debug builds compiled the Rust library three times (aarch64, i686, x86_64): the cargokit template added x86 and x64 to every debug build, as an old `flutter.gradle` did. That is the build that filled the disk in task 18. Now only the ABIs Flutter builds (`fix(build)` commit; checked: `--target-platform android-arm64` runs cargo for aarch64 only).
+
+**Notes (not bugs; nothing changed):**
+- Cleartext to `10.0.2.2` needs no debug network-security config: all server and relay traffic is reqwest in Rust (which ignores Android's cleartext policy) and the app makes no Dart HTTP calls. With the app on `10.0.2.2` and `synk-cli` on `127.0.0.1` the two relay URLs differ, and the Mac cannot reach the emulator's own addresses, so `synk-cli` cannot dial the app: its send waits about 30 s, goes to the hold store, and the app (online) then dials `synk-cli` and the file arrives direct (30.6 s in total). A production relay URL is the same for everyone.
+- A receiver that is online but cannot be dialled costs the sender about 30 s before it switches to the hold store (seen above).
+- On Android API 37 the first send shows the system notification-permission prompt over the conversation (no rationale sentence; already listed under task 17). `run.sh` grants the permission so screenshots are clean (`SYNK_E2E_GRANT_NOTIFICATIONS=0` keeps the prompt; the sends went on behind it).
+- Disk: one Android ABI of the debug Rust library is about 5 GB with full debug info, and its 390 MB `.so` is copied several times by Gradle. `run.sh` sets `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (3.3 GB). **Owner:** whether cargokit debug builds should use that by default.
+- Two `synk-cli` processes on one state directory (`recv` running while `send` runs) are two engines with one identity; the test stops `recv` before a cli send.
+
+**Open (UI decisions, not changed):**
+1. macOS with no contacts: the sidebar is empty and the right pane says "Pick a chat to send files."; the phone's empty state ("No one here yet", Add a person) has no desktop counterpart.
+2. macOS default window (800×600): with the Transfer details panel open the conversation column is about 250 pt wide and bubble names and state words are cut ("De…", "Hel…", "Sa…"). A larger default or minimum window size, or a different panel rule, is a design decision.
+3. The desktop sidebar's Transfers row and the macOS menu-bar title count every unfinished send ("1 active"), Held and Paused ones included, while Transfers lists those under Waiting and shows no Active section.
+4. You on macOS shows "Use mobile data".
+
+**Not tested here:** real Touch ID / fingerprint, Secure Enclave and StrongBox keys (software keys); the system file picker, drag-and-drop, share sheet / "Send with Synk", `synk://` links (the test injects picked paths); killing or backgrounding the app itself (only the peer was killed), the Android foreground service, the macOS menu bar and App Nap; push (no `google-services.json`); the mobile-data question (> 100 MB); release builds; the `Pixel_9` AVD; the network-profile matrix. Speed numbers above are loopback/emulator figures, not network-testing profiles.
+
 - Task 10: held-route integration suite ×10, manual 200 MB demo with kills on both sides, server storage empty afterwards, ciphertext scan of storage.
 - Task 12: `just test-app-engine` end to end through Dart; re-attach after isolate restart; `just build-android`.
 - Tasks 14–18: run on the Android emulator (`Pixel_8`/`Pixel_9`) and the Mac; later on a real phone (StrongBox, BiometricPrompt, background limits, FCM).
