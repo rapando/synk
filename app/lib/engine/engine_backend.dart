@@ -206,7 +206,19 @@ abstract interface class PlatformKeys {
   Future<bool> deleteDeviceKey();
 }
 
-enum DeviceKeyStatus { ready, missing, invalidated, unavailable }
+enum DeviceKeyStatus {
+  ready,
+  missing,
+  invalidated,
+
+  /// The device cannot authenticate the user at all (no screen lock or login
+  /// password). Nothing else.
+  unavailable,
+
+  /// Creating, storing, or reading the key failed (Secure Enclave, Keystore,
+  /// or Keychain error); `detail` says why.
+  failed,
+}
 
 @immutable
 class DeviceKeyResult {
@@ -222,6 +234,9 @@ class DeviceKeyResult {
       publicKey = null;
   const DeviceKeyResult.unavailable([this.detail])
     : status = DeviceKeyStatus.unavailable,
+      publicKey = null;
+  const DeviceKeyResult.failed([this.detail])
+    : status = DeviceKeyStatus.failed,
       publicKey = null;
 
   final DeviceKeyStatus status;

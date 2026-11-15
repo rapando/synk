@@ -107,6 +107,59 @@ void main() {
     );
   });
 
+  testWidgets('macOS: a key failure says so, with the detail, not the '
+      'login-password notice', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine, macOS: true);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyStore,
+      'the device key could not be created: could not store the device key: '
+      'Keychain error -34018',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with Touch ID'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Synk couldn't create its key on this Mac."),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'The device key could not be created: could not store the device '
+        'key: Keychain error -34018.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Set a login password in System Settings to use Synk.'),
+      findsNothing,
+    );
+    expect(find.text('Continue with Touch ID'), findsNothing);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(engine.state.identity.isRegistered, isTrue);
+  });
+
+  testWidgets('Android: a key-store error is the engine text', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyStore,
+      'the device key could not be created: KeyStoreException',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue with fingerprint'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The device key could not be created: KeyStoreException.'),
+      findsOneWidget,
+    );
+    expect(find.text('Set a screen lock to use Synk.'), findsNothing);
+  });
+
   testWidgets('no biometrics: just Continue', (tester) async {
     await pumpApp(tester, unregisteredEngine(), biometrics: false);
     expect(find.text('Continue'), findsOneWidget);

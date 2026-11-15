@@ -748,6 +748,12 @@ abstract class AppLocalizations {
   /// **'Synk uses your PIN, pattern or fingerprint to protect your key.'**
   String get noScreenLockDetail;
 
+  /// Set up: the Secure Enclave or Keychain failed (not a missing login password). The technical detail follows in a muted line.
+  ///
+  /// In en, this message translates to:
+  /// **'Synk couldn\'t create its key on this Mac.'**
+  String get keyCreateFailedMac;
+
   /// No description provided for @approvalWaitingTitle.
   ///
   /// In en, this message translates to:
