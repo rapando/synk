@@ -40,7 +40,7 @@ test-server:
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-server-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -61,7 +61,7 @@ test-link:
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-link-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -83,7 +83,7 @@ test-held runs="1":
         exit 1
     fi
     cid="$(docker run -d --rm --label synk-held-test=1 -e POSTGRES_PASSWORD=synk -p 127.0.0.1::5432 postgres:17-alpine)"
-    trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+    trap 'docker rm -f -v "$cid" >/dev/null 2>&1 || true' EXIT
     port="$(docker port "$cid" 5432/tcp | head -n1 | sed 's/.*://')"
     for _ in $(seq 1 180); do
         docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1 && break
@@ -115,7 +115,7 @@ test-app-engine:
     spid=""
     cleanup() {
         [ -n "$spid" ] && kill "$spid" >/dev/null 2>&1 || true
-        docker rm -f "$cid" >/dev/null 2>&1 || true
+        docker rm -f -v "$cid" >/dev/null 2>&1 || true
         rm -rf "$work"
     }
     trap cleanup EXIT

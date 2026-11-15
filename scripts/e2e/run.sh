@@ -69,7 +69,7 @@ cleanup() {
     [ -n "$gpid" ] && kill "$gpid" >/dev/null 2>&1 || true
     [ -n "$dpid" ] && kill "$dpid" >/dev/null 2>&1 || true
     [ -n "$spid" ] && kill "$spid" >/dev/null 2>&1 || true
-    [ -n "$cid" ] && docker rm -f "$cid" >/dev/null 2>&1 || true
+    [ -n "$cid" ] && docker rm -f -v "$cid" >/dev/null 2>&1 || true
     if [ "$target" = android ]; then
         for p in "$api" "$relay" "$drv"; do adb -s "$device" reverse --remove "tcp:$p" >/dev/null 2>&1 || true; done
         adb -s "$device" shell "rm -f /sdcard/Download/Synk/e2e-${run_id}-*" >/dev/null 2>&1 || true

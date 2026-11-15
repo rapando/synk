@@ -102,6 +102,8 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 **Found and fixed:**
 - Android debug builds compiled the Rust library three times (aarch64, i686, x86_64): the cargokit template added x86 and x64 to every debug build, as an old `flutter.gradle` did. That is the build that filled the disk in task 18. Now only the ABIs Flutter builds (`fix(build)` commit; checked: `--target-platform android-arm64` runs cargo for aarch64 only).
 
+- The throwaway PostgreSQL containers of `just test-server`, `test-link`, `test-held`, `test-app-engine` and the e2e run were removed with `docker rm -f` without `-v`, which pre-empts `--rm` and leaves the image's anonymous data volume behind (one dangling volume per run). Now `docker rm -f -v` (checked: the volume goes with the container). **Owner:** this session's runs left 8 dangling volumes created 2026-11-15 00:00–00:53 UTC (`docker volume ls -f dangling=true`); they were not removed here (no volume deletion without you), and older runs will have left more.
+
 **Notes (not bugs; nothing changed):**
 - Cleartext to `10.0.2.2` needs no debug network-security config: all server and relay traffic is reqwest in Rust (which ignores Android's cleartext policy) and the app makes no Dart HTTP calls. With the app on `10.0.2.2` and `synk-cli` on `127.0.0.1` the two relay URLs differ, and the Mac cannot reach the emulator's own addresses, so `synk-cli` cannot dial the app: its send waits about 30 s, goes to the hold store, and the app (online) then dials `synk-cli` and the file arrives direct (30.6 s in total). A production relay URL is the same for everyone.
 - A receiver that is online but cannot be dialled costs the sender about 30 s before it switches to the hold store (seen above).
