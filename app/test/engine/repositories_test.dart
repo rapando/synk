@@ -42,7 +42,11 @@ void main() {
       await pumpEventQueue();
       expect(
         identity.current,
-        const Identity(kind: IdentityKind.registered, username: 'sam'),
+        const Identity(
+          kind: IdentityKind.registered,
+          username: 'sam',
+          account: AccountStatus.approved,
+        ),
       );
       expect(c.read(identityProvider).username, 'sam');
       expect(c.read(linkInfoProvider).connection, LinkConnection.online);

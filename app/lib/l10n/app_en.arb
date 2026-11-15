@@ -137,6 +137,15 @@
   "noScreenLockMac": "Set a login password in System Settings to use Synk.",
   "noScreenLockDetail": "Synk uses your PIN, pattern or fingerprint to protect your key.",
 
+  "approvalWaitingTitle": "Waiting for approval",
+  "approvalWaitingBody": "@{name} is registered. The person running this Synk server needs to approve it before you can add people or send files.",
+  "@approvalWaitingBody": {"placeholders": {"name": {"type": "String"}}},
+  "approvalUpdatesItself": "This screen updates on its own.",
+  "checkAgain": "Check again",
+  "notApprovedTitle": "Not approved",
+  "notApprovedBody": "This account was not approved. Ask the person running this Synk server.",
+  "accountDisabledTitle": "Account disabled",
+
   "search": "Search",
   "searchHint": "Search",
   "addPerson": "Add a person",

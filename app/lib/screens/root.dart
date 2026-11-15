@@ -13,16 +13,18 @@ import '../state/invites.dart';
 import '../state/shell.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
+import 'account_status_screen.dart';
 import 'app_shell.dart';
 import 'navigation.dart';
 import 'set_up_screen.dart';
 import 'share_target_sheet.dart';
 
 /// The app's home: splash while the engine starts, the start error with Try
-/// again, then Set up (unregistered) or the app shell (registered). Shows the
-/// Invite confirmation for a link opened before the engine was up or before
-/// Set up (see `openInvite`), and the "Send with Synk" contact picker for
-/// files shared from another app.
+/// again, then Set up (unregistered), the account status screen (registered
+/// but pending, rejected, or disabled), or the app shell. Shows the Invite
+/// confirmation for a link opened before the engine was up, before Set up, or
+/// before the approval (see `openInvite`), and the "Send with Synk" contact
+/// picker for files shared from another app.
 class SynkRoot extends ConsumerWidget {
   const SynkRoot({super.key});
 
@@ -63,9 +65,15 @@ class _EngineReady extends ConsumerWidget {
         ref.read(shellProvider.notifier).reset();
       }
     });
+    // Disabled while in use: the account status screen with nothing on top.
+    ref.listen(identityProvider.select((i) => i.canUseApp), (was, now) {
+      if (was == true && !now) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
 
     final pending = ref.watch(pendingInviteProvider);
-    if (identity.isRegistered && pending != null) {
+    if (identity.canUseApp && pending != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
         final link = ref.read(pendingInviteProvider.notifier).take();
@@ -74,7 +82,7 @@ class _EngineReady extends ConsumerWidget {
     }
 
     final share = ref.watch(pendingShareProvider);
-    if (identity.isRegistered && share != null) {
+    if (identity.canUseApp && share != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!context.mounted) return;
         final files = ref.read(pendingShareProvider.notifier).take();
@@ -82,7 +90,14 @@ class _EngineReady extends ConsumerWidget {
       });
     }
 
-    return identity.isRegistered ? const AppShell() : const SetUpScreen();
+    if (!identity.isRegistered) return const SetUpScreen();
+    if (!identity.canUseApp) {
+      return AccountStatusScreen(
+        status: identity.account,
+        username: identity.username ?? '',
+      );
+    }
+    return const AppShell();
   }
 }
 

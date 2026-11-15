@@ -131,7 +131,7 @@ class YouScreen extends ConsumerWidget {
                   SynkListRow(
                     title: l10n.resetDevice,
                     titleTone: SynkTone.failed,
-                    onTap: () => _confirmReset(context, ref),
+                    onTap: () => confirmResetDevice(context, ref),
                   ),
                 ],
               ),
@@ -141,38 +141,40 @@ class YouScreen extends ConsumerWidget {
       ),
     );
   }
-
-  static Future<void> _confirmReset(BuildContext context, WidgetRef ref) =>
-      showSynkSheet<void>(context, (sheet) {
-        final l10n = AppLocalizations.of(sheet);
-        return SynkSheet(
-          children: [
-            Text(l10n.resetTitle, style: SynkText.titleSmall),
-            Text(l10n.resetBody, style: SynkText.caption),
-            PrimaryButton(
-              label: l10n.reset,
-              onPressed: () async {
-                Navigator.of(sheet).pop();
-                try {
-                  await ref.read(identityRepositoryProvider).reset();
-                } on EngineError catch (e) {
-                  if (context.mounted) {
-                    showSynkToast(context, errorSentence(e.message));
-                  }
-                }
-              },
-            ),
-            SynkTappable(
-              onTap: () => Navigator.of(sheet).pop(),
-              child: Text(
-                l10n.cancel,
-                style: SynkText.body.copyWith(color: SynkColors.textMuted),
-              ),
-            ),
-          ],
-        );
-      });
 }
+
+/// "Reset this device?" with Reset and Cancel (You, and the Not approved and
+/// Account disabled screens).
+Future<void> confirmResetDevice(BuildContext context, WidgetRef ref) =>
+    showSynkSheet<void>(context, (sheet) {
+      final l10n = AppLocalizations.of(sheet);
+      return SynkSheet(
+        children: [
+          Text(l10n.resetTitle, style: SynkText.titleSmall),
+          Text(l10n.resetBody, style: SynkText.caption),
+          PrimaryButton(
+            label: l10n.reset,
+            onPressed: () async {
+              Navigator.of(sheet).pop();
+              try {
+                await ref.read(identityRepositoryProvider).reset();
+              } on EngineError catch (e) {
+                if (context.mounted) {
+                  showSynkToast(context, errorSentence(e.message));
+                }
+              }
+            },
+          ),
+          SynkTappable(
+            onTap: () => Navigator.of(sheet).pop(),
+            child: Text(
+              l10n.cancel,
+              style: SynkText.body.copyWith(color: SynkColors.textMuted),
+            ),
+          ),
+        ],
+      );
+    });
 
 /// The last two parts of a path: "Downloads / Synk".
 String shortPath(String path) {

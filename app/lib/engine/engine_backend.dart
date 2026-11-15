@@ -34,6 +34,10 @@ abstract interface class EngineBackend {
   Future<void> login();
   Future<Identity> wipeIdentity();
 
+  /// Reads the account status from the server now ("Check again"). Changes
+  /// also arrive by themselves as [IdentityChanged].
+  Future<Identity> checkAccountStatus();
+
   // Contacts and invites.
   Future<ContactsState> refreshContacts();
   Future<AddContactResult> addContact(String username);

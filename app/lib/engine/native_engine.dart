@@ -95,6 +95,10 @@ class NativeEngine implements EngineBackend {
   @override
   Future<void> login() => _guard(_engine.login);
 
+  @override
+  Future<Identity> checkAccountStatus() =>
+      _guard(() async => _identity(await _engine.checkAccountStatus()));
+
   /// Forgets the identity in the engine, then deletes the hardware device key
   /// so the next registration creates a new one (the server still holds the
   /// old key for the old username).
@@ -291,6 +295,7 @@ DateTime? _timeOrNull(int? ms) => ms == null ? null : _time(ms);
 Identity _identity(rt.IdentityStatus s) => Identity(
   kind: IdentityKind.values.byName(s.kind.name),
   username: s.username,
+  account: AccountStatus.values.byName(s.account.name),
 );
 
 LinkInfo _link(rt.LinkStatus l) => LinkInfo(

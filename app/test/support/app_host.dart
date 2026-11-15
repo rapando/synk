@@ -123,11 +123,13 @@ FakeEngine unregisteredEngine() => FakeEngine(clock: () => testNow);
 FakeEngine registeredEngine({
   List<Contact> contacts = const [],
   List<Transfer> transfers = const [],
+  AccountStatus account = AccountStatus.unknown,
 }) => FakeEngine.registered(
   'sam.pixel',
   contacts: contacts,
   transfers: transfers,
   clock: () => testNow,
+  account: account,
 );
 
 /// Opens an invite link the way task 17's deep-link handler will.
