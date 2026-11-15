@@ -59,6 +59,10 @@ Checks: `.github/workflows/commitlint.yml` lints every PR commit and the PR titl
 6. Its `site` job then copies both files to the server and updates the public
    download page (below, "Download site"). The repository is private, so that page,
    not the GitHub Release, is where testers download the app.
+7. Its `server` job redeploys the production server from the release tag
+   (`.github/workflows/deploy.yml`: build `synk-server:x.y.z`, copy it to the VM,
+   `docker compose up`, health check; below, "Server deploy"). It runs in parallel
+   with the app build and does not depend on it.
 
 Builds (`.github/workflows/build.yml`, a reusable workflow) pass:
 
@@ -224,6 +228,19 @@ exits; it never reaches the log. To rotate the key, make a new pair, re-run
 `SITE_SSH_KEY`. Until step 1 is done, the first release after this change creates the
 `site` environment by itself, without the branch rule; the secrets are only ever
 added to it in steps 2-3.
+
+## Server deploy
+
+`.github/workflows/deploy.yml` (environment `production`) builds the server image and
+deploys it to the VM: after every release (called by `release.yml` with the tag, image
+tag `x.y.z`), on every push to `main` that changes `deploy/` or `server/` (image tag
+`sha-<commit>`), and from Actions -> Deploy -> Run workflow (`bootstrap` for a new VM;
+`ref` = a release tag to roll back to). On a new VM it first bootstraps it as root
+(users, firewall, Docker, SSH hardening). Until the `production` environment has
+`SERVER_HOST`, it prints a notice and succeeds. Every variable and secret, with sample
+values and the `gh` commands to set them, is in `domain.env`; the full description is
+deploy/RUNBOOK.md §20 "Deploying with GitHub Actions". Its secrets are `production`
+environment secrets, so `release.yml` passes none.
 
 ## GitHub settings the owner must set
 

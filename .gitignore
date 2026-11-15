@@ -45,3 +45,5 @@ __pycache__/
 *service-account*.json
 app/android/app/google-services.json
 app/android/build/
+# Real production values, if you keep a local copy (domain.env documents the names).
+/domain.local.env
