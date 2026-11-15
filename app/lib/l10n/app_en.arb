@@ -121,6 +121,7 @@
   "rotatePromptReason": "renew your Synk keys",
 
   "startFailed": "Synk couldn't start.",
+  "startNoServerAddress": "This build has no server address. Download Synk from your server's page.",
   "tryAgain": "Try again",
 
   "setUpTitle": "Pick a username",

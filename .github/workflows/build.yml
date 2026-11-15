@@ -121,13 +121,54 @@ jobs:
       - name: Fetch Dart packages
         working-directory: app
         run: flutter pub get
+      # The server the app talks to: api.<domain>, relay.<domain>, and <domain>
+      # (app/lib/engine/engine_start.dart). <domain> is the REPOSITORY variable
+      # SYNK_DOMAIN (repository level, so jobs without an environment can read it;
+      # deployment.md step 6). Without it a dev build still builds, with a warning;
+      # a release build fails. Writes SYNK_SERVER_URL, SYNK_RELAY_URL and
+      # SYNK_PUBLIC_DOMAIN for the build step.
+      - name: Server address
+        env:
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+          RELEASE_BUILD: ${{ inputs.sign && 'true' || 'false' }}
+        run: |
+          if [ -z "$SYNK_DOMAIN" ]; then
+            if [ "$RELEASE_BUILD" = "true" ]; then
+              echo "::error::The repository variable SYNK_DOMAIN is not set, so the release apps would have no server address. Set it and run the release again: gh variable set SYNK_DOMAIN --body synk.net --repo rapando/synk"
+              exit 1
+            fi
+            echo "::warning::The repository variable SYNK_DOMAIN is not set; this app will not have a server address (gh variable set SYNK_DOMAIN --body synk.net --repo rapando/synk)."
+            exit 0
+          fi
+          if ! [[ "$SYNK_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || [[ "$SYNK_DOMAIN" != *.* ]]; then
+            echo "::error::The repository variable SYNK_DOMAIN is not a hostname (lower-case letters, digits, dots and hyphens, with at least one dot)."
+            exit 1
+          fi
+          {
+            echo "SYNK_SERVER_URL=https://api.$SYNK_DOMAIN"
+            echo "SYNK_RELAY_URL=https://relay.$SYNK_DOMAIN"
+            echo "SYNK_PUBLIC_DOMAIN=$SYNK_DOMAIN"
+          } >> "$GITHUB_ENV"
+          echo "The app talks to https://api.$SYNK_DOMAIN (relay https://relay.$SYNK_DOMAIN)."
       # cargokit builds crates/synk-ffi as part of the Flutter build.
       - name: flutter build macos
         working-directory: app
-        run: >-
-          flutter build macos --release
-          --build-name=${{ needs.meta.outputs.build_name }}
-          --build-number=${{ needs.meta.outputs.build_number }}
+        env:
+          BUILD_NAME: ${{ needs.meta.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.meta.outputs.build_number }}
+        run: |
+          defines=()
+          if [ -n "${SYNK_SERVER_URL:-}" ]; then
+            defines=(
+              "--dart-define=SYNK_SERVER_URL=$SYNK_SERVER_URL"
+              "--dart-define=SYNK_RELAY_URL=$SYNK_RELAY_URL"
+              "--dart-define=SYNK_PUBLIC_DOMAIN=$SYNK_PUBLIC_DOMAIN"
+            )
+          fi
+          flutter build macos --release \
+            --build-name="$BUILD_NAME" \
+            --build-number="$BUILD_NUMBER" \
+            "${defines[@]}"
       # Ad-hoc signed only: not Developer ID signed and not notarized.
       - name: Package Synk.app
         run: ditto -c -k --keepParent app/build/macos/Build/Products/Release/Synk.app "$ZIP"
@@ -218,12 +259,53 @@ jobs:
       - name: No release key for this build
         if: ${{ !inputs.sign }}
         run: echo "::notice::Dev or manual build; the APK is DEBUG-SIGNED (only release builds get the release key)."
+      # The server the app talks to: api.<domain>, relay.<domain>, and <domain>
+      # (app/lib/engine/engine_start.dart). <domain> is the REPOSITORY variable
+      # SYNK_DOMAIN (repository level, so jobs without an environment can read it;
+      # deployment.md step 6). Without it a dev build still builds, with a warning;
+      # a release build fails. Writes SYNK_SERVER_URL, SYNK_RELAY_URL and
+      # SYNK_PUBLIC_DOMAIN for the build step.
+      - name: Server address
+        env:
+          SYNK_DOMAIN: ${{ vars.SYNK_DOMAIN }}
+          RELEASE_BUILD: ${{ inputs.sign && 'true' || 'false' }}
+        run: |
+          if [ -z "$SYNK_DOMAIN" ]; then
+            if [ "$RELEASE_BUILD" = "true" ]; then
+              echo "::error::The repository variable SYNK_DOMAIN is not set, so the release apps would have no server address. Set it and run the release again: gh variable set SYNK_DOMAIN --body synk.net --repo rapando/synk"
+              exit 1
+            fi
+            echo "::warning::The repository variable SYNK_DOMAIN is not set; this app will not have a server address (gh variable set SYNK_DOMAIN --body synk.net --repo rapando/synk)."
+            exit 0
+          fi
+          if ! [[ "$SYNK_DOMAIN" =~ ^[a-z0-9.-]+$ ]] || [[ "$SYNK_DOMAIN" != *.* ]]; then
+            echo "::error::The repository variable SYNK_DOMAIN is not a hostname (lower-case letters, digits, dots and hyphens, with at least one dot)."
+            exit 1
+          fi
+          {
+            echo "SYNK_SERVER_URL=https://api.$SYNK_DOMAIN"
+            echo "SYNK_RELAY_URL=https://relay.$SYNK_DOMAIN"
+            echo "SYNK_PUBLIC_DOMAIN=$SYNK_DOMAIN"
+          } >> "$GITHUB_ENV"
+          echo "The app talks to https://api.$SYNK_DOMAIN (relay https://relay.$SYNK_DOMAIN)."
       - name: flutter build apk
         working-directory: app
-        run: >-
-          flutter build apk --release
-          --build-name=${{ needs.meta.outputs.build_name }}
-          --build-number=${{ needs.meta.outputs.build_number }}
+        env:
+          BUILD_NAME: ${{ needs.meta.outputs.build_name }}
+          BUILD_NUMBER: ${{ needs.meta.outputs.build_number }}
+        run: |
+          defines=()
+          if [ -n "${SYNK_SERVER_URL:-}" ]; then
+            defines=(
+              "--dart-define=SYNK_SERVER_URL=$SYNK_SERVER_URL"
+              "--dart-define=SYNK_RELAY_URL=$SYNK_RELAY_URL"
+              "--dart-define=SYNK_PUBLIC_DOMAIN=$SYNK_PUBLIC_DOMAIN"
+            )
+          fi
+          flutter build apk --release \
+            --build-name="$BUILD_NAME" \
+            --build-number="$BUILD_NUMBER" \
+            "${defines[@]}"
       # Security review F-2: the key files exist only for the Gradle build, even if
       # it failed or the run was cancelled.
       - name: Delete the release key files

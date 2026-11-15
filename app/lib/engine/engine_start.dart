@@ -31,6 +31,19 @@ bool get useSoftwareKeys => insecureKeysRequested && !kReleaseMode;
 
 bool _rustLoaded = false;
 
+/// Why the engine cannot start without a server address, or null when
+/// [serverUrl] is set. A release build gets [EngineNoServerAddress] (a plain
+/// message for the user); a debug build keeps the technical one.
+EngineStartFailure? missingServerAddress(
+  String serverUrl, {
+  bool releaseMode = kReleaseMode,
+}) {
+  if (serverUrl.isNotEmpty) return null;
+  return releaseMode
+      ? const EngineNoServerAddress()
+      : const EngineStartFailure('SYNK_SERVER_URL is not set');
+}
+
 /// Loads the native library (once) and starts the engine with the hardware
 /// [keys] (or the insecure software keys when [useSoftwareKeys]).
 ///
@@ -47,9 +60,8 @@ Future<StartedEngine> startEngine({
   required PlatformKeys keys,
   required SynkPlatform platform,
 }) async {
-  if (_serverUrl.isEmpty) {
-    throw const EngineStartFailure('SYNK_SERVER_URL is not set');
-  }
+  final missing = missingServerAddress(_serverUrl);
+  if (missing != null) throw missing;
   try {
     if (!_rustLoaded) {
       await RustLib.init();
