@@ -69,7 +69,8 @@ Builds (`.github/workflows/build.yml`, a reusable workflow) pass:
 
 Dev builds (every push to `main` that is not a release) are workflow artifacts named
 `Synk-x.y.z-dev.<run_number>+<short sha>-…`, kept 14 days; they are not attached to a
-Release.
+Release. Their APKs are debug-signed (no release key, see "Android signing"), so they
+do not install over a release build; give testers release builds only.
 
 ## Forcing a version
 
@@ -115,10 +116,30 @@ keyPassword=<key password>
 
 With a PKCS12 keystore the key password is the store password.
 
-CI: add four repository secrets (Settings → Secrets and variables → Actions).
-`release.yml` passes them to `build.yml`, which writes the keystore and
-`key.properties` into the runner before `flutter build apk`. If any is missing the
-build still succeeds, debug-signed, with a warning annotation.
+CI: add four secrets (below). Only release builds use them (security review F-2):
+`release.yml` passes them to `build.yml` with `sign: true`, whose `android-release`
+job writes the keystore and `key.properties` into the runner right before
+`flutter build apk` and deletes both right after it (`if: always()`). If any is
+missing the release build still succeeds, debug-signed, with a warning annotation.
+Dev builds (every push to `main` that is not a release) and manual `build.yml` runs get
+no secrets: their APKs are debug-signed and cannot update an installed release. The
+third-party actions in the Android jobs (`Swatinem/rust-cache`,
+`subosito/flutter-action`) are pinned by commit SHA; to update one, look up the new
+tag's commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, and dereference an
+annotated tag with `gh api repos/<owner>/<repo>/git/tags/<sha>`) and keep the version
+comment in step.
+
+**Owner action: move the secrets into a protected environment.** Repository secrets
+reach any workflow run on any branch by anyone with write access (a changed workflow
+on a pushed branch can read them). Create a GitHub Environment named `release`
+(Settings → Environments), limit its deployment branches and tags to `main` and `v*`,
+add yourself as a required reviewer, add the four secrets there, and delete the
+repository secrets. The `android-release` job in `build.yml` already sets
+`environment: release`; environment secrets take precedence over the ones the caller
+passes. Until you do this, note that GitHub creates an environment named in a workflow
+automatically on the first run that uses it, **without any protection rules**: the
+first release build after this change creates `release` unprotected, and the secrets
+remain repository secrets until you move them.
 
 | Secret | Value |
 |---|---|

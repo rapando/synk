@@ -10,6 +10,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Security review F-5: the token gets read access only.
+permissions:
+  contents: read
+
 concurrency:
   group: net-smoke-${{ github.ref }}
   cancel-in-progress: true

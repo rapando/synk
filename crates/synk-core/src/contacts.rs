@@ -63,6 +63,17 @@ pub trait ContactPolicy: Send + Sync + fmt::Debug {
         None
     }
 
+    /// Whether `transport` is the transport key of the certificate kept with `device`'s
+    /// pin (one that verified under the pinned device key), as opposed to a key that only
+    /// presence vouches for. A refusal from a dialled endpoint ends the transfers with
+    /// `device` only when this holds (security review F-1): an endpoint the server merely
+    /// pointed to may be an impostor. The default answers through
+    /// [`ContactPolicy::pinned_device`], for policies whose every transport key is a
+    /// certified one (the in-memory and card directories).
+    fn certifies(&self, device: &DeviceKey, transport: &TransportKey) -> bool {
+        self.pinned_device(transport) == Some(*device)
+    }
+
     /// A contact's certificate passed every `Hello` check (PROTOCOL §4.2: valid under the
     /// pinned key, for the connection's transport key, generation not rolled back). A
     /// newer certificate learned this way may be kept.

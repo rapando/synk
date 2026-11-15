@@ -446,6 +446,14 @@ impl DirState {
             .map(|c| c.device_key)
     }
 
+    /// Whether the certificate pinned for `device` names `transport`. Presence may vouch
+    /// for a key (a rotation in flight) but does not prove who holds it (security review
+    /// F-1).
+    fn certifies(&self, device: &DeviceKey, transport: &TransportKey) -> bool {
+        self.by_device(device)
+            .is_some_and(|c| c.cert.transport_key == *transport)
+    }
+
     /// The generation of the newest certificate pinned for `device`.
     pub(crate) fn highest_generation(&self, device: &DeviceKey) -> Option<u32> {
         self.by_device(device).map(|c| c.cert.generation)
@@ -584,6 +592,10 @@ impl ContactPolicy for ServerDirectory {
 
     fn highest_generation(&self, device: &DeviceKey) -> Option<u32> {
         lock(&self.0.dir).highest_generation(device)
+    }
+
+    fn certifies(&self, device: &DeviceKey, transport: &TransportKey) -> bool {
+        lock(&self.0.dir).certifies(device, transport)
     }
 
     fn cert_verified(&self, cert: &DeviceCert) {
@@ -748,6 +760,9 @@ mod tests {
             Some(rotated)
         );
         assert_eq!(st.pinned_device(&rotated), Some(bob.device_key()));
+        // Vouched for, not certified: a refusal from it does not end transfers (F-1).
+        assert!(!st.certifies(&bob.device_key(), &rotated));
+        assert!(st.certifies(&bob.device_key(), &c.transport_key));
         // A stranger's presence never makes it a contact.
         let stranger = DeviceKey([4; 65]);
         st.set_presence(

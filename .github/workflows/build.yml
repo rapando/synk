@@ -18,8 +18,13 @@ on:
         description: "Git ref to build (a release tag); empty = the triggering commit"
         type: string
         default: ""
+      sign:
+        description: "Sign the APK with the release key (release builds only)"
+        type: boolean
+        default: false
     # Release signing for the APK (docs/RELEASING.md "Android signing"). All
     # optional: without them the APK is debug-signed and the build log says so.
+    # Read only when `sign` is true (security review F-2).
     secrets:
       ANDROID_KEYSTORE_BASE64:
         required: false
@@ -133,14 +138,20 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # Two jobs with the same steps (the YAML anchor below): `android` for dev and manual
+  # builds, which never touch the signing secrets and are debug-signed, and
+  # `android-release` for release builds (`sign`), which runs in the `release`
+  # environment so its secrets can be limited to it (security review F-2,
+  # docs/RELEASING.md "Android signing").
   android:
     name: Android APK
     needs: meta
+    if: ${{ !inputs.sign }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       APK: Synk-${{ needs.meta.outputs.label }}-android.apk
-    steps:
+    steps: &android-steps
       # Rust for three ABIs plus Gradle needs more disk than the runner has free.
       - name: Free disk space
         run: |
@@ -160,13 +171,15 @@ jobs:
       # rustup reads rust-toolchain.toml; add the Android targets explicitly too.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      # Third-party actions in the job that may hold the signing key are pinned by
+      # commit (security review F-2); their post steps run at the end of the job.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install Android NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${ANDROID_NDK_VERSION}" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -174,12 +187,13 @@ jobs:
       - name: Fetch Dart packages
         working-directory: app
         run: flutter pub get
-      # With the four ANDROID_* secrets the APK is signed with the owner's
-      # release key (key.properties, read by build.gradle.kts); without them it
-      # is debug-signed with a warning. The keystore is written to the runner's
-      # temp dir and never uploaded. google-services.json is optional and
-      # absent in CI.
+      # Release builds only: with the four ANDROID_* secrets the APK is signed with
+      # the owner's release key (key.properties, read by build.gradle.kts); without
+      # them it is debug-signed with a warning. The keystore is written to the
+      # runner's temp dir, never uploaded, and deleted right after the build.
+      # google-services.json is optional and absent in CI.
       - name: Release signing key
+        if: ${{ inputs.sign }}
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -201,12 +215,20 @@ jobs:
           } > app/android/key.properties
           chmod 600 app/android/key.properties
           echo "APK will be signed with the release key."
+      - name: No release key for this build
+        if: ${{ !inputs.sign }}
+        run: echo "::notice::Dev or manual build; the APK is DEBUG-SIGNED (only release builds get the release key)."
       - name: flutter build apk
         working-directory: app
         run: >-
           flutter build apk --release
           --build-name=${{ needs.meta.outputs.build_name }}
           --build-number=${{ needs.meta.outputs.build_number }}
+      # Security review F-2: the key files exist only for the Gradle build, even if
+      # it failed or the run was cancelled.
+      - name: Delete the release key files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/synk-release.jks" app/android/key.properties
       - name: Name the APK
         run: cp app/build/app/outputs/flutter-apk/app-release.apk "$APK"
       - uses: actions/upload-artifact@v4
@@ -215,3 +237,16 @@ jobs:
           path: ${{ env.APK }}
           retention-days: 14
           if-no-files-found: error
+
+  android-release:
+    name: Android APK (release)
+    needs: meta
+    if: ${{ inputs.sign }}
+    # The owner keeps the signing secrets in this environment, limited to `main` and
+    # `v*` tags with a required reviewer (docs/RELEASING.md "Android signing").
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APK: Synk-${{ needs.meta.outputs.label }}-android.apk
+    steps: *android-steps

@@ -293,6 +293,8 @@ pub(crate) struct TestHooks {
     /// Once: the accepting side waits this long before it answers a `Hello` (a stalled
     /// process).
     pub hello_stall: Mutex<Option<Duration>>,
+    /// Dials started (each address a dial tries counts once).
+    pub dials: std::sync::atomic::AtomicU64,
 }
 
 #[cfg(test)]
@@ -315,6 +317,7 @@ impl Default for TestHooks {
             plans: Mutex::new(Vec::new()),
             hello_timeout: Mutex::new(None),
             hello_stall: Mutex::new(None),
+            dials: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -389,6 +392,9 @@ pub(crate) struct Inner {
     /// The id of the last session registered with each peer (`Hello.session`): named
     /// as given up in the next dial to that peer (`Hello.replaces`, PROTOCOL §4.1).
     last_sessions: Mutex<HashMap<DeviceKey, u64>>,
+    /// Per peer, an address that refused a dial without proving to be that peer
+    /// (security review F-1): not dialled again until the address book reports another.
+    distrusted: Mutex<HashMap<DeviceKey, synk_proto::api::PeerAddr>>,
     /// Peers with a running reconnect loop.
     reconnecting: Mutex<HashSet<DeviceKey>>,
     /// Wakes reconnect loops early ([`Engine::retry_now`]).
@@ -625,6 +631,7 @@ impl Engine {
             tombstones: Mutex::new(HashMap::new()),
             generations: Mutex::new(HashMap::new()),
             last_sessions: Mutex::new(HashMap::new()),
+            distrusted: Mutex::new(HashMap::new()),
             reconnecting: Mutex::new(HashSet::new()),
             nudge: Notify::new(),
             peer_nudges: Mutex::new(HashMap::new()),

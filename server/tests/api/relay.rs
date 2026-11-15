@@ -147,14 +147,9 @@ async fn audit_closes_connections_whose_key_is_no_longer_current() {
     // A rotation stored without the route's revocation, as when a connect with the old
     // key races the rotation: the audit catches it.
     a.dev.new_transport_key();
-    let outcome = devices::rotate(
-        &srv.state.db,
-        id,
-        &a.dev.cert(2),
-        &synk_server::auth::token_hash(a.s()),
-    )
-    .await
-    .expect("rotate");
+    let outcome = devices::rotate(&srv.state.db, id, &a.dev.cert(2))
+        .await
+        .expect("rotate");
     assert!(matches!(outcome, RotateOutcome::Done { .. }), "{outcome:?}");
     assert_eq!(srv.state.relay.connections_of(id), 1);
     assert_eq!(relay::audit_once(&srv.state).await, 1);

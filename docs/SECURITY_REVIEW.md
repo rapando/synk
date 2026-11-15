@@ -236,3 +236,192 @@ CONFIRMED means the code path was traced (or reproduced). SUSPECTED means it dep
 8. **L3** — bounded per-session control queue.
 9. **L4** — refuse `http://` server URLs in release builds.
 10. **I1–I5, I8–I10** — zeroize secrets, redact `PushTokenRequest`, make the CLI state directory 0700, add a pin-file loss event, filter invisible characters, check quarantine on a real build.
+
+## Follow-up review (2026-11-15)
+
+**Scope:** `git diff 43f284d..e4ada4b`. The branch is `fix/engine-races` (= `main` + PR #4), with commits cda01f6, 99adac0, 08b65c7, and e4ada4b. It covers:
+- the fixes for M1, M2, and L1–L7;
+- the `allow_plain_http` / `--allow-plain-http` opt-in;
+- the engine connection changes of PR #4;
+- the CI and release workflows.
+
+Push (FCM sender, `push_tokens`, `SynkMessagingService`, headless start) has not changed since 43f284d; it was re-read on request. This review is read-only: no source file was changed. CONFIRMED and SUSPECTED mean the same as above.
+
+**Counts: critical 0 · high 0 · medium 0 · low 3 · info 5.**
+
+**Checks run:**
+- `cargo test -p synk-proto --all-features`: 53 passed.
+- `cargo test -p synk-core --lib`, filtered to the fix and race tests: 16 passed:
+  - `receipts_are_signed_…`, `delivery_without_the_receivers_receipt_is_not_believed`;
+  - `whitespace_between_leading_dots_…`, `hello_floor_includes_…`, `presence_never_vouches_…`;
+  - `control_flood_…`, `plain_http_…` (2), `open_refuses_plain_http_…`, `a_contacts_rotation_closes_…`;
+  - `a_hello_that_times_out_is_retried_not_failed`, `store_trouble_while_accepting_…`, `simultaneous_dials_…`, `peer_generation_written_by_several_threads_at_once`;
+  - `a_newer_address_replaces_a_dial_in_progress`, `hold_attached_while_the_pull_sets_up_is_fetched`.
+- `cargo test -p synk_ffi --lib -- plain_http`: 1 passed. `cargo test -p synk-cli -- allow_plain_http`: 1 passed.
+- `cargo audit` (0.23.0, 1509 advisories, 566 crates): the same as I7. RUSTSEC-2026-0459 (`libsqlite3-sys`) and RUSTSEC-2023-0071 (`rsa`) are still in the lock file only (`cargo tree -i … --target all -e all` prints nothing), and `paste` is unmaintained. `Cargo.lock`, every `Cargo.toml`, `app/pubspec.yaml`, and `app/pubspec.lock` are unchanged in the range, so there is no new dependency.
+- `flutter pub outdated --json`: no package is affected by an advisory, discontinued, or retracted.
+- Not run: the server and held Docker suites, app builds, and anything on a device.
+
+### Low
+
+#### F-1 — a lying server can end every transfer with a contact as Failed (CONFIRMED by code trace; older than this range, and the new redial reaches it too)
+- **Component:** engine, dial and reconnect.
+- **Where:**
+  - `crates/synk-core/src/link/directory.rs:432-446`: presence vouches for a transport key that no certificate names yet.
+  - `crates/synk-core/src/engine/session.rs:173-228`: `dial`, including the redial to `addresses.lookup` at `:201`.
+  - `session.rs:430-434`: `expected != pinned` → `Refused(BadCertificate)`.
+  - `session.rs:484-486`: a failed `Hello` certificate check → `Refused(BadCertificate)`.
+  - `session.rs:336-347`: `reconnect` treats the error as terminal, sends `DialFailed`, and drops the peer's tombstones.
+  - `send.rs:1567-1570` and `receive.rs:913-916`: `DialFailed` → `Failed`, and the transfer is forgotten.
+- **Scenario:**
+  1. The server reports contact B online with a transport key it controls, or with another contact's key.
+  2. Presence may vouch for a key that no certificate names yet (a rotation in flight), so A dials that key.
+  3. The endpoint answers any `Hello` (the certificate check fails), or closes with code 1 or 3, or turns out to be another contact (`unexpected device`).
+  4. Each of these maps to a Block code, and `reconnect` treats it as terminal. As a result:
+     - every send to B ends `Failed(bad_certificate)` and is forgotten;
+     - every receive from B ends Failed, and its partial data is deleted;
+     - A's unacknowledged cancellations for B are dropped. A later re-offer of a transfer that A's user cancelled is then treated as new and may be accepted (SUSPECTED; depends on the accept policy).
+- **Why it matters:** pinning holds, since nothing is accepted from the impostor. But the server decides how transfers end. This is the same class of problem as the `Hello` timeout fixed in 08b65c7.
+- **Fix:** treat a refusal on a dialled connection as terminal only when the endpoint is authenticated as the peer: its transport key is the one the pinned certificate certifies, or its `Hello` verified. The following are a lost connection instead (`Unreachable`, with backoff), and the tombstones are kept:
+  - a key that only presence vouches for;
+  - `unexpected device`;
+  - a failed `Hello` check;
+  - an `Error` or close code that arrives before the peer's `Hello` verified.
+
+#### F-2 — the Android release key is exposed to more code and branches than needed (CONFIRMED in config)
+- **Component:** CI (`build.yml`, `release.yml`) and the L7 setup.
+- **Where:**
+  - `.github/workflows/build.yml:182-202`: the keystore and `key.properties` are written.
+  - `build.yml:204-209`: the build that runs with them present.
+  - `build.yml:163,169`: the post steps of `Swatinem/rust-cache@v2` and `subosito/flutter-action@v2`, which also run while the files exist.
+  - `release.yml:93-102`: dev builds get the secrets too.
+  - `docs/RELEASING.md` "Android signing": the four values are repository secrets.
+- **Scenario:**
+  - Repository secrets reach any workflow run on any branch by anyone with write access. Examples: a manual `build.yml` dispatch on a branch, or a changed workflow on a pushed branch.
+  - Every push to `main` produces a dev APK signed with the production key, kept 14 days as an artifact.
+  - The keystore (`$RUNNER_TEMP/synk-release.jks`) and `app/android/key.properties` (passwords in clear, mode 0600) stay on disk for the rest of the job. During that time, the following code runs:
+    - Gradle plugins;
+    - Cargo build scripts;
+    - the post steps of two third-party actions pinned by mutable tags.
+
+    No step deletes the files.
+- **Why it matters:** an APK signed with this key installs as an update over Synk. It inherits the app's data and its Keystore keys, so it can take over the identity. With no recovery, the key cannot be replaced without every tester reinstalling. The secrets are not echoed and are not reachable from fork PRs; the risk is supply chain or write access.
+- **Fix:**
+  - Put the secrets in a GitHub Environment (e.g. `release`) that is limited to `main` and `v*` tags and needs a reviewer.
+  - Sign in a separate small job: build unsigned, upload, then run `apksigner`. At minimum, delete the keystore and `key.properties` in an `if: always()` step right after `flutter build apk`.
+  - Pin third-party actions by commit SHA.
+  - Consider debug-signing dev builds, or signing them with a separate key.
+
+#### F-3 — L5 residual: the session that made the rotation stays valid on the server (CONFIRMED in code)
+- **Component:** server, rotation.
+- **Where:**
+  - `server/src/db/devices.rs:179-217`: `token_hash <> $2` keeps the caller's session.
+  - `server/src/routes/certs.rs:79-83`: event connections close only when another session was deleted.
+  - `crates/synk-core/src/link/mod.rs:1026`: the client discards that session after rotating.
+- **Scenario:** the key store also holds the current session token (`keystore.rs` `SESSION_ITEM`). If a theft of the key store included it, and the victim rotates through that same session, the attacker keeps it for up to 12 h. During that time it can:
+  - list and download holds (and open them with the stolen hold secret until the senders re-seal);
+  - cancel holds;
+  - read contacts and presence.
+
+  If no other session existed, its event stream also stays open. The client no longer needs this session once it has rotated.
+- **Fix:** delete the calling session in the same transaction (the client logs in again anyway), and always close the device's event connections after a rotation.
+
+### Info
+
+- **F-4 — the in-memory generation floor can go down.**
+  - `session.rs:496` replaces the entry with `insert`, while `FileStore::save_peer_generation` now keeps the maximum.
+  - Two connections established at once with different generations (an old stolen key racing the real one) can leave the cache below the store until the next restart.
+  - `ContactPolicy::highest_generation` covers this with `ServerDirectory`; card mode has no such policy.
+  - Fix: `entry(pinned).and_modify(|g| *g = (*g).max(generation)).or_insert(generation)`.
+- **F-5 — three workflows have no `permissions:` block:** `ci.yml`, `update-goldens.yml` (new), and `net-smoke.yml`. Their `GITHUB_TOKEN` gets the repository default, which is write if the repository is set that way. They use no secrets and no `pull_request_target`, and fork PRs get a read-only token anyway. Fix: add `permissions: contents: read`.
+- **F-6 — presence steers outbound connections (SUSPECTED impact).**
+  - What a contact controls: up to 32 direct addresses (any IP, including loopback and the LAN) and any `http(s)` relay URL (`server/src/routes/presence.rs:80-105`).
+  - Peers that want a session dial them. Since 99adac0, a dial in progress switches to each new address at once: at most about 1 per second at the 60/min presence limit.
+  - A plain `http://` relay URL from presence is not covered by L4's `check_url`, which checks configured URLs only.
+  - Possible effects: QUIC Initials sent to LAN or third-party addresses the contact chose, and relay connections to a host the contact chose.
+  - Fix: the server refuses loopback, unspecified, and multicast addresses and non-https relay URLs. The client uses only its configured relay for presence relay URLs, or runs them through `check_url`.
+- **F-7 — a receipt signed before the receiver rotated is refused** once the sender knows the newer generation (`send.rs:1292` `receipt_verifies`; the floor is the larger of the pinned certificate's generation and `peers/`). The file stays `unconfirmed` and completes on the receiver's direct `Delivered`: its ended log answers a re-offer with `Delivered`. This is safe; it is noted because completion can be delayed.
+- **F-8 — the macOS fallback key is looked up by its tag only.**
+  - `KeychainKey.load` (`SynkPlatformKeysPlugin.swift:559`) matches on the application tag only, and the device-key record stores no public key.
+  - In the login Keychain, a process running as the same user can add an item with that tag. It can also delete the key, since deletion needs no authorisation.
+  - Signatures from a foreign key fail at the server, so the effect is denial of service, which deletion already allows.
+  - Optional fix: store the public key (or `kSecAttrApplicationLabel`) in the record and match on it.
+
+### Status of the follow-up findings (2026-11-15, branch `fix/security-followups`)
+
+| ID | Status | What changed |
+|---|---|---|
+| F-1 | **Fixed** | `engine/session.rs` `screen_refusal`: a refusal on a dialled connection (close code 1 or 3, an `Error` before `Hello`, a failed `Hello` check, `unexpected device`, no common version, a malformed first frame) stays terminal only if the endpoint's transport key is the one the pinned certificate certifies (new `ContactPolicy::certifies`; `ServerDirectory` answers from the pinned certificate only, never from presence). Otherwise it is a lost connection: transfers Paused, tombstones kept, retries with backoff, and that address is not dialled again until the address book reports another one (`Inner::distrusted`). PROTOCOL §4.2. Test: `engine::tests::a_lying_presence_address_never_fails_or_forgets_a_send` (another contact's endpoint, an endpoint that answers `Hello` with its own certificate, and one that closes with "not a contact": the send and a cancellation survive each, the refused address is not redialled, and the send is Delivered byte-identical once the real address appears; it fails without the fix). |
+| F-2 | **Fixed in config; owner action open** | Dev builds and manual `build.yml` runs get no signing secrets and are debug-signed. Release builds (`sign: true`) run in the `android-release` job with `environment: release`. The keystore and `key.properties` are deleted in an `if: always()` step right after `flutter build apk`. The Android jobs pin `Swatinem/rust-cache` (v2.9.3) and `subosito/flutter-action` (v2.23.0) by commit SHA. Owner: move the secrets into the `release` environment and protect it (`docs/RELEASING.md` "Android signing"); GitHub creates it unprotected on first use. Signing in a separate `apksigner` job was not done. Not yet run on GitHub. |
+| F-3 | **Fixed** | `devices::rotate` deletes every session of the device in the rotation's transaction, and `POST /v1/certs` always closes the device's event connections with `SESSION_ENDED`. The client already dropped its session. PROTOCOL §3.3. Tests: `api::certs::rotation_revokes_every_session_of_the_device`, `rotation_closes_the_rotating_sessions_event_stream` (and the other rotation tests adjusted); compiled, Docker suite not run. |
+| F-4 | **Fixed** | `session::note_generation` keeps the maximum. Test: `engine::tests::the_cached_generation_floor_never_goes_down`. |
+| F-5 | **Fixed** | `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, and `net-smoke.yml`. |
+| F-6 | **Accepted for v0.2** | Only a connected contact can publish presence, and the effect is QUIC Initials (unanswered unless an iroh endpoint with that key listens there) and relay connections to a host the contact chose, at most about once per second. Peer traffic stays authenticated by the pinned certificate, and F-1 now keeps a lying address from ending transfers. Filtering needs care: LAN and private addresses are legitimate direct addresses, loopback is used by tests, and the relay URL check would have to match the client's own configured relay. Revisit with the presence work after v0.2. |
+| F-7 | **Accepted** | Safe as is: the file stays `unconfirmed` and completes on the receiver's direct `Delivered`. |
+| F-8 | **Accepted for v0.2** | Only reachable by a process running as the same user, and the effect is denial of service, which deleting the key already allows. Matching on the public key changes the Swift key plugin and needs testing on a real Mac (entitled and ad-hoc paths), which is not possible here. |
+
+### First-review fixes verified
+
+| ID | Verdict | Evidence |
+|---|---|---|
+| M1 | **Closed** | Signing bytes: its own domain tag `synk/hold/v1/receipt\0` and a fixed layout `hold_id ‖ transfer_id ‖ file_index u32 BE ‖ root` (`synk-proto/src/hold.rs:144`). `verify_hold_receipt` (`verify.rs:142`) checks, in order: the size bound; the version; the certificate's device key equals the pinned key, and the certificate's self-signature verifies; the generation is at least the larger of the pinned certificate's and `peers/`'s (`send.rs:1292`); the Ed25519 signature under the certificate's transport key. Every held-route Delivered goes through `on_hold_ended` → `receipt_verifies`: the event, the sync list, the status poll, and the upload worker. The receiver signs only files with `saved` set (`receive.rs:1147-1170`), or transfers that ended with every file saved (`hold.rs:661-680`). The server cannot forge a receipt (it needs the receiver's transport key) or move one (hold, transfer, file, and root are bound). Server: the receipt is required, 1–4096 bytes (route check and DB `CHECK`), stored only on `ready → delivered`, the first one kept, and returned only in the `delivered` state. Without a valid receipt the file becomes `unconfirmed` and is never held again; the send is kept and completes only on the peer's `Delivered`. Docker server tests not run. |
+| M2 | **Closed in code** (not run on a Mac) | `SecKeyCreateRandomKey` with `kSecAttrIsExtractable = false` at top level and in the private attributes. Entitled builds: data-protection Keychain with `.userPresence`. Ad-hoc builds: login Keychain, with the residual documented in SPEC §11. Old raw-key records (kind 2) read as invalidated, and `delete()` covers both Keychains. See F-8. |
+| L1 | **Closed** | `names.rs:76-77` trims dots and whitespace together at both ends; the test passes. A zero-width character before a dot is still possible (I5), but the name is then not hidden. |
+| L2 | **Closed** | `session.rs:470-484`: the floor is the larger of the stored generation and `highest_generation`. Presence never vouches for the 8 retired keys. Tests pass. See F-4. |
+| L3 | **Closed** | `mpsc::channel(16_384)`; `try_send` on a full queue closes with code 0. Replies are small (`ResumeAck`, `Error`, `CancelAck`), so memory is bounded. The test passes alone; `pending.md` records 2 failures in 6 under load, a flaky test rather than a broken bound. |
+| L4 | **Closed** (including the opt-in) | `check_url` (`client.rs:262-345`): `https://` always; plain `http://` only for loopback in release builds (`cfg!(debug_assertions)`; `[profile.release]` turns no debug assertions on, and there is no `cargokit.yaml` or `.cargo/config`). Enforced in `ServerClient::with_plain_http`, `ServerLink::open` (server and relay), and the FFI `init` (`synk-ffi/src/app/mod.rs:169-176,218`). `allow_plain_http` defaults to `false` and is set only in `synk-cli/src/server_cmds.rs:133,152`. `SynkConfig` has no such field, `open_link` never sets it, and FFI `init` uses the plain `check_url` before any link exists, so the app cannot opt in and release builds still refuse. Residual: presence relay URLs are not checked (F-6). |
+| L5 | **Closed for other sessions**; residual F-3 | The rotation's transaction deletes the device's other sessions, and the server closes its event connections. The client drops its own session. A contact's rotation closes a live peer session on the old key (`control.rs:94`, `link/tasks.rs:275-278`). Docker test not run. |
+| L6 | **Closed** | `allowBackup="false"` plus `dataExtractionRules` that exclude every domain from both cloud backup and device transfer. The merged manifest was not rebuilt here. |
+| L7 | **Closed in code**; see F-2 | Release builds are signed from `key.properties` (git-ignored), with a labelled debug fallback. The keystore and `key.properties` are written with mode 0600 to `$RUNNER_TEMP` and the workspace, and are never uploaded (the artifacts are the APK and zip only). The secrets reach one step through `env` and are not echoed; no workflow that a PR can trigger sees them. |
+
+### Areas examined with no further findings
+
+- **Redial** (`session.rs:173-228`):
+  - It listens before the lookup and re-arms its wait.
+  - It switches only to a changed address and hands a consumed wake-up back.
+  - It cannot busy-loop.
+  - The new address goes through the same QUIC hook and `Hello` checks, so pinning is not bypassed. F-1 and F-6 describe what a server or contact can still cause.
+- **`Hello` timeout** (`session.rs:522`): a timeout now closes with code 0. A stalling peer gets ordinary retries with backoff, and real refusals still close with code 3.
+- **`Error` instead of `Decline` before Accept, and the sender's re-offer:**
+  - Code: `receive.rs:722`; `send.rs:1207-1230`.
+  - Backoff: 1 s doubling to 30 s, reset on each new session, and cleared on Accept, Defer, Resume, or session loss. Only Pause-disposition codes take this path.
+  - A malicious receiver can only keep its own send Paused, which `Defer` already allowed.
+  - A malicious sender gains nothing it could not get by sending Offers itself.
+- **Peer generation write** (`store/file.rs:617`): serialised and monotonic. See F-4 for the in-memory copy.
+- **`Task::set_up`** (`receive.rs:1553`):
+  - Every message taken from the queue is handled to the end.
+  - The setup and the handler share state only through `Arc<Shared>` locks.
+  - The finisher still re-hashes the whole file before the final move, so the new order cannot save unverified bytes.
+- **Push** (unchanged since 43f284d; re-read):
+  - The payload is `{"t":"hold"}` only, high priority, with no notification block.
+  - Tokens are stored because sending needs them, hashed for uniqueness, and never logged (`PushTokenRow`'s `Debug` redacts the token). `UNREGISTERED` deletes the token.
+  - At most one wake per 30 s per device.
+  - The FCM JWT is RS256 signed with `ring`, `token_uri` must be `https://`, and FCM errors are logged by fixed code only.
+  - A contact can wake a peer at most once per 30 s by completing tiny holds (battery cost within the existing rule).
+- **`SynkMessagingService`:** `exported="false"`; it acts only on `t == hold` and never logs the token.
+- **Headless start** (`headless.dart`, `SynkPlatform.onHoldPush`): starts the engine without the app lock, as SPEC intends (transfers run while locked). No new permissions.
+- **Workflows:**
+  - No `pull_request_target` anywhere.
+  - The only `github.event` value (the PR title, `commitlint.yml:50`) goes through `env`.
+  - `${{ }}` inside `run:` appears only for the regex-checked `build_name` and `run_number`.
+  - release-please's write permissions are scoped to its job.
+  - Artifacts carry only the zip, the APK, goldens, and test results.
+- **`scripts/git-hooks/commit-msg`:** a regex match on the message file. The heredoc expands the subject without evaluating it, so there is no injection.
+- **`release-please-config.json`:** release type `simple`, extra files `Cargo.toml`, `Cargo.lock`, and `app/pubspec.yaml`; no scripts.
+
+### Not examined
+
+- Server and held Docker suites (`api::holds`, `api::certs::rotation_revokes_the_devices_other_sessions`, `synk-link-tests`).
+- On real systems: the macOS fallback key (entitled and ad-hoc), the merged Android release manifest, and a signed release APK.
+- iroh internals:
+  - whether a dropped dial leaves per-remote state behind;
+  - how foreign relay URLs in an `EndpointAddr` are used (F-6);
+  - whether QUIC close frames sent before the handshake completes can be spoofed into a Block code.
+- macOS distribution: the zip is ad-hoc signed and not notarized, so the download has no publisher identity. This is outside this range.
+
+### Prioritised fix list (follow-up)
+
+1. **F-2** — protected environment for the signing secrets, signing in a separate job, deleting the key files, actions pinned by SHA.
+2. **F-1** — dial-side refusals terminal only from an endpoint authenticated by the pinned certificate; keep tombstones otherwise.
+3. **F-3** — revoke the rotating session too.
+4. **F-4, F-5, F-6, F-8** — monotonic in-memory floor, `permissions: contents: read`, presence address and relay filtering, public key in the key record.

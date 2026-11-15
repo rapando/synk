@@ -114,6 +114,19 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 | L6 | Android Auto Backup excludes engine data and keys | done (code complete) |
 | L7 | Release APK signed with an owner keystore when `key.properties` exists (debug key only as a labelled fallback) | done (code complete) |
 
+**Follow-up review (2026-11-15, `docs/SECURITY_REVIEW.md` "Follow-up review"):** all of M1, M2, and L1–L7 verified closed in code (M2 and the Docker server tests not run). L4's `--allow-plain-http` cannot be set by the app or the FFI, and release builds still refuse plain http. New findings: 0 critical, 0 high, 0 medium, 3 low, 5 info. Fixed on branch `fix/security-followups` (2026-11-15):
+
+| Item | Fix | Status |
+|---|---|---|
+| F-1 (low) | A dial refused by an endpoint that is not authenticated by the pinned certificate (a key only presence vouches for, `unexpected device`, a failed `Hello`, a close code or `Error` before `Hello` verified) pauses and retries instead of failing every transfer with the contact and dropping its tombstones; that address is not dialled again until the directory reports another (`session::screen_refusal`, `ContactPolicy::certifies`) | done; test `engine::tests::a_lying_presence_address_never_fails_or_forgets_a_send` |
+| F-2 (low) | Dev and manual builds get no signing secrets (debug-signed); release builds sign in `android-release` (`environment: release`); key files deleted in an `if: always()` step after `flutter build apk`; `Swatinem/rust-cache` and `subosito/flutter-action` pinned by SHA in the Android jobs | done in CI config; **owner:** move the four secrets into a protected `release` environment (`docs/RELEASING.md` "Android signing"; the first release run creates it unprotected). Not run on GitHub yet |
+| F-3 (low) | Rotation revokes every session of the device, the caller's included, and always closes its event connections | done; `server/tests/api/certs.rs` updated (compiles; Docker suite not run: under 12 GiB free) |
+| F-4 (info) | Monotonic in-memory generation floor (`session::note_generation`) | done; test `engine::tests::the_cached_generation_floor_never_goes_down` |
+| F-5 (info) | `permissions: contents: read` in `ci.yml`, `update-goldens.yml`, `net-smoke.yml` | done |
+| F-6 (info) | Presence address and relay URL filtering | accepted for v0.2 (see the review) |
+| F-7 (info) | Old-generation receipt refused | accepted (no change needed) |
+| F-8 (info) | macOS fallback key matched by tag only | accepted for v0.2 (see the review) |
+
 ## CI fixes (2026-11-14, first GitHub Actions runs)
 
 - **Flutter goldens:** made on the Mac; Linux rasterises text differently (0–6 % pixel diffs). Golden test files carry `@Tags(['golden'])` (`app/dart_test.yaml`). The ubuntu job runs `flutter test --exclude-tags golden`; the `goldens` job (macos-26) runs `flutter test --tags golden`, exact. Not yet seen on CI: if the runner's macOS (26) renders text differently from the developer Mac (27), set `SYNK_GOLDEN_TOLERANCE_PERCENT` in that job (`app/test/flutter_test_config.dart`, off by default; each golden passing only within it is printed) from the uploaded failure images, keeping it small (a changed avatar letter is 0.01 % of that golden). Locally: `flutter test` runs both, exact.

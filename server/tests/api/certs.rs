@@ -26,17 +26,22 @@ async fn rotation_replaces_the_login_key() {
     assert_eq!(login.cert.generation, 2);
     assert_eq!(login.cert.transport_key, dev.transport_key());
 
-    // Sessions are per device, so the session from before the rotation still works.
+    // Security review F-3: the session that made the rotation ended with it; the new
+    // key's session works.
     srv.post::<()>(paths::CERT_CHALLENGE, None, Some(&s.session))
+        .await
+        .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+    srv.post::<()>(paths::CERT_CHALLENGE, None, Some(&login.session))
         .await
         .ok::<ChallengeResponse>();
 }
 
-/// Security review L5: a rotation ends every other session of the device (one an
-/// attacker opened with a stolen key store, here a second login), and their event
-/// connections; the session that proved the rotation stays.
+/// Security review L5 and F-3: a rotation ends every session of the device (one an
+/// attacker opened with a stolen key store, here a second login, and the session that
+/// proved the rotation, whose token the key store holds too) and their event
+/// connections.
 #[tokio::test]
-async fn rotation_revokes_the_devices_other_sessions() {
+async fn rotation_revokes_every_session_of_the_device() {
     use synk_proto::api::{ContactList, event_close};
 
     use crate::live::EventClient;
@@ -46,6 +51,7 @@ async fn rotation_revokes_the_devices_other_sessions() {
     let s = dev.register_ok(&srv, "revoker").await;
     let stolen: SessionResponse = dev.duplicate().login(&srv).await.ok();
     let (mut stolen_events, _) = EventClient::connect_ok(&srv, &stolen.session).await;
+    let (mut own_events, _) = EventClient::connect_ok(&srv, &s.session).await;
     srv.get(paths::CONTACTS, &stolen.session)
         .await
         .ok::<ContactList>();
@@ -54,25 +60,41 @@ async fn rotation_revokes_the_devices_other_sessions() {
     let r = dev.rotate(&srv, &s.session, dev.cert(2)).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
 
-    // The other session is gone, for requests and for its event stream.
-    srv.get(paths::CONTACTS, &stolen.session)
-        .await
-        .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+    // Both sessions are gone, for requests and for their event streams.
+    for session in [&stolen.session, &s.session] {
+        srv.get(paths::CONTACTS, session)
+            .await
+            .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+        assert!(EventClient::connect(&srv, Some(session)).await.is_err());
+    }
     assert_eq!(
         stolen_events.closed().await,
         Some(event_close::SESSION_ENDED)
     );
-    assert!(
-        EventClient::connect(&srv, Some(&stolen.session))
-            .await
-            .is_err()
-    );
-    // The caller's session goes on; the new key logs in.
-    srv.get(paths::CONTACTS, &s.session)
-        .await
-        .ok::<ContactList>();
+    assert_eq!(own_events.closed().await, Some(event_close::SESSION_ENDED));
+    // The new key logs in.
     let login: SessionResponse = dev.login(&srv).await.ok();
     assert_eq!(login.cert.generation, 2);
+    srv.get(paths::CONTACTS, &login.session)
+        .await
+        .ok::<ContactList>();
+}
+
+/// F-3: with no other session, the rotating session's own event connection still ends.
+#[tokio::test]
+async fn rotation_closes_the_rotating_sessions_event_stream() {
+    use synk_proto::api::event_close;
+
+    use crate::live::EventClient;
+
+    let srv = server!();
+    let mut dev = TestDevice::new();
+    let s = dev.register_ok(&srv, "loner").await;
+    let (mut events, _) = EventClient::connect_ok(&srv, &s.session).await;
+    dev.new_transport_key();
+    let r = dev.rotate(&srv, &s.session, dev.cert(2)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    assert_eq!(events.closed().await, Some(event_close::SESSION_ENDED));
 }
 
 #[tokio::test]
@@ -88,8 +110,10 @@ async fn rotation_needs_generation_plus_one() {
     }
     let r = dev.rotate(&srv, &s.session, dev.cert(2)).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
-    // Replaying generation 2 is now stale.
-    dev.rotate(&srv, &s.session, dev.cert(2))
+    // Replaying generation 2 is now stale (from a new session: the rotation ended the
+    // one that made it).
+    let login: SessionResponse = dev.login(&srv).await.ok();
+    dev.rotate(&srv, &login.session, dev.cert(2))
         .await
         .assert_err(StatusCode::CONFLICT, ApiErrorCode::Conflict);
 }
