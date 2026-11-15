@@ -40,6 +40,7 @@ fn shell(body: &str) -> String {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
          <title>Synk admin</title>\n<link rel=\"stylesheet\" href=\"/admin/admin.css\">\n\
+         <link rel=\"icon\" href=\"/admin/favicon.svg\" type=\"image/svg+xml\">\n\
          </head>\n<body>\n<main>\n{body}</main>\n</body>\n</html>\n"
     )
 }
@@ -77,7 +78,8 @@ pub(super) fn dashboard(
     let mut b = String::new();
     let _ = write!(
         b,
-        "<header>\n<h1>Synk admin</h1>\n\
+        "<header>\n<h1><img src=\"/admin/favicon.svg\" width=\"24\" height=\"24\" alt=\"\">\
+         Synk admin</h1>\n\
          <form method=\"post\" action=\"/admin/logout\">\
          <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
          <button type=\"submit\" class=\"quiet\">Log out</button></form>\n</header>\n"
@@ -266,6 +268,7 @@ mod tests {
             assert!(!p.contains("<script"));
             assert!(!p.contains("style="));
             assert!(!p.contains("http://") && !p.contains("https://"));
+            assert!(p.contains("<link rel=\"icon\" href=\"/admin/favicon.svg\""));
         }
     }
 }

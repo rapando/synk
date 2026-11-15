@@ -200,7 +200,7 @@ fn urlencode(s: &str) -> String {
 async fn dashboard_is_absent_without_a_password() {
     let srv = server!(|c| c.require_approval = true);
     let mut b = Browser::new(&srv);
-    for path in ["/admin", "/admin/admin.css"] {
+    for path in ["/admin", "/admin/admin.css", "/admin/favicon.svg"] {
         assert_eq!(b.get(path).await.status, StatusCode::NOT_FOUND, "{path}");
     }
     let r = b
@@ -226,6 +226,9 @@ async fn login_checks_the_password_and_is_rate_limited() {
     let css = b.get("/admin/admin.css").await;
     assert_eq!(css.status, StatusCode::OK);
     assert!(css.body.contains("#0b0f17"));
+    let icon = b.get("/admin/favicon.svg").await;
+    assert_eq!(icon.status, StatusCode::OK);
+    assert!(icon.body.starts_with("<svg "));
 
     for _ in 0..4 {
         let r = b.login("wrong password").await;

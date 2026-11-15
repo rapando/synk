@@ -6,8 +6,9 @@
 //!   ([`AdminPassword`]); only the hash stays in memory, and logins are checked with
 //!   Argon2 verify. The username is fixed: `admin`.
 //! - **Pages** are server-rendered HTML with no scripts and no external resources,
-//!   served with a strict CSP (`default-src 'none'; style-src 'self'; form-action
-//!   'self'; frame-ancestors 'none'`) and one stylesheet, `/admin/admin.css`.
+//!   served with a strict CSP (`default-src 'none'; style-src 'self'; img-src 'self';
+//!   form-action 'self'; frame-ancestors 'none'`), one stylesheet, `/admin/admin.css`,
+//!   and one icon, `/admin/favicon.svg`.
 //! - **Sessions**: a random 256-bit token in the `synk_admin` cookie (`HttpOnly; Secure;
 //!   SameSite=Strict; Path=/admin`, 8 hours), stored as SHA-256 only. `Secure` is left
 //!   out only for plain http to a loopback host with no proxy in between (development).
@@ -55,10 +56,13 @@ pub const SESSION_SECS: i64 = 8 * 3600;
 /// Login-form CSRF cookie lifetime.
 const PRE_SECS: i64 = 3600;
 /// The page's Content-Security-Policy.
-pub const CSP: &str =
-    "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'";
+pub const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
+     form-action 'self'; frame-ancestors 'none'";
 
 const STYLESHEET: &str = include_str!("admin.css");
+/// The small Synk icon (assets/brand/synk-icon-small.svg, copied here by
+/// scripts/brand/render-icons.sh): the tab icon and the header mark.
+const FAVICON: &[u8] = include_bytes!("favicon.svg");
 
 /// The dashboard password as kept in memory: its Argon2id hash (PHC string), never the
 /// password. `Debug` shows neither.
@@ -102,6 +106,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin", get(dashboard))
         .route("/admin/", get(dashboard))
         .route("/admin/admin.css", get(stylesheet))
+        .route("/admin/favicon.svg", get(favicon))
         .route("/admin/login", post(login))
         .route("/admin/logout", post(logout))
         .route("/admin/accounts/{id}/{action}", post(account_action))
@@ -127,6 +132,14 @@ async fn stylesheet() -> Response {
             HeaderValue::from_static("text/css; charset=utf-8"),
         )],
         STYLESHEET,
+    )
+        .into_response()
+}
+
+async fn favicon() -> Response {
+    (
+        [(CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"))],
+        FAVICON,
     )
         .into_response()
 }
@@ -540,5 +553,25 @@ mod tests {
         assert!(same(&csrf_for(&t1), &csrf_for(&t1)));
         assert!(!same(&csrf_for(&t1), &csrf_for(&t2)));
         assert!(!same("", "x"));
+    }
+
+    #[tokio::test]
+    async fn favicon_is_the_svg_icon() {
+        let res = favicon().await;
+        assert_eq!(
+            res.headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/svg+xml")
+        );
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body");
+        assert!(body.starts_with(b"<svg "));
+        assert!(!body.windows(7).any(|w| w == b"<script"));
+        assert!(CSP.contains("img-src 'self'"));
+        assert!(
+            CSP.starts_with("default-src 'none'; style-src 'self'; img-src 'self'; form-action")
+        );
     }
 }

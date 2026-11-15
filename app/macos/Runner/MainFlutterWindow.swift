@@ -151,9 +151,12 @@ final class SynkPlatformChannel: NSObject {
     guard statusItem == nil else { return }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     if let button = item.button {
-      let image = NSImage(
-        systemSymbolName: "arrow.up.arrow.down.circle", accessibilityDescription: "Synk")
+      // The Synk mark as an 18 pt template image (assets/brand/synk-mark-mono.svg,
+      // rendered by scripts/brand/render-icons.sh); macOS tints it for the menu bar.
+      let image = NSImage(named: "StatusBarIcon")
+      image?.size = NSSize(width: 18, height: 18)
       image?.isTemplate = true
+      image?.accessibilityDescription = "Synk"
       button.image = image
       button.imagePosition = .imageLeading
     }

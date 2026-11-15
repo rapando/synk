@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon foreground: the Synk mark (assets/brand/synk-mark.svg, same path
+     data) scaled 0.76 into the 66 dp safe zone of the 108 dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.76"
+        android:scaleY="0.76"
+        android:translateX="16"
+        android:translateY="13.72">
+        <path
+            android:fillColor="#1E293B"
+            android:strokeColor="#22D3EE"
+            android:strokeWidth="4"
+            android:strokeLineJoin="round"
+            android:pathData="M30,22 H70 A14,14 0 0 1 84,36 V58 A14,14 0 0 1 70,72 H44 L28,84 L31,72 H30 A14,14 0 0 1 16,58 V36 A14,14 0 0 1 30,22 Z" />
+        <path
+            android:strokeColor="#22D3EE"
+            android:strokeWidth="5.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M33,40 H63 M56,33 L64,40 L56,47" />
+        <path
+            android:strokeColor="#34D399"
+            android:strokeWidth="5.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M67,55 H37 M44,48 L36,55 L44,62" />
+    </group>
+</vector>

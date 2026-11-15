@@ -583,6 +583,7 @@ Instead `https://example.com/` serves a download page with the app files, from
 `/srv/synk-site` on the VM (outside the repository checkout):
 
     /srv/synk-site/index.html  site.css  site.js  fonts/
+    /srv/synk-site/favicon.svg  favicon-32.png  apple-touch-icon.png  logo.svg
     /srv/synk-site/downloads/manifest.json            versions, sizes, SHA-256, dates
     /srv/synk-site/downloads/<version>/Synk-<version>-macos-arm64.zip
     /srv/synk-site/downloads/<version>/Synk-<version>-android.apk
@@ -590,7 +591,9 @@ Instead `https://example.com/` serves a download page with the app files, from
 GitHub Actions fills it on every release (the `site` job in `release.yml`) and when
 the page's sources in `site/` change (`site.yml`); it keeps the newest 5 versions.
 Caddy mounts the directory read-only (`SYNK_SITE_DIR`, default `/srv/synk-site`) and
-serves `/` (5-minute cache), `/site.css`, `/site.js`, `/fonts/*` (long cache), and
+serves `/` (5-minute cache), `/site.css`, `/site.js`, `/fonts/*` (long cache), the
+icons `/favicon.svg`, `/favicon-32.png`, `/apple-touch-icon.png`, `/logo.svg` (one-day
+cache; the copies in `deploy/www/` answer while `/srv/synk-site` is empty), and
 `/downloads/*` (`.apk` as `application/vnd.android.package-archive`, `.zip` as
 `application/zip`, always `Content-Disposition: attachment`, long cache). Like the
 invite page, the apex host writes no access log. Until the first upload, `/` answers

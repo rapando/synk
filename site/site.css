@@ -89,7 +89,16 @@ a {
 /* Header */
 
 .site-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 32px 0 0;
+}
+
+.logo {
+  display: block;
+  width: auto;
+  height: 28px;
 }
 
 .wordmark {

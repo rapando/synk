@@ -5,6 +5,7 @@ Python 3 standard library only. Used by site/deploy.sh (GitHub Actions) and by
 `just site-preview`. Layout on the server (/srv/synk-site):
 
     index.html  site.css  site.js  fonts/
+    favicon.svg  favicon-32.png  apple-touch-icon.png  logo.svg
     downloads/manifest.json
     downloads/<version>/Synk-<version>-macos-arm64.zip
     downloads/<version>/Synk-<version>-android.apk
@@ -13,7 +14,7 @@ Subcommands:
     add       add (or replace) a version in a manifest from its two files, prune to --keep
     drop      remove versions from a manifest
     versions  print the versions a manifest keeps, newest first
-    render    write index.html, site.css, site.js, fonts/ for the newest version
+    render    write index.html, site.css, site.js, fonts/, icons for the newest version
 """
 
 from __future__ import annotations
@@ -48,6 +49,8 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
 
 # Files copied next to index.html. Fonts: only the weights site.css uses.
 STATIC_FILES = ("site.css", "site.js")
+# Rendered from assets/brand/ by scripts/brand/render-icons.sh; copied as they are.
+BRAND_FILES = ("favicon.svg", "favicon-32.png", "apple-touch-icon.png", "logo.svg")
 FONT_FILES = (
     "Inter-Regular.ttf",
     "Inter-SemiBold.ttf",
@@ -367,7 +370,7 @@ def render_page(template: str, manifest: dict, changelog_text: str,
 
 def render_site(manifest: dict, changelog_text: str, out: Path,
                 site_dir: Path = SITE_DIR) -> Path:
-    """Write index.html, site.css, site.js, and fonts/ into `out`."""
+    """Write index.html, site.css, site.js, fonts/, and the icons into `out`."""
     out.mkdir(parents=True, exist_ok=True)
     (out / "fonts").mkdir(exist_ok=True)
     hashes = {}
@@ -376,6 +379,8 @@ def render_site(manifest: dict, changelog_text: str, out: Path,
         hashes[name] = short_hash(site_dir / name)
     for name in FONT_FILES:
         shutil.copyfile(site_dir / "fonts" / name, out / "fonts" / name)
+    for name in BRAND_FILES:
+        shutil.copyfile(site_dir / name, out / name)
     template = (site_dir / "template.html").read_text(encoding="utf-8")
     page = render_page(template, manifest, changelog_text, hashes)
     index = out / "index.html"

@@ -19,6 +19,7 @@
 #   GH_TOKEN, GITHUB_REPOSITORY   for `gh release download`
 #
 # Server layout (/srv/synk-site, the rrsync root): index.html site.css site.js fonts/
+# favicon.svg favicon-32.png apple-touch-icon.png logo.svg
 # downloads/manifest.json downloads/<version>/{Synk-<v>-macos-arm64.zip,Synk-<v>-android.apk}.
 # Order: binaries, then site assets, then manifest, then index.html, then pruning, so
 # the page never links to a file that is not there yet. Keys never reach the log.
@@ -161,7 +162,9 @@ if [ -d "$upload/$version" ]; then
   echo "Uploading $mac and $apk"
   rs "${up[@]}" --delay-updates "$upload/" "$remote:downloads/"
 fi
-rs "${up[@]}" --checksum "$web/site.css" "$web/site.js" "$web/fonts" "$remote:./"
+rs "${up[@]}" --checksum "$web/site.css" "$web/site.js" "$web/fonts" \
+  "$web/favicon.svg" "$web/favicon-32.png" "$web/apple-touch-icon.png" "$web/logo.svg" \
+  "$remote:./"
 rs "${up[@]}" --checksum "$manifest" "$remote:downloads/manifest.json"
 rs "${up[@]}" --checksum "$web/index.html" "$remote:index.html"
 

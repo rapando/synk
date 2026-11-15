@@ -125,7 +125,7 @@ class TransferService : Service() {
             )
             val progress = (status["progress"] as? Number)?.toInt()
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setSmallIcon(R.drawable.ic_stat_synk)
                 .setContentTitle(status["title"] as? String ?: "")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

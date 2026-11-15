@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive-icon background (assets/brand: tile base colour). -->
+    <color name="ic_launcher_background">#0B0F17</color>
+</resources>
