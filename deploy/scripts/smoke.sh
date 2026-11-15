@@ -16,6 +16,11 @@
 #
 # Each run registers two new usernames (smoke_<time>_a/_b); they stay taken until the
 # 90-day release.
+#
+# SMOKE_ACCOUNTS=0: stop after the checks that need no account (health, relay, plain
+# HTTP, invite page, assetlinks.json); synk-cli is then not needed. GitHub Actions
+# (deploy.yml) runs it this way after every production deploy: it never registers
+# throwaway accounts there, and with SYNK_REQUIRE_APPROVAL=true they would stay pending.
 set -eu
 
 D="${SYNK_DOMAIN:?set SYNK_DOMAIN}"
@@ -74,6 +79,11 @@ curl -fsS -D - -o "$WORK/assetlinks.json" "https://$D/.well-known/assetlinks.jso
   | grep -i '^content-type: application/json' >/dev/null || fail "assetlinks content type"
 jq -e 'type == "array"' "$WORK/assetlinks.json" >/dev/null || fail "assetlinks not JSON"
 cat "$WORK/assetlinks.json"; echo
+
+if [ "${SMOKE_ACCOUNTS:-1}" = 0 ]; then
+    printf '\nSMOKE OK (SMOKE_ACCOUNTS=0: account, contact, presence, and hold checks skipped)\n'
+    exit 0
+fi
 
 step "register and log in two devices"
 cli register --server "$API" --keys "$WORK/alice" "$A"
