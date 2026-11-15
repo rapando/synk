@@ -64,6 +64,10 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// Cancels an open invite.
   Future<void> cancelInvite({required String id});
 
+  /// Reads the account status from the server now and returns the identity with it
+  /// (the "Check again" button). `IdentityChanged` follows when it changed.
+  Future<IdentityStatus> checkAccountStatus();
+
   /// Task 18: forgets the push token here and on the server.
   Future<void> clearPushToken();
 

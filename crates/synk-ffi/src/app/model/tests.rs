@@ -13,7 +13,7 @@ fn tid(n: u8) -> TransferId {
 }
 
 fn model() -> Model {
-    let mut m = Model::new(identity_status(Some("me".into()), false));
+    let mut m = Model::new(identity_status(Some("me".into()), false, None));
     m.usernames.insert(PEER, "bob".into());
     m
 }
@@ -438,7 +438,7 @@ fn send_again_needs_the_sources() {
 #[test]
 fn contacts_and_transfer_peers_follow_the_link() {
     let t0 = Instant::now();
-    let mut m = Model::new(identity_status(None, false));
+    let mut m = Model::new(identity_status(None, false, None));
     m.apply(added(tid(1), Direction::Incoming, &[1]), t0, 0);
     assert_eq!(m.view(&tid(1)).expect("view").peer, None);
     let _ = m.take_events(t0);
@@ -544,7 +544,7 @@ fn link_and_identity_changes_are_sent_once() {
     m.set_link_state(LinkState::Online);
     m.set_link_state(LinkState::Online);
     m.set_relay(&RelayState::Refused("not a registered device".into()));
-    m.set_identity(identity_status(None, true));
+    m.set_identity(identity_status(None, true, None));
     let (events, _) = m.take_events(Instant::now());
     let kinds: Vec<AppEventKind> = events.iter().map(|e| e.kind).collect();
     assert_eq!(
@@ -694,4 +694,53 @@ fn held_hours_count_down_and_failures_carry_text() {
             .error_message
             .is_none()
     );
+}
+
+#[test]
+fn account_status_is_part_of_the_identity_and_its_changes_are_sent() {
+    let me = |a| identity_status(Some("me".into()), false, a);
+    assert_eq!(me(None).account, AccountStatusKind::Unknown);
+    assert_eq!(
+        me(Some(AccountStatus::Pending)).account,
+        AccountStatusKind::Pending
+    );
+    assert_eq!(
+        me(Some(AccountStatus::Approved)).account,
+        AccountStatusKind::Approved
+    );
+    assert_eq!(
+        me(Some(AccountStatus::Rejected)).account,
+        AccountStatusKind::Rejected
+    );
+    assert_eq!(
+        me(Some(AccountStatus::Disabled)).account,
+        AccountStatusKind::Disabled
+    );
+    assert_eq!(
+        me(Some(AccountStatus::Unknown)).account,
+        AccountStatusKind::Unknown
+    );
+    // Not registered, or a key that is gone: no account to speak of.
+    assert_eq!(
+        identity_status(None, false, Some(AccountStatus::Approved)).account,
+        AccountStatusKind::Unknown
+    );
+    assert_eq!(
+        identity_status(Some("me".into()), true, Some(AccountStatus::Approved)).account,
+        AccountStatusKind::Unknown
+    );
+
+    let mut m = Model::new(me(Some(AccountStatus::Pending)));
+    m.set_identity(me(Some(AccountStatus::Pending)));
+    let (events, _) = m.take_events(Instant::now());
+    assert!(events.is_empty(), "no change, no event");
+    m.set_identity(me(Some(AccountStatus::Approved)));
+    let (events, _) = m.take_events(Instant::now());
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, AppEventKind::IdentityChanged);
+    assert_eq!(
+        events[0].identity.as_ref().map(|i| i.account),
+        Some(AccountStatusKind::Approved)
+    );
+    assert_eq!(m.snapshot().identity.account, AccountStatusKind::Approved);
 }

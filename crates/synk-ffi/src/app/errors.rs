@@ -38,6 +38,7 @@ fn api(e: &ApiCallError, ctx: Ctx) -> SynkError {
                     Ctx::Invite,
                 ) => C::InviteUnavailable,
                 (ApiErrorCode::Unauthorized, _) => C::Unauthorised,
+                (ApiErrorCode::NotApproved, _) => C::NotApproved,
                 (ApiErrorCode::Forbidden | ApiErrorCode::NotFound, _) => C::NotAContact,
                 (ApiErrorCode::BadRequest, _) => C::InvalidArgument,
                 // Hold-store answers (`quota_exceeded`, `expired`) reach the person
@@ -85,6 +86,7 @@ pub(crate) fn link(e: &LinkError, ctx: Ctx) -> SynkError {
         LinkError::NotRegistered => SynkError::new(C::NotRegistered, text),
         LinkError::AlreadyRegistered(_) => SynkError::new(C::AlreadyRegistered, text),
         LinkError::Unauthorised => SynkError::new(C::Unauthorised, text),
+        LinkError::NotApproved => SynkError::new(C::NotApproved, text),
         LinkError::Signer(s) => sign_error(s),
         LinkError::KeyStore(k) => key_store(k),
         LinkError::NotAContact(_) => SynkError::new(C::NotAContact, text),
@@ -227,6 +229,22 @@ mod tests {
             Ctx::General,
         );
         assert_eq!(down.code, C::ServerUnreachable);
+        assert_eq!(
+            link(&LinkError::NotApproved, Ctx::General).code,
+            C::NotApproved
+        );
+        let refused = ApiCallError::Api {
+            status: 403,
+            code: ApiErrorCode::NotApproved,
+            message: "this account is not approved".into(),
+            retry_after_secs: None,
+        };
+        for ctx in [Ctx::General, Ctx::Invite] {
+            assert_eq!(
+                link(&LinkError::Api(refused.clone()), ctx).code,
+                C::NotApproved
+            );
+        }
         assert_eq!(down.message, "cannot reach the server: refused");
     }
 

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use synk_proto::api::{PeerAddr, ServerEvent, event_close};
+use synk_proto::api::{AccountStatus, PeerAddr, ServerEvent, event_close};
 
 use super::client::EventFrame;
 use super::directory::{Presence, lock};
@@ -182,6 +182,17 @@ async fn run_stream(s: &Arc<Shared>, mut stream: super::client::EventStream) -> 
                 on_event(s, *ev).await;
                 if first {
                     healthy = true;
+                    // Account status events are not replayed either: read it now. A
+                    // failed read keeps the last known status.
+                    if let Err(e) = s.fetch_account().await {
+                        tracing::debug!(error = %e, "account status look-up failed");
+                    }
+                    if !approved_or_unknown(s.account()) {
+                        // Only the event stream is kept until the approval arrives
+                        // (`AccountStatus`, which reconnects the stream).
+                        s.set_state(LinkState::Online);
+                        continue;
+                    }
                     // Nothing is replayed after a reconnect: re-read the contact list.
                     if let Err(e) = s.refresh_contacts().await {
                         tracing::debug!(error = %e, "contact list refresh failed");
@@ -289,8 +300,23 @@ async fn on_event(s: &Arc<Shared>, ev: ServerEvent) {
                 engine.hold_event(&ev);
             }
         }
+        ServerEvent::AccountStatus { status } => {
+            let was = s.account();
+            s.set_account(Some(status));
+            if status == AccountStatus::Approved && was != Some(AccountStatus::Approved) {
+                // Approved now: reconnect the stream, whose first frame reads the
+                // contacts and starts what waited for the server.
+                s.kick_events.notify_one();
+            }
+        }
         ServerEvent::Unknown => {}
     }
+}
+
+/// The link works normally for an approved account, and for one whose status is not
+/// known (an installation from before account approval, offline since).
+pub(crate) fn approved_or_unknown(status: Option<AccountStatus>) -> bool {
+    matches!(status, None | Some(AccountStatus::Approved))
 }
 
 /// Publishes presence after every relay (re)connect and address change of the attached
@@ -380,5 +406,74 @@ pub(super) async fn presence_loop(s: Arc<Shared>) {
             () = s.republish.notified() => published = None,
             () = retry => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{offline_link, temp_dir};
+    use super::*;
+
+    #[test]
+    fn only_approved_or_unknown_accounts_work_normally() {
+        assert!(approved_or_unknown(None));
+        assert!(approved_or_unknown(Some(AccountStatus::Approved)));
+        for s in [
+            AccountStatus::Pending,
+            AccountStatus::Rejected,
+            AccountStatus::Disabled,
+            AccountStatus::Unknown,
+        ] {
+            assert!(!approved_or_unknown(Some(s)), "{s:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn account_status_events_update_the_link_and_approval_reconnects() {
+        let dir = temp_dir("account-event");
+        let (link, mut rx) = offline_link(&dir);
+        let s = link.shared.clone();
+        on_event(
+            &s,
+            ServerEvent::AccountStatus {
+                status: AccountStatus::Pending,
+            },
+        )
+        .await;
+        assert_eq!(link.account_status(), Some(AccountStatus::Pending));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(LinkEvent::AccountStatus(AccountStatus::Pending))
+        );
+        // Not approved: no reconnect asked for.
+        let kicked = tokio::time::timeout(Duration::from_millis(50), s.kick_events.notified());
+        assert!(kicked.await.is_err());
+        on_event(
+            &s,
+            ServerEvent::AccountStatus {
+                status: AccountStatus::Approved,
+            },
+        )
+        .await;
+        assert_eq!(link.account_status(), Some(AccountStatus::Approved));
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(LinkEvent::AccountStatus(AccountStatus::Approved))
+        );
+        // Approved: the event stream reconnects (and then reads the contacts).
+        let kicked = tokio::time::timeout(Duration::from_secs(1), s.kick_events.notified());
+        assert!(kicked.await.is_ok());
+        on_event(
+            &s,
+            ServerEvent::AccountStatus {
+                status: AccountStatus::Disabled,
+            },
+        )
+        .await;
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(LinkEvent::AccountStatus(AccountStatus::Disabled))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
