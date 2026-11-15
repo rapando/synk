@@ -746,6 +746,10 @@ pub struct EngineOpts {
     pub retry: Option<synk_core::Retry>,
     /// Slow down serving (sender): sleep this long per leaf.
     pub serve_delay: Option<Duration>,
+    /// Stop serving (sender) once this many leaves were served (counted like
+    /// [`Counts::served`]) until [`Device::release_serving`], so a transfer is certainly
+    /// unfinished while a test acts on it, however fast or slow the machine is.
+    pub hold_serving_after: Option<usize>,
     /// Held-route timing (default: the engine's).
     pub held: Option<synk_core::engine::HeldTuning>,
 }
@@ -762,18 +766,34 @@ pub struct Counts {
 }
 
 /// Counts what moves; optionally sleeps per leaf served (a slow sender, so a test can
-/// act mid-transfer).
+/// act mid-transfer) or stops serving after some leaves until released.
 #[derive(Debug)]
 struct Observer {
     delay: Option<Duration>,
+    hold_after: Option<usize>,
+    released: Arc<AtomicBool>,
     counts: Arc<Counts>,
 }
 
 impl synk_core::TransferObserver for Observer {
     fn leaf_served(&self, _id: TransferId, file: u32, leaf: u64, _bytes: u64) {
-        self.counts.served.lock().unwrap().push((file, leaf));
+        let served = {
+            let mut served = self.counts.served.lock().unwrap();
+            served.push((file, leaf));
+            served.len()
+        };
         if let Some(d) = self.delay {
             std::thread::sleep(d);
+        }
+        if self.hold_after.is_some_and(|n| served > n) {
+            // Off the runtime's worker, so the endpoints and links keep running while
+            // this lane waits; bounded, so a missing release cannot hang the process.
+            let deadline = Instant::now() + WAIT;
+            tokio::task::block_in_place(|| {
+                while !self.released.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
         }
     }
 
@@ -800,8 +820,21 @@ pub struct Device {
     pub engine: Option<Engine>,
     /// What this device's engines moved, by route.
     pub counts: Arc<Counts>,
+    serving: ServingRelease,
     link_events: Arc<Mutex<Vec<LinkEvent>>>,
     transfer_events: Arc<Mutex<Vec<TransferEvent>>>,
+}
+
+/// Whether serving held by [`EngineOpts::hold_serving_after`] may go on. Set when the
+/// device is dropped too, so a failed test never leaves a lane blocked (the runtime
+/// would wait for it on shutdown).
+#[derive(Debug, Default)]
+struct ServingRelease(Arc<AtomicBool>);
+
+impl Drop for ServingRelease {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 impl std::fmt::Debug for Device {
@@ -864,6 +897,7 @@ impl Device {
             link,
             engine: None,
             counts: Arc::new(Counts::default()),
+            serving: ServingRelease::default(),
             link_events,
             transfer_events: Arc::new(Mutex::new(Vec::new())),
         }
@@ -890,6 +924,8 @@ impl Device {
         }
         cfg.observer = Some(Arc::new(Observer {
             delay: opts.serve_delay,
+            hold_after: opts.hold_serving_after,
+            released: self.serving.0.clone(),
             counts: self.counts.clone(),
         }));
         if let Some(held) = opts.held {
@@ -916,6 +952,11 @@ impl Device {
             }
         });
         self.engine = Some(engine);
+    }
+
+    /// Lets serving held by [`EngineOpts::hold_serving_after`] go on (for good).
+    pub fn release_serving(&self) {
+        self.serving.0.store(true, Ordering::SeqCst);
     }
 
     /// Stops the engine gracefully.
