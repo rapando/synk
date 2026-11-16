@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/rapando/synk/compare/v0.3.1...v0.3.2) (2026-11-16)
+
+
+### Bug Fixes
+
+* **deploy:** use BBR congestion control for Caddy and synk-server ([#20](https://github.com/rapando/synk/issues/20)) ([5b52170](https://github.com/rapando/synk/commit/5b52170875e21e0a53091c4db7b66a718c8fe133))
+
 ## [0.3.1](https://github.com/rapando/synk/compare/v0.3.0...v0.3.1) (2026-11-15)
 
 
