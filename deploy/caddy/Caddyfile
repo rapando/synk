@@ -166,7 +166,7 @@ http://relay.{$SYNK_DOMAIN} {
 	# index.html references these as site.css?v=<hash> / site.js?v=<hash>, so a
 	# changed file gets a new URL; fonts never change.
 	@assets {
-		path /site.css /site.js /fonts/*.ttf /fonts/*.txt
+		path /site.css /site.js /fonts/*.ttf /fonts/*.woff2 /fonts/*.txt
 		file {
 			root /srv/synk-site
 		}
@@ -177,6 +177,19 @@ http://relay.{$SYNK_DOMAIN} {
 		file_server {
 			hide .*
 		}
+	}
+
+	# App screenshots on the page: unversioned URLs, so a one-day cache.
+	@screenshots {
+		path /screenshot-desktop.png /screenshot-phone.png
+		file {
+			root /srv/synk-site
+		}
+	}
+	handle @screenshots {
+		root * /srv/synk-site
+		header Cache-Control "public, max-age=86400"
+		file_server
 	}
 
 	@manifest {

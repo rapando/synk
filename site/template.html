@@ -3,66 +3,91 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0B0F17">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F8F8F5">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Download Synk for Mac and Android. Send files straight to your own devices, peer-to-peer and end-to-end encrypted.">
+<meta name="description" content="Download Synk for Mac and Android. Your files go straight to your other devices, with no cloud folder in between.">
 <title>Synk — Download</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="site.css?v={{css_hash}}">
 <script src="site.js?v={{js_hash}}" defer></script>
 </head>
 <!--
   Rendered by site/build.py from site/template.html; do not edit on the server.
-  No external requests: fonts, styles, and the script are served from this domain.
+  No external requests: fonts, styles, images, and the script are served from this domain.
 -->
 <body>
 <div class="page">
 <header class="site-header">
+<a class="brand" href="/" aria-label="Synk">
 <img class="logo" src="logo.svg" width="30" height="28" alt="">
 <span class="wordmark">Synk</span>
+</a>
+<p class="release mono"><span>v{{version}}</span><span class="release-date"> · {{date}}</span></p>
 </header>
 
 <main>
-<section class="intro">
-<h1>Send files straight to your own devices.</h1>
-<p class="lede">Peer-to-peer and end-to-end encrypted. Transfers pick up where they stopped.</p>
-<p class="version mono">Version {{version}} · {{date}}</p>
+<section class="hero">
+<svg class="hero-art" aria-hidden="true" focusable="false" viewBox="0 0 1280 760" preserveAspectRatio="xMidYMid slice" fill="none" stroke="currentColor" stroke-width="1.2">
+<g class="arcs">
+<circle cx="840" cy="380" r="390"/>
+<circle cx="840" cy="380" r="260"/>
+<circle cx="840" cy="380" r="130"/>
+<circle cx="840" cy="380" r="520" opacity=".6"/>
+</g>
+<rect x="400" y="470" width="86" height="160" rx="14"/>
+<rect x="1130" y="170" width="90" height="190" rx="12" opacity=".7"/>
+<g class="nodes">
+<path d="M0 155 260 140 540 160 700 90M260 140 290 420M540 160 400 250 100 208M400 250 620 372"/>
+</g>
+<path class="dots" d="M486 590C640 610 900 590 1060 500M600 440C620 400 640 380 700 340" stroke-dasharray="1 7" stroke-linecap="round"/>
+<g class="hollow" fill="#F8F8F5">
+<circle cx="260" cy="140" r="5"/><circle cx="540" cy="160" r="5"/><circle cx="700" cy="90" r="5"/>
+<circle cx="400" cy="250" r="6"/><circle cx="100" cy="208" r="5"/><circle cx="290" cy="420" r="5"/><circle cx="620" cy="372" r="5"/>
+</g>
+</svg>
+<div class="hero-text">
+<h1>Your files, straight to your other devices.</h1>
+<p class="lede">No cloud folder in between. If a device is offline, the file waits on your server for 24 hours, encrypted.</p>
+</div>
+<figure class="shot">
+<picture>
+<source media="(max-width: 719px)" srcset="screenshot-phone.png" width="390" height="844">
+<img src="screenshot-desktop.png" width="1280" height="800" alt="Synk on a Mac: a conversation with @elena.lens marked Direct, with a file arriving and a progress bar.">
+</picture>
+<figcaption>A conversation in Synk. Direct, with a file in flight.</figcaption>
+</figure>
 </section>
 
-<div class="cards">
-<section class="card" id="card-mac" data-platform="mac" aria-labelledby="mac-title">
-<h2 id="mac-title">Mac</h2>
-<p class="card-sub">Apple silicon (M1 or newer)</p>
-<a class="button button-primary" href="{{mac_href}}" download>Download for Mac</a>
-<p class="meta mono">{{mac_name}} · {{mac_size}}</p>
-<p class="note">Not notarised yet. The first time, right-click Synk in Applications and choose Open.</p>
-<details class="checksum">
-<summary>SHA-256</summary>
-<div class="checksum-body">
-<code class="hash mono" id="mac-sha256">{{mac_sha256}}</code>
-<button type="button" class="copy" data-copy="mac-sha256" aria-label="Copy the SHA-256 checksum for Mac" hidden>Copy</button>
-</div>
-</details>
+<section class="downloads" aria-labelledby="download-title">
+<h2 class="label" id="download-title">Download</h2>
+<table class="manifest">
+<thead>
+<tr><th scope="col">Platform</th><th scope="col">File</th><th scope="col">Size</th><th scope="col">SHA-256</th><th scope="col"><span class="visually-hidden">Download</span></th></tr>
+</thead>
+<tbody>
+<tr data-platform="mac">
+<th scope="row" class="platform"><span class="platform-name">Mac</span><span class="platform-sub">Apple silicon</span></th>
+<td class="file mono">{{mac_name}}</td>
+<td class="size mono">{{mac_size}}</td>
+<td class="sha"><code class="hash mono" id="mac-sha256" title="{{mac_sha256}}"><span aria-hidden="true">{{mac_sha_short}}…</span><span class="visually-hidden">{{mac_sha256}}</span></code> <button type="button" class="copy mono" data-copy="mac-sha256" aria-label="Copy the SHA-256 checksum for Mac" hidden>copy</button></td>
+<td class="get"><a class="button" href="{{mac_href}}" download aria-label="Download {{mac_name}}">Download</a></td>
+</tr>
+<tr data-platform="android">
+<th scope="row" class="platform"><span class="platform-name">Android</span><span class="platform-sub">Android 7+</span></th>
+<td class="file mono">{{android_name}}</td>
+<td class="size mono">{{android_size}}</td>
+<td class="sha"><code class="hash mono" id="android-sha256" title="{{android_sha256}}"><span aria-hidden="true">{{android_sha_short}}…</span><span class="visually-hidden">{{android_sha256}}</span></code> <button type="button" class="copy mono" data-copy="android-sha256" aria-label="Copy the SHA-256 checksum for Android" hidden>copy</button></td>
+<td class="get"><a class="button" href="{{android_href}}" download aria-label="Download {{android_name}}">Download</a></td>
+</tr>
+</tbody>
+</table>
+<p class="note"><strong>Mac</strong> First open with right-click → Open. Not notarised yet.</p>
+<p class="note"><strong>Android</strong> Allow installs from your browser when asked.</p>
 </section>
-
-<section class="card" id="card-android" data-platform="android" aria-labelledby="android-title">
-<h2 id="android-title">Android</h2>
-<p class="card-sub">Android 7 or newer</p>
-<a class="button button-primary" href="{{android_href}}" download>Download for Android</a>
-<p class="meta mono">{{android_name}} · {{android_size}}</p>
-<p class="note">When Android asks, allow installs from your browser.</p>
-<details class="checksum">
-<summary>SHA-256</summary>
-<div class="checksum-body">
-<code class="hash mono" id="android-sha256">{{android_sha256}}</code>
-<button type="button" class="copy" data-copy="android-sha256" aria-label="Copy the SHA-256 checksum for Android" hidden>Copy</button>
-</div>
-</details>
-</section>
-</div>
 
 {{changelog}}
 
@@ -70,7 +95,7 @@
 </main>
 
 <footer class="site-footer">
-<p>Synk is in early testing.</p>
+<p>Synk is in early testing · <a href="https://github.com/rapando/synk">source on GitHub</a></p>
 </footer>
 </div>
 </body>

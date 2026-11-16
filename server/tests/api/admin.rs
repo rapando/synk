@@ -170,7 +170,7 @@ impl<'a> Browser<'a> {
         let r = self.login(PASSWORD).await;
         assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
         let page = self.get("/admin").await;
-        assert!(page.body.contains("Waiting for approval"), "{}", page.body);
+        assert!(page.body.contains("<h1>Accounts</h1>"), "{}", page.body);
         page
     }
 
@@ -225,7 +225,7 @@ async fn login_checks_the_password_and_is_rate_limited() {
     assert!(!form.body.contains("<script"));
     let css = b.get("/admin/admin.css").await;
     assert_eq!(css.status, StatusCode::OK);
-    assert!(css.body.contains("#0b0f17"));
+    assert!(css.body.contains("#f8f8f5"));
     let icon = b.get("/admin/favicon.svg").await;
     assert_eq!(icon.status, StatusCode::OK);
     assert!(icon.body.starts_with("<svg "));
@@ -261,7 +261,7 @@ async fn login_checks_the_password_and_is_rate_limited() {
     assert_eq!(r.location(), Some("/admin"));
     assert!(b.session.is_some());
     let page = b.get("/admin").await;
-    assert!(page.body.contains("Waiting for approval"));
+    assert!(page.body.contains("<h1>Accounts</h1>"));
     assert!(page.body.contains("Log out"));
 }
 
@@ -392,7 +392,7 @@ async fn approve_reject_disable_enable() {
     let page = b.login_ok().await;
     assert!(page.body.contains("@flowpending"), "{}", page.body);
     assert!(page.body.contains("@flowother"));
-    assert!(page.body.contains("Accounts: 2 waiting · 0 approved"));
+    assert!(page.body.contains("2 waiting · 0 approved · 0 disabled"));
     assert!(
         page.body
             .contains(&format!("/admin/accounts/{p_id}/approve"))
@@ -421,11 +421,16 @@ async fn approve_reject_disable_enable() {
     assert_eq!(me(&srv, q.s()).await.status, AccountStatus::Rejected);
 
     let page = b.get("/admin").await;
-    assert!(page.body.contains("Nobody is waiting."));
+    assert!(page.body.contains("No one is waiting."));
     assert!(
         page.body
-            .contains("Accounts: 0 waiting · 1 approved · 1 rejected · 0 disabled")
+            .contains("0 waiting · 1 approved · 0 disabled · 1 rejected")
     );
+    assert!(
+        !page.body.contains("@flowother"),
+        "rejected accounts are not listed"
+    );
+    let page = b.get("/admin?tab=approved").await;
     assert!(
         page.body
             .contains(&format!("/admin/accounts/{p_id}/disable"))
@@ -440,7 +445,7 @@ async fn approve_reject_disable_enable() {
     srv.get(paths::CONTACTS, p.s())
         .await
         .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
-    let page = b.get("/admin").await;
+    let page = b.get("/admin?tab=disabled").await;
     assert!(page.body.contains("Disabled"));
     assert!(
         page.body
