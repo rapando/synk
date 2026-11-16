@@ -68,6 +68,10 @@ services:
       # Push (task 18): the FCM service-account key, read-only. Unused (and may be
       # empty) until SYNK_FCM_PROJECT_ID and SYNK_FCM_CREDENTIALS_PATH are set.
       - ${SYNK_FCM_CREDENTIALS_DIR:-./secrets/fcm}:/run/synk/fcm:ro
+    # TCP congestion control of this container's connections (hold storage); see
+    # RUNBOOK.md "TCP congestion control".
+    sysctls:
+      net.ipv4.tcp_congestion_control: ${SYNK_TCP_CONGESTION:-bbr}
     read_only: true
     tmpfs:
       - /tmp
@@ -123,6 +127,11 @@ services:
       SYNK_ANDROID_PACKAGE: ${SYNK_ANDROID_PACKAGE:-dev.synk.synk}
       SYNK_ANDROID_CERT_SHA256: ${SYNK_ANDROID_CERT_SHA256:-}
       SYNK_APP_DOWNLOAD_URL: ${SYNK_APP_DOWNLOAD_URL:-}
+    # Caddy holds the client side of every relayed and held byte (the relay's WebSocket
+    # and the hold API): BBR keeps those TCP legs fast under random loss, where CUBIC
+    # collapses. See RUNBOOK.md "TCP congestion control".
+    sysctls:
+      net.ipv4.tcp_congestion_control: ${SYNK_TCP_CONGESTION:-bbr}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/sites.d:/etc/caddy/sites.d:ro

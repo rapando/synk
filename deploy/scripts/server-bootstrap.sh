@@ -123,6 +123,10 @@ EOF
   apt_get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   if have_systemd; then systemctl enable --now docker > /dev/null; fi
 
+  log "TCP congestion control: load BBR now and at every boot (docker-compose.yml sysctls)"
+  echo tcp_bbr > /etc/modules-load.d/synk-bbr.conf
+  modprobe tcp_bbr || log "tcp_bbr not available: set SYNK_TCP_CONGESTION=cubic in deploy/.env"
+
   log "automatic security updates"
   cat > /etc/apt/apt.conf.d/20auto-upgrades << 'EOF'
 APT::Periodic::Update-Package-Lists "1";
