@@ -97,7 +97,15 @@ class ChangelogTest(unittest.TestCase):
         out = build.render_changelog("0.3.0", sections)
         self.assertNotIn("<script>", out)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;", out)
-        self.assertIn('<h3 class="label">Features</h3>', out)
+        self.assertIn('<span class="tag tag-new">NEW</span>', out)
+
+    def test_change_tags(self):
+        self.assertEqual(build.change_tag("Features"), ("NEW", "new"))
+        self.assertEqual(build.change_tag("Bug Fixes"), ("FIX", "fix"))
+        self.assertEqual(build.change_tag("⚠ BREAKING CHANGES"), ("BREAKING", "breaking"))
+        self.assertEqual(build.change_tag("Performance Improvements"), ("PERF", "perf"))
+        self.assertEqual(build.change_tag("Reverts"), ("CHANGE", "change"))
+        self.assertEqual(build.change_tag("<b>"), ("CHANGE", "change"))
 
 
 class ManifestTest(unittest.TestCase):
@@ -211,15 +219,19 @@ class RenderTest(unittest.TestCase):
             index = build.render_site(manifest, CHANGELOG, Path(tmp))
             page = index.read_text(encoding="utf-8")
             for name in ["site.css", "site.js", "fonts/Inter-Regular.ttf",
-                         "fonts/Inter-OFL.txt", "fonts/JetBrainsMono-Regular.ttf",
-                         *build.BRAND_FILES]:
+                         "fonts/Inter-OFL.txt", "fonts/IBMPlexMono-400.woff2",
+                         "fonts/IBMPlexMono-500.woff2", "fonts/IBMPlexMono-OFL.txt",
+                         *build.BRAND_FILES, *build.IMAGE_FILES]:
                 self.assertTrue((Path(tmp) / name).is_file(), name)
         self.assertNotIn("{{", page)
         self.assertIn('<link rel="icon" href="/favicon.svg" type="image/svg+xml">', page)
         self.assertIn('<img class="logo" src="logo.svg"', page)
-        self.assertIn("Version 0.3.0 · 15 Nov 2026", page)
+        self.assertIn('srcset="screenshot-phone.png"', page)
+        self.assertIn('title="' + "a" * 64 + '"', page)
+        self.assertIn(">aaaaaaaaaaaa…<", page)
+        self.assertIn("v0.3.0</span><span class=\"release-date\"> · 15 Nov 2026", page)
         self.assertIn('href="downloads/0.3.0/Synk-0.3.0-macos-arm64.zip" download', page)
-        self.assertIn("What’s new in 0.3.0", page)
+        self.assertIn("Changes in 0.3.0", page)
         self.assertNotIn("<script>alert", page)
         # Earlier versions: the next four, newest first.
         earlier = page[page.index("Earlier versions"):]
@@ -233,7 +245,7 @@ class RenderTest(unittest.TestCase):
             "{{%s}}" % k for k in ["version", "date", "css_hash", "js_hash", "changelog",
                                    "mac_href", "mac_name", "mac_size", "mac_sha256",
                                    "android_href", "android_name", "android_size",
-                                   "android_sha256"]),
+                                   "android_sha256", "mac_sha_short", "android_sha_short"]),
             manifest, CHANGELOG, {"site.css": "x", "site.js": "y"})
         self.assertTrue(page.startswith("|"))
 

@@ -6,9 +6,10 @@
 //!   ([`AdminPassword`]); only the hash stays in memory, and logins are checked with
 //!   Argon2 verify. The username is fixed: `admin`.
 //! - **Pages** are server-rendered HTML with no scripts and no external resources,
-//!   served with a strict CSP (`default-src 'none'; style-src 'self'; img-src 'self';
-//!   form-action 'self'; frame-ancestors 'none'`), one stylesheet, `/admin/admin.css`,
-//!   and one icon, `/admin/favicon.svg`.
+//!   served with a strict CSP (`default-src 'none'; style-src 'self'; font-src 'self';
+//!   img-src 'self'; form-action 'self'; frame-ancestors 'none'`), one stylesheet,
+//!   `/admin/admin.css`, one icon, `/admin/favicon.svg`, and four woff2 fonts under
+//!   `/admin/fonts/`. The dashboard has tabs (`?tab=waiting|approved|disabled`).
 //! - **Sessions**: a random 256-bit token in the `synk_admin` cookie (`HttpOnly; Secure;
 //!   SameSite=Strict; Path=/admin`, 8 hours), stored as SHA-256 only. `Secure` is left
 //!   out only for plain http to a loopback host with no proxy in between (development).
@@ -56,13 +57,33 @@ pub const SESSION_SECS: i64 = 8 * 3600;
 /// Login-form CSRF cookie lifetime.
 const PRE_SECS: i64 = 3600;
 /// The page's Content-Security-Policy.
-pub const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
-     form-action 'self'; frame-ancestors 'none'";
+pub const CSP: &str = "default-src 'none'; style-src 'self'; font-src 'self'; \
+     img-src 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const STYLESHEET: &str = include_str!("admin.css");
 /// The small Synk icon (assets/brand/synk-icon-small.svg, copied here by
 /// scripts/brand/render-icons.sh): the tab icon and the header mark.
 const FAVICON: &[u8] = include_bytes!("favicon.svg");
+/// Latin subsets of Inter and IBM Plex Mono (SIL OFL; licenses in `fonts/`), served at
+/// `/admin/fonts/<name>`.
+const FONTS: [(&str, &[u8]); 4] = [
+    (
+        "Inter-Regular.woff2",
+        include_bytes!("fonts/Inter-Regular.woff2"),
+    ),
+    (
+        "Inter-SemiBold.woff2",
+        include_bytes!("fonts/Inter-SemiBold.woff2"),
+    ),
+    (
+        "IBMPlexMono-400.woff2",
+        include_bytes!("fonts/IBMPlexMono-400.woff2"),
+    ),
+    (
+        "IBMPlexMono-500.woff2",
+        include_bytes!("fonts/IBMPlexMono-500.woff2"),
+    ),
+];
 
 /// The dashboard password as kept in memory: its Argon2id hash (PHC string), never the
 /// password. `Debug` shows neither.
@@ -107,6 +128,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/", get(dashboard))
         .route("/admin/admin.css", get(stylesheet))
         .route("/admin/favicon.svg", get(favicon))
+        .route("/admin/fonts/{name}", get(font))
         .route("/admin/login", post(login))
         .route("/admin/logout", post(logout))
         .route("/admin/accounts/{id}/{action}", post(account_action))
@@ -121,7 +143,9 @@ async fn security_headers(req: Request, next: Next) -> Response {
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Static fonts set their own long cache header; everything else is never cached.
+    h.entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     res
 }
 
@@ -142,6 +166,28 @@ async fn favicon() -> Response {
         FAVICON,
     )
         .into_response()
+}
+
+async fn font(Path(name): Path<String>) -> Response {
+    match FONTS.iter().find(|(n, _)| *n == name) {
+        Some((_, bytes)) => (
+            [
+                (CONTENT_TYPE, HeaderValue::from_static("font/woff2")),
+                (
+                    CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                ),
+            ],
+            *bytes,
+        )
+            .into_response(),
+        None => page::error(StatusCode::NOT_FOUND, "Not found."),
+    }
+}
+
+/// The `tab` value of a query string, if any.
+fn tab_param(query: Option<&str>) -> Option<&str> {
+    query?.split('&').find_map(|kv| kv.strip_prefix("tab="))
 }
 
 /// What the request's connection tells about cookie security.
@@ -277,7 +323,8 @@ async fn dashboard(State(state): State<AppState>, req: Request) -> Response {
     let Some(token) = token else {
         return login_page(transport, StatusCode::OK, None);
     };
-    match render_dashboard(&state, &token).await {
+    let tab = page::Tab::parse(tab_param(req.uri().query()));
+    match render_dashboard(&state, &token, tab).await {
         Ok(html) => page::html(StatusCode::OK, html),
         Err(_) => unavailable(),
     }
@@ -286,19 +333,17 @@ async fn dashboard(State(state): State<AppState>, req: Request) -> Response {
 async fn render_dashboard(
     state: &AppState,
     token: &[u8; 32],
+    tab: page::Tab,
 ) -> Result<String, crate::error::ApiErr> {
-    let waiting = db::admin::accounts(&state.db, &[AccountStatus::Pending]).await?;
-    let accounts = db::admin::accounts(
-        &state.db,
-        &[AccountStatus::Approved, AccountStatus::Disabled],
-    )
-    .await?;
+    let rows = db::admin::accounts(&state.db, &[tab.status()]).await?;
     let counts = db::admin::counts(&state.db).await?;
     Ok(page::dashboard(
         &csrf_for(token),
         &counts,
-        &waiting,
-        &accounts,
+        tab,
+        &rows,
+        state.config.public_domain.as_deref(),
+        state.now(),
     ))
 }
 
@@ -570,8 +615,44 @@ mod tests {
         assert!(body.starts_with(b"<svg "));
         assert!(!body.windows(7).any(|w| w == b"<script"));
         assert!(CSP.contains("img-src 'self'"));
-        assert!(
-            CSP.starts_with("default-src 'none'; style-src 'self'; img-src 'self'; form-action")
+        assert!(CSP.starts_with(
+            "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action"
+        ));
+        assert!(!CSP.contains("script-src") && !CSP.contains("unsafe"));
+    }
+
+    #[tokio::test]
+    async fn fonts_are_served_as_woff2_and_unknown_names_404() {
+        for (name, _) in FONTS {
+            let res = font(Path(name.to_owned())).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            assert_eq!(res.headers()[CONTENT_TYPE], "font/woff2");
+            assert!(
+                res.headers()[CACHE_CONTROL]
+                    .to_str()
+                    .expect("ascii")
+                    .contains("immutable")
+            );
+            let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+                .await
+                .expect("body");
+            assert!(body.starts_with(b"wOF2"), "{name}");
+        }
+        assert_eq!(
+            font(Path("x.woff2".to_owned())).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn tab_query_parsing() {
+        assert_eq!(tab_param(None), None);
+        assert_eq!(tab_param(Some("tab=approved")), Some("approved"));
+        assert_eq!(tab_param(Some("x=1&tab=disabled")), Some("disabled"));
+        assert_eq!(tab_param(Some("x=1")), None);
+        assert_eq!(
+            page::Tab::parse(tab_param(Some("tab=nope"))),
+            page::Tab::Waiting
         );
     }
 }

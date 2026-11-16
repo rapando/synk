@@ -162,7 +162,7 @@ SHA-256 digest must match `keytool -list -v -keystore ~/synk-release.jks`.
 
 `https://<domain>/` is a one-page download site served by the project's own Caddy
 from `/srv/synk-site` on the server (deploy/RUNBOOK.md §19). Sources: `site/`
-(`template.html`, `site.css`, `site.js`, `fonts/`, the icons rendered from
+(`template.html`, `site.css`, `site.js`, `fonts/`, the two app screenshots, the icons rendered from
 `assets/brand/` by `scripts/brand/render-icons.sh`, `build.py`, `deploy.sh`). Preview
 it locally with `just site-preview`; test `build.py` with
 `python3 -m unittest discover -s site`.
@@ -177,9 +177,9 @@ What a release does (`release.yml`, job `site`, after `attach`):
 4. `gh release download v<version>` (the two app files), then `build.py add`: sizes,
    SHA-256, the date from `CHANGELOG.md`; keeps the newest 5 versions.
 5. `build.py render`: `index.html` for the newest version, with its `CHANGELOG.md`
-   section as "What's new" and up to 4 earlier versions.
+   section as "Changes in <version>" and up to 4 earlier versions.
 6. Uploads with rsync over SSH, in this order: the version's two files (appearing
-   together), `site.css`/`site.js`/`fonts/`/icons, `manifest.json`, `index.html`; then
+   together), `site.css`/`site.js`/`fonts/`/screenshots/icons, `manifest.json`, `index.html`; then
    deletes version directories no longer in the manifest. The page never links to a
    file that is not there yet.
 

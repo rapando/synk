@@ -4,7 +4,7 @@
 Python 3 standard library only. Used by site/deploy.sh (GitHub Actions) and by
 `just site-preview`. Layout on the server (/srv/synk-site):
 
-    index.html  site.css  site.js  fonts/
+    index.html  site.css  site.js  fonts/  screenshot-*.png
     favicon.svg  favicon-32.png  apple-touch-icon.png  logo.svg
     downloads/manifest.json
     downloads/<version>/Synk-<version>-macos-arm64.zip
@@ -55,9 +55,12 @@ FONT_FILES = (
     "Inter-Regular.ttf",
     "Inter-SemiBold.ttf",
     "Inter-OFL.txt",
-    "JetBrainsMono-Regular.ttf",
-    "JetBrainsMono-OFL.txt",
+    "IBMPlexMono-400.woff2",
+    "IBMPlexMono-500.woff2",
+    "IBMPlexMono-OFL.txt",
 )
+# Screenshots from the app's golden tests (app/test/screens/goldens/screens/conversation_online_*).
+IMAGE_FILES = ("screenshot-desktop.png", "screenshot-phone.png")
 
 
 class SiteError(Exception):
@@ -293,18 +296,36 @@ def download_href(version: str, name: str) -> str:
     return f"downloads/{version}/{name}"
 
 
+# Conventional Commit section heading (as release-please writes it) -> row tag.
+CHANGE_TAGS = {
+    "features": ("NEW", "new"),
+    "bug fixes": ("FIX", "fix"),
+    "performance improvements": ("PERF", "perf"),
+    "⚠ breaking changes": ("BREAKING", "breaking"),
+}
+
+
+def change_tag(heading: str) -> tuple[str, str]:
+    """(label, css class suffix) for a changelog section heading; CHANGE if unknown."""
+    return CHANGE_TAGS.get(heading.strip().lower(), ("CHANGE", "change"))
+
+
 def render_changelog(version: str, sections: list[tuple[str, list[str]]]) -> str:
     if not sections:
         return ""
     out = [
         '<section class="changes" aria-labelledby="changes-title">',
-        f'<h2 id="changes-title">What’s new in {esc(version)}</h2>',
+        f'<h2 class="label" id="changes-title">Changes in {esc(version)}</h2>',
+        '<ul class="rows">',
     ]
+    # CHANGELOG.md has one date per release, not per entry, so rows carry no date.
     for heading, items in sections:
-        out.append(f'<h3 class="label">{esc(heading)}</h3>')
-        out.append("<ul>")
-        out.extend(f"<li>{esc(item)}</li>" for item in items)
-        out.append("</ul>")
+        label, kind = change_tag(heading)
+        out.extend(
+            f'<li><span class="tag tag-{kind}">{label}</span><span>{esc(item)}</span></li>'
+            for item in items
+        )
+    out.append("</ul>")
     out.append("</section>")
     return "\n".join(out)
 
@@ -314,8 +335,8 @@ def render_earlier(entries: list[dict]) -> str:
         return ""
     out = [
         '<section class="earlier" aria-labelledby="earlier-title">',
-        '<h2 id="earlier-title">Earlier versions</h2>',
-        "<ul>",
+        '<h2 class="label" id="earlier-title">Earlier versions</h2>',
+        '<ul class="rows">',
     ]
     for entry in entries:
         version = esc(entry["version"])
@@ -324,12 +345,13 @@ def render_earlier(entries: list[dict]) -> str:
         out.append(
             "<li>"
             f'<span class="mono">{version}</span>'
-            f'<span class="muted"> · {esc(format_date(entry["date"]))}</span> '
+            f'<span class="when mono">{esc(format_date(entry["date"]))}</span>'
+            '<span class="links">'
             f'<a href="{esc(download_href(entry["version"], mac))}" download '
-            f'aria-label="Synk {version} for Mac">Mac</a> '
+            f'aria-label="Synk {version} for Mac">Mac</a>'
             f'<a href="{esc(download_href(entry["version"], android))}" download '
             f'aria-label="Synk {version} for Android">Android</a>'
-            "</li>"
+            "</span></li>"
         )
     out.append("</ul>")
     out.append("</section>")
@@ -350,7 +372,7 @@ def render_page(template: str, manifest: dict, changelog_text: str,
     version = current["version"]
     _, sections = extract_changelog(changelog_text, version)
     if not sections:
-        print(f"warning: no CHANGELOG.md entry for {version}; 'What's new' is left out",
+        print(f"warning: no CHANGELOG.md entry for {version}; the changes list is left out",
               file=sys.stderr)
     values = {
         "version": esc(version),
@@ -365,6 +387,7 @@ def render_page(template: str, manifest: dict, changelog_text: str,
         values[f"{platform}_name"] = esc(info["name"])
         values[f"{platform}_size"] = esc(format_size(info["size"]))
         values[f"{platform}_sha256"] = esc(info["sha256"])
+        values[f"{platform}_sha_short"] = esc(info["sha256"][:12])
     return fill(template, values)
 
 
@@ -379,7 +402,7 @@ def render_site(manifest: dict, changelog_text: str, out: Path,
         hashes[name] = short_hash(site_dir / name)
     for name in FONT_FILES:
         shutil.copyfile(site_dir / "fonts" / name, out / "fonts" / name)
-    for name in BRAND_FILES:
+    for name in (*BRAND_FILES, *IMAGE_FILES):
         shutil.copyfile(site_dir / name, out / name)
     template = (site_dir / "template.html").read_text(encoding="utf-8")
     page = render_page(template, manifest, changelog_text, hashes)

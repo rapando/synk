@@ -28,7 +28,9 @@ pub(super) fn html(status: StatusCode, body: String) -> Response {
 /// A page with one message.
 pub(super) fn error(status: StatusCode, message: &str) -> Response {
     let body = format!(
-        "<h1>Synk admin</h1>\n<p class=\"notice\">{}</p>\n<p><a href=\"/admin\">Back</a></p>\n",
+        "{}<main>\n<p class=\"notice\" role=\"alert\">{}</p>\n\
+         <p><a href=\"/admin\">Back</a></p>\n</main>\n",
+        header(None),
         esc(message)
     );
     html(status, shell(&body))
@@ -39,15 +41,55 @@ fn shell(body: &str) -> String {
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
+         <meta name=\"color-scheme\" content=\"light\">\n\
          <title>Synk admin</title>\n<link rel=\"stylesheet\" href=\"/admin/admin.css\">\n\
          <link rel=\"icon\" href=\"/admin/favicon.svg\" type=\"image/svg+xml\">\n\
-         </head>\n<body>\n<main>\n{body}</main>\n</body>\n</html>\n"
+         </head>\n<body>\n<div class=\"wrap\">\n{body}</div>\n</body>\n</html>\n"
     )
 }
 
+/// The brand row. `end` is the right-hand side (domain and log-out form), if any.
+fn header(end: Option<&str>) -> String {
+    format!(
+        "<header>\n<p class=\"brand\"><img src=\"/admin/favicon.svg\" width=\"24\" height=\"24\" \
+         alt=\"\">Synk admin</p>\n{}</header>\n",
+        end.unwrap_or("")
+    )
+}
+
+/// Decorative arcs, a dotted path and nodes for the dashboard's top-right corner.
+const DECO_SMALL: &str = "<svg class=\"deco-small\" viewBox=\"0 0 290 190\" fill=\"none\" \
+     stroke=\"#0A839F\" aria-hidden=\"true\" focusable=\"false\">\
+     <g stroke-opacity=\"0.16\" stroke-width=\"1.2\">\
+     <circle cx=\"250\" cy=\"-10\" r=\"60\"/><circle cx=\"250\" cy=\"-10\" r=\"120\"/>\
+     <circle cx=\"250\" cy=\"-10\" r=\"180\"/><circle cx=\"250\" cy=\"-10\" r=\"240\"/></g>\
+     <g stroke-opacity=\"0.3\" stroke-width=\"1.2\" stroke-linecap=\"round\" stroke-dasharray=\"0.5 5\">\
+     <path d=\"M10 120 L210 50\"/><path d=\"M70 150 L250 90\"/></g>\
+     <g stroke-opacity=\"0.4\" stroke-width=\"1.4\" fill=\"#F8F8F5\">\
+     <circle cx=\"10\" cy=\"120\" r=\"4\"/><circle cx=\"70\" cy=\"150\" r=\"4\"/>\
+     <circle cx=\"210\" cy=\"50\" r=\"4\"/><circle cx=\"250\" cy=\"90\" r=\"4\"/></g></svg>\n";
+
+/// Arcs, nodes, a laptop and a phone for the sign-in page's bottom-right corner.
+const DECO_LARGE: &str = "<svg class=\"deco-large\" viewBox=\"650 220 630 580\" fill=\"none\" \
+     stroke=\"#0A839F\" aria-hidden=\"true\" focusable=\"false\">\
+     <g stroke-opacity=\"0.16\" stroke-width=\"1.4\">\
+     <circle cx=\"1220\" cy=\"760\" r=\"110\"/><circle cx=\"1220\" cy=\"760\" r=\"200\"/>\
+     <circle cx=\"1220\" cy=\"760\" r=\"300\"/><circle cx=\"1220\" cy=\"760\" r=\"410\"/>\
+     <circle cx=\"1220\" cy=\"760\" r=\"530\"/></g>\
+     <g stroke=\"#94A3B8\" stroke-opacity=\"0.35\" stroke-width=\"1.4\">\
+     <rect x=\"960\" y=\"480\" width=\"230\" height=\"150\" rx=\"10\"/>\
+     <path d=\"M940 630 H1210\"/><rect x=\"770\" y=\"620\" width=\"64\" height=\"120\" rx=\"10\"/>\
+     <path d=\"M670 430 L810 510 L880 400 L1040 380 M810 510 L770 620\"/></g>\
+     <path d=\"M834 680 C880 670 880 610 955 550\" stroke-opacity=\"0.4\" stroke-width=\"1.6\" \
+     stroke-linecap=\"round\" stroke-dasharray=\"0.5 6\"/>\
+     <g stroke-opacity=\"0.45\" stroke-width=\"1.6\" fill=\"#F8F8F5\">\
+     <circle cx=\"670\" cy=\"430\" r=\"4\"/><circle cx=\"880\" cy=\"400\" r=\"4\"/>\
+     <circle cx=\"1040\" cy=\"380\" r=\"4\"/><circle cx=\"810\" cy=\"510\" r=\"6\"/></g></svg>\n";
+
 /// The login form. `csrf` is the double-submit token also set as a cookie.
 pub(super) fn login(csrf: &str, message: Option<&str>) -> String {
-    let mut b = String::from("<h1>Synk admin</h1>\n");
+    let mut b = header(None);
+    b.push_str("<main class=\"signin\">\n<h1>Sign in</h1>\n");
     if let Some(m) = message {
         let _ = writeln!(b, "<p class=\"notice\" role=\"alert\">{}</p>", esc(m));
     }
@@ -55,99 +97,171 @@ pub(super) fn login(csrf: &str, message: Option<&str>) -> String {
         b,
         "<form class=\"login\" method=\"post\" action=\"/admin/login\">\n\
          <input type=\"hidden\" name=\"csrf\" value=\"{}\">\n\
-         <label for=\"username\">Username</label>\n\
-         <input id=\"username\" name=\"username\" value=\"{}\" readonly autocomplete=\"username\">\n\
+         <input class=\"sr\" id=\"username\" name=\"username\" value=\"{}\" readonly \
+         autocomplete=\"username\" aria-label=\"Username\" tabindex=\"-1\">\n\
          <label for=\"password\">Password</label>\n\
          <input id=\"password\" name=\"password\" type=\"password\" required autofocus \
          autocomplete=\"current-password\">\n\
-         <button type=\"submit\">Log in</button>\n</form>\n",
+         <button type=\"submit\" class=\"primary\">Sign in</button>\n</form>\n\
+         <p class=\"muted\">Only the server owner can sign in.</p>\n</main>\n",
         esc(csrf),
         super::ADMIN_USERNAME,
     );
+    b.push_str(DECO_LARGE);
     shell(&b)
 }
 
-/// The dashboard.
+/// A dashboard tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tab {
+    /// Accounts waiting for approval (the default).
+    Waiting,
+    /// Approved accounts.
+    Approved,
+    /// Disabled accounts.
+    Disabled,
+}
+
+impl Tab {
+    /// The tab named by the `tab` query value; anything unknown is [`Tab::Waiting`].
+    pub(super) fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("approved") => Self::Approved,
+            Some("disabled") => Self::Disabled,
+            _ => Self::Waiting,
+        }
+    }
+
+    /// The `tab` query value.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Approved => "approved",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    /// The account status listed under this tab.
+    pub(super) fn status(self) -> AccountStatus {
+        match self {
+            Self::Waiting => AccountStatus::Pending,
+            Self::Approved => AccountStatus::Approved,
+            Self::Disabled => AccountStatus::Disabled,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Waiting => "Waiting",
+            Self::Approved => "Approved",
+            Self::Disabled => "Disabled",
+        }
+    }
+
+    fn empty(self) -> &'static str {
+        match self {
+            Self::Waiting => "No one is waiting. New accounts appear here.",
+            Self::Approved => "No approved accounts yet.",
+            Self::Disabled => "No disabled accounts.",
+        }
+    }
+}
+
+/// The dashboard: `rows` are the accounts of `tab`; `domain` is the public domain, if
+/// configured; `now` is Unix seconds (for "2 h ago").
 pub(super) fn dashboard(
     csrf: &str,
     counts: &Counts,
-    waiting: &[AccountRow],
-    accounts: &[AccountRow],
+    tab: Tab,
+    rows: &[AccountRow],
+    domain: Option<&str>,
+    now: i64,
 ) -> String {
     let csrf = esc(csrf);
-    let mut b = String::new();
+    let mut end = String::new();
+    if let Some(d) = domain {
+        let _ = writeln!(end, "<span class=\"domain\">{}</span>", esc(d));
+    }
+    let _ = writeln!(
+        end,
+        "<form method=\"post\" action=\"/admin/logout\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <button type=\"submit\" class=\"link\">Log out</button></form>"
+    );
+    let mut b = header(Some(&format!("<div class=\"hend\">{end}</div>\n")));
+    b.push_str(DECO_SMALL);
+    let mut stats = format!(
+        "{} waiting · {} approved · {} disabled",
+        counts.pending, counts.approved, counts.disabled
+    );
+    if counts.rejected > 0 {
+        let _ = write!(stats, " · {} rejected", counts.rejected);
+    }
+    let _ = write!(
+        stats,
+        " · {} {} · {} held",
+        counts.active_holds,
+        if counts.active_holds == 1 {
+            "hold"
+        } else {
+            "holds"
+        },
+        bytes(counts.held_bytes)
+    );
     let _ = write!(
         b,
-        "<header>\n<h1><img src=\"/admin/favicon.svg\" width=\"24\" height=\"24\" alt=\"\">\
-         Synk admin</h1>\n\
-         <form method=\"post\" action=\"/admin/logout\">\
-         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
-         <button type=\"submit\" class=\"quiet\">Log out</button></form>\n</header>\n"
+        "<main>\n<h1>Accounts</h1>\n<p class=\"stats\">{stats}</p>\n\
+         <nav class=\"tabs\" aria-label=\"Accounts\">\n"
     );
-    let _ = writeln!(
-        b,
-        "<p class=\"counts\">Accounts: {} waiting · {} approved · {} rejected · {} disabled \
-         · Holds: {} active, {} held</p>",
-        counts.pending,
-        counts.approved,
-        counts.rejected,
-        counts.disabled,
-        counts.active_holds,
-        bytes(counts.held_bytes),
-    );
-
-    b.push_str("<section>\n<h2>Waiting for approval</h2>\n");
-    if waiting.is_empty() {
-        b.push_str("<p class=\"muted\">Nobody is waiting.</p>\n");
-    } else {
-        b.push_str(
-            "<table>\n<thead><tr><th>Username</th><th>Registered</th><th>Device key</th>\
-             <th></th></tr></thead>\n<tbody>\n",
+    for (t, n) in [
+        (Tab::Waiting, counts.pending),
+        (Tab::Approved, counts.approved),
+        (Tab::Disabled, counts.disabled),
+    ] {
+        let current = if t == tab {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            b,
+            "<a href=\"/admin?tab={}\"{current}>{}<span class=\"n\">{n}</span></a>",
+            t.key(),
+            t.label()
         );
-        for a in waiting {
-            let _ = writeln!(
-                b,
-                "<tr><td>@{}</td><td>{}</td><td><code>{}</code></td><td class=\"actions\">{}{}</td></tr>",
-                esc(a.username.as_str()),
-                date(a.created_at),
-                fingerprint(&a.device_key),
-                button(a.id, "approve", "Approve", "", &csrf),
-                button(a.id, "reject", "Reject", "danger", &csrf),
-            );
-        }
-        b.push_str("</tbody>\n</table>\n");
     }
-    b.push_str("</section>\n");
+    b.push_str("</nav>\n");
 
-    b.push_str("<section>\n<h2>Accounts</h2>\n");
-    if accounts.is_empty() {
-        b.push_str("<p class=\"muted\">No approved accounts yet.</p>\n");
+    if rows.is_empty() {
+        let _ = writeln!(b, "<p class=\"empty\">{}</p>", tab.empty());
     } else {
         b.push_str(
-            "<table>\n<thead><tr><th>Username</th><th>Status</th><th>Registered</th>\
-             <th></th></tr></thead>\n<tbody>\n",
+            "<table>\n<thead><tr><th>Username</th><th>Registered</th>\
+             <th class=\"key\">Device key</th><th></th></tr></thead>\n<tbody>\n",
         );
-        for a in accounts {
-            let (status, action) = match a.status {
-                AccountStatus::Disabled => (
-                    "<span class=\"off\">Disabled</span>",
-                    button(a.id, "enable", "Enable", "", &csrf),
+        for a in rows {
+            let actions = match tab {
+                Tab::Waiting => format!(
+                    "{}{}",
+                    button(a.id, "approve", "Approve", "primary", &csrf),
+                    button(a.id, "reject", "Reject", "danger", &csrf)
                 ),
-                _ => (
-                    "Approved",
-                    button(a.id, "disable", "Disable", "danger", &csrf),
-                ),
+                Tab::Approved => button(a.id, "disable", "Disable", "danger", &csrf),
+                Tab::Disabled => button(a.id, "enable", "Enable", "link", &csrf),
             };
             let _ = writeln!(
                 b,
-                "<tr><td>@{}</td><td>{status}</td><td>{}</td><td class=\"actions\">{action}</td></tr>",
+                "<tr><td class=\"user\">@{}</td><td class=\"when\"><time title=\"{}\">{}</time></td>\
+                 <td class=\"key\">{}</td><td class=\"actions\">{actions}</td></tr>",
                 esc(a.username.as_str()),
                 date(a.created_at),
+                ago(now, a.created_at),
+                fingerprint(&a.device_key),
             );
         }
         b.push_str("</tbody>\n</table>\n");
     }
-    b.push_str("</section>\n");
+    b.push_str("</main>\n");
     shell(&b)
 }
 
@@ -213,6 +327,20 @@ pub(super) fn date(unix: i64) -> String {
     )
 }
 
+/// How long ago `then` was: `just now`, `5 min ago`, `2 h ago`, `3 d ago`; a month or
+/// more (or a time in the future) shows the date.
+pub(super) fn ago(now: i64, then: i64) -> String {
+    let d = now - then;
+    match d {
+        ..0 => date(then),
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", d / 60),
+        3600..86_400 => format!("{} h ago", d / 3600),
+        86_400..2_592_000 => format!("{} d ago", d / 86_400),
+        _ => date(then),
+    }
+}
+
 /// Decimal bytes: `0 B`, `950 KB`, `1.2 GB`.
 pub(super) fn bytes(n: i64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -260,11 +388,132 @@ mod tests {
         assert_ne!(f, fingerprint(&DeviceKey([5; 65])));
     }
 
+    fn row(id: i64, name: &str) -> AccountRow {
+        AccountRow {
+            id,
+            username: synk_proto::username::Username::parse(name).expect("username"),
+            device_key: DeviceKey([4; 65]),
+            status: AccountStatus::Pending,
+            created_at: 1_000,
+        }
+    }
+
+    fn page_of(tab: Tab, rows: &[AccountRow]) -> String {
+        let counts = Counts {
+            pending: 2,
+            approved: 5,
+            disabled: 1,
+            rejected: 0,
+            active_holds: 1,
+            held_bytes: 41_000_000,
+        };
+        dashboard("tok", &counts, tab, rows, Some("files.example"), 8_200)
+    }
+
     #[test]
-    fn pages_have_no_scripts_or_inline_styles() {
+    fn unknown_tabs_fall_back_to_waiting() {
+        assert_eq!(Tab::parse(None), Tab::Waiting);
+        assert_eq!(Tab::parse(Some("waiting")), Tab::Waiting);
+        assert_eq!(Tab::parse(Some("approved")), Tab::Approved);
+        assert_eq!(Tab::parse(Some("disabled")), Tab::Disabled);
+        assert_eq!(Tab::parse(Some("rejected")), Tab::Waiting);
+        assert_eq!(Tab::parse(Some("")), Tab::Waiting);
+        assert_eq!(Tab::parse(Some("<script>")), Tab::Waiting);
+    }
+
+    #[test]
+    fn each_tab_renders_its_actions() {
+        let rows = [row(7, "amina")];
+        let w = page_of(Tab::Waiting, &rows);
+        assert!(w.contains("/admin/accounts/7/approve") && w.contains("/admin/accounts/7/reject"));
+        assert!(!w.contains("/disable") && !w.contains("/enable"));
+        let a = page_of(Tab::Approved, &rows);
+        assert!(a.contains("/admin/accounts/7/disable"));
+        assert!(!a.contains("/approve") && !a.contains("/reject") && !a.contains("/enable"));
+        let d = page_of(Tab::Disabled, &rows);
+        assert!(d.contains("/admin/accounts/7/enable"));
+        assert!(!d.contains("/disable") && !d.contains("/approve") && !d.contains("/reject"));
+        for p in [w, a, d] {
+            assert!(p.contains("name=\"csrf\" value=\"tok\""));
+            assert!(p.contains("@amina") && p.contains("2 h ago"));
+            assert!(p.contains("action=\"/admin/logout\""));
+            assert!(p.contains("files.example"));
+        }
+    }
+
+    #[test]
+    fn tabs_show_counts_and_mark_the_current_one() {
+        let p = page_of(Tab::Approved, &[]);
+        assert!(p.contains("<a href=\"/admin?tab=approved\" aria-current=\"page\">Approved"));
+        assert!(p.contains("<a href=\"/admin?tab=waiting\">Waiting<span class=\"n\">2</span>"));
+        assert!(p.contains("2 waiting · 5 approved · 1 disabled · 1 hold · 41.0 MB held"));
+        assert_eq!(p.matches("aria-current").count(), 1);
+        assert!(p.contains("No approved accounts yet."));
+        assert!(
+            page_of(Tab::Waiting, &[]).contains("No one is waiting. New accounts appear here.")
+        );
+        assert!(page_of(Tab::Disabled, &[]).contains("No disabled accounts."));
+        assert!(!page_of(Tab::Waiting, &[]).contains("<table"));
+    }
+
+    #[test]
+    fn rejected_count_stays_in_the_stats_when_there_are_any() {
+        let counts = Counts {
+            rejected: 3,
+            ..Counts::default()
+        };
+        let p = dashboard("t", &counts, Tab::Waiting, &[], None, 0);
+        assert!(p.contains("0 disabled · 3 rejected · 0 holds"));
+        assert!(!p.contains("class=\"domain\""));
+    }
+
+    #[tokio::test]
+    async fn dashboard_escapes_values() {
+        let counts = Counts::default();
+        let p = dashboard(
+            "\"><b>",
+            &counts,
+            Tab::Waiting,
+            &[row(1, "bob")],
+            Some("<i>x</i>"),
+            0,
+        );
+        assert!(!p.contains("<b>") && !p.contains("<i>"));
+        assert!(p.contains("&quot;&gt;&lt;b&gt;") && p.contains("&lt;i&gt;x"));
+        let e = error_body("<script>alert(1)</script>").await;
+        assert!(!e.contains("<script>") && e.contains("&lt;script&gt;"));
+    }
+
+    async fn error_body(message: &str) -> String {
+        let res = error(StatusCode::FORBIDDEN, message);
+        let body = axum::body::to_bytes(res.into_body(), 1 << 20)
+            .await
+            .expect("body");
+        String::from_utf8(body.to_vec()).expect("utf8")
+    }
+
+    #[test]
+    fn relative_times() {
+        assert_eq!(ago(100, 100), "just now");
+        assert_eq!(ago(1_000, 700), "5 min ago");
+        assert_eq!(ago(10_000, 2_800), "2 h ago");
+        assert_eq!(ago(300_000, 0), "3 d ago");
+        assert_eq!(ago(5_000_000, 0), "1970-01-01 00:00 UTC");
+        assert_eq!(ago(0, 5), "1970-01-01 00:00 UTC");
+    }
+
+    #[tokio::test]
+    async fn pages_have_no_scripts_or_inline_styles() {
         let page = login("tok", Some("<b>"));
         assert!(page.contains("&lt;b&gt;"));
-        for p in [page, dashboard("tok", &Counts::default(), &[], &[])] {
+        assert!(page.contains("Sign in") && page.contains("name=\"username\""));
+        let all = [
+            page,
+            page_of(Tab::Waiting, &[row(1, "abc")]),
+            page_of(Tab::Approved, &[]),
+            error_body("x").await,
+        ];
+        for p in all {
             assert!(!p.contains("<script"));
             assert!(!p.contains("style="));
             assert!(!p.contains("http://") && !p.contains("https://"));
