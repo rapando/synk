@@ -263,6 +263,26 @@ existed before this feature are already approved. You approve them on a small we
 To change the passphrase, edit `.env` and restart `synk-server`. Failed logins appear in
 the logs as `admin login failed` (never with the password).
 
+### 5c. TCP congestion control
+
+Relayed transfers and held-file uploads/downloads cross TCP between the client and
+Caddy (and between synk-server and object storage). Linux's default, CUBIC, slows down
+sharply under random loss, which is common on mobile networks; the `tests/net` baseline
+measured relayed `lossy-wifi` below 0.55 Mbit/s. The compose file therefore sets
+`net.ipv4.tcp_congestion_control` to `SYNK_TCP_CONGESTION` (default `bbr`) for Caddy
+and synk-server only. It changes how fast this side sends (server -> client); the
+client's own stack still decides the upload direction.
+
+BBR needs the host's `tcp_bbr` module. Docker loads it when the container starts, and
+`server-bootstrap.sh provision` also loads it at every boot. Check after a deploy:
+
+    vm$ docker compose exec caddy cat /proc/sys/net/ipv4/tcp_congestion_control   # bbr
+
+If a container fails to start with `invalid argument` on that sysctl, the kernel has
+no BBR: set `SYNK_TCP_CONGESTION=cubic` in `.env` and run `docker compose up -d`.
+The speed effect has not been measured yet; measure it with the network-testing
+profiles (relayed `4g` and `lossy-wifi`) before quoting numbers.
+
 ## 6. Hold storage
 
 Choose one. Held files are always encrypted end to end; the server cannot read them.
