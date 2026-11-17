@@ -7,7 +7,7 @@ Rust engine (iroh/QUIC) + Rust server + Flutter app (macOS arm64, Android). Peer
 
 ## Commands
 
-`just check` (fmt-check + lint + test; run before reporting) · `just fmt` · `just lint` (clippy `-D warnings`, flutter analyze) · `just test` · `just codegen` / `just codegen-check` (bridge bindings; commit them) · `just cli <args>` · `just run-macos` (needs Xcode + CocoaPods) · `just build-android` (debug APK; first run installs the NDK)
+`just check` (fmt-check + lint + test; run before reporting) · `just fmt` · `just lint` (clippy `-D warnings`, flutter analyze) · `just test` · `just codegen` / `just codegen-check` (bridge bindings; commit them) · `just cli <args>` · `just run-macos` (needs Xcode + CocoaPods) · `make mac` / `make mac-run` / `make doctor` (local release builds with the live-server defines; `make` delegates codegen and check to `just`) · `just build-android` (debug APK; first run installs the NDK)
 
 ## Conventions
 
