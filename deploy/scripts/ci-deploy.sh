@@ -400,6 +400,14 @@ timeout 600 docker compose pull --quiet postgres caddy cert-sync
 # Waits until every container is healthy (the first start also waits for the relay
 # certificate, so DNS must already point here).
 docker compose up -d --no-build --remove-orphans --wait --wait-timeout "$wait_secs"
+# `up` does not restart Caddy when only the mounted Caddyfile changed: reload it so the
+# new config applies. A Caddy that `up` just (re)created already read it, so a missing
+# container is only reported; a failed reload (bad Caddyfile) fails the deploy.
+if [ -n "$(docker compose ps -q --status running caddy)" ]; then
+  timeout 60 docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+else
+  echo "caddy is not running; skipping the config reload"
+fi
 docker compose ps
 # Keep the three newest server images (rollback), drop older ones and dangling layers.
 docker image ls synk-server --format '{{.CreatedAt}}|{{.Tag}}' | sort -r | awk -F'|' 'NR > 3 {print $2}' \

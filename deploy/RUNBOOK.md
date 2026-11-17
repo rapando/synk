@@ -468,6 +468,7 @@ re-sent.
     $ rsync ... (as in §4)            # or: vm$ cd /opt/synk && git pull
     vm$ cd /opt/synk/deploy && docker compose build synk-server
     vm$ docker compose up -d
+    vm$ docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile   # if the Caddyfile changed
     vm$ docker compose ps                    # all healthy
     $ SYNK_DOMAIN=example.com SYNK_CLI="cargo run -q --release -p synk-cli --" deploy/scripts/smoke.sh
 
@@ -763,8 +764,10 @@ and by hand: Actions -> Deploy -> Run workflow (branch `main`), with inputs
    - `docker compose pull postgres caddy cert-sync`, then
      `docker compose up -d --no-build --remove-orphans --wait` (up to 15 min: the first
      start waits for the relay certificate, so **DNS must point at the VM first**).
-     Migrations run when `synk-server` starts (§8). On failure it prints the last log
-     lines of each service;
+     Migrations run when `synk-server` starts (§8). Then
+     `docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile`, because
+     `up` does not restart Caddy for a changed Caddyfile; a failed reload fails the
+     deploy. On failure it prints the last log lines of each service;
    - keeps the three newest `synk-server` images (for rollback) and prunes the rest;
    - waits for `https://api.<domain>/healthz` (5 min), then runs
      `deploy/scripts/smoke.sh` with `SMOKE_ACCOUNTS=0`: health, relay over TLS and plain
