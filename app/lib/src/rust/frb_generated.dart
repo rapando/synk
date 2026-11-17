@@ -2519,8 +2519,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransferDetails dco_decode_transfer_details(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return TransferDetails(
       transfer: dco_decode_transfer_view(arr[0]),
       speedBytesPerSec: dco_decode_opt_box_autoadd_f_64(arr[1]),
@@ -2536,6 +2536,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       verifiedBytes: dco_decode_i_64(arr[11]),
       verifiedParts: dco_decode_i_64(arr[12]),
       totalParts: dco_decode_i_64(arr[13]),
+      preparingMs: dco_decode_opt_box_autoadd_i_64(arr[14]),
+      sendingMs: dco_decode_opt_box_autoadd_i_64(arr[15]),
+      finishingMs: dco_decode_opt_box_autoadd_i_64(arr[16]),
     );
   }
 
@@ -3448,6 +3451,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_verifiedBytes = sse_decode_i_64(deserializer);
     var var_verifiedParts = sse_decode_i_64(deserializer);
     var var_totalParts = sse_decode_i_64(deserializer);
+    var var_preparingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sendingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_finishingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     return TransferDetails(
       transfer: var_transfer,
       speedBytesPerSec: var_speedBytesPerSec,
@@ -3463,6 +3469,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       verifiedBytes: var_verifiedBytes,
       verifiedParts: var_verifiedParts,
       totalParts: var_totalParts,
+      preparingMs: var_preparingMs,
+      sendingMs: var_sendingMs,
+      finishingMs: var_finishingMs,
     );
   }
 
@@ -4377,6 +4386,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.verifiedBytes, serializer);
     sse_encode_i_64(self.verifiedParts, serializer);
     sse_encode_i_64(self.totalParts, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.preparingMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.sendingMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.finishingMs, serializer);
   }
 
   @protected

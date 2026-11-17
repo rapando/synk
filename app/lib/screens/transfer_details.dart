@@ -270,7 +270,13 @@ class TransferDetailsView extends ConsumerWidget {
       if (moving && speed != null && speed > 0)
         (l10n.detailsSpeed, l10n.speed(formatBytes(l10n, speed.round()))),
       if (moving && left != null)
-        (l10n.detailsTimeLeft, formatDuration(l10n, left)),
+        (
+          l10n.detailsTimeLeft,
+          [
+            ?_routeWord(l10n, d.route),
+            formatDuration(l10n, left),
+          ].join(l10n.statusSeparator),
+        ),
       if (_route(l10n, d.route, wifi: wifi) case final route?)
         (l10n.detailsRoute, route),
       if (raw != null && wire != null && raw > 0)
@@ -307,6 +313,15 @@ class TransferDetailsView extends ConsumerWidget {
     TransferRoute.held => l10n.routeHeld,
     TransferRoute.unknown => null,
   };
+
+  /// The route beside the time left ("Relayed · 4 h" explains itself).
+  static String? _routeWord(AppLocalizations l10n, TransferRoute route) =>
+      switch (route) {
+        TransferRoute.direct => l10n.routeDirect,
+        TransferRoute.relayed => l10n.routeRelayed,
+        TransferRoute.held => l10n.routeHeld,
+        TransferRoute.unknown => null,
+      };
 
   static String _compression(AppLocalizations l10n, int raw, int wire) {
     final saved = ((raw - wire) * 100 / raw).round();

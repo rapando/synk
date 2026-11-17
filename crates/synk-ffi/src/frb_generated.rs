@@ -3330,6 +3330,9 @@ impl SseDecode for crate::api::types::TransferDetails {
         let mut var_verifiedBytes = <i64>::sse_decode(deserializer);
         let mut var_verifiedParts = <i64>::sse_decode(deserializer);
         let mut var_totalParts = <i64>::sse_decode(deserializer);
+        let mut var_preparingMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_sendingMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_finishingMs = <Option<i64>>::sse_decode(deserializer);
         return crate::api::types::TransferDetails {
             transfer: var_transfer,
             speed_bytes_per_sec: var_speedBytesPerSec,
@@ -3345,6 +3348,9 @@ impl SseDecode for crate::api::types::TransferDetails {
             verified_bytes: var_verifiedBytes,
             verified_parts: var_verifiedParts,
             total_parts: var_totalParts,
+            preparing_ms: var_preparingMs,
+            sending_ms: var_sendingMs,
+            finishing_ms: var_finishingMs,
         };
     }
 }
@@ -4411,6 +4417,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TransferDetails {
             self.verified_bytes.into_into_dart().into_dart(),
             self.verified_parts.into_into_dart().into_dart(),
             self.total_parts.into_into_dart().into_dart(),
+            self.preparing_ms.into_into_dart().into_dart(),
+            self.sending_ms.into_into_dart().into_dart(),
+            self.finishing_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5357,6 +5366,9 @@ impl SseEncode for crate::api::types::TransferDetails {
         <i64>::sse_encode(self.verified_bytes, serializer);
         <i64>::sse_encode(self.verified_parts, serializer);
         <i64>::sse_encode(self.total_parts, serializer);
+        <Option<i64>>::sse_encode(self.preparing_ms, serializer);
+        <Option<i64>>::sse_encode(self.sending_ms, serializer);
+        <Option<i64>>::sse_encode(self.finishing_ms, serializer);
     }
 }
 

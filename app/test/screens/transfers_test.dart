@@ -33,7 +33,7 @@ void main() {
       expect(find.text('115 of 180 MB'), findsWidgets);
       for (final (label, value) in [
         ('Speed', '43 MB/s'),
-        ('Time left', '2 s'),
+        ('Time left', 'Direct · 2 s'),
         ('Route', 'Direct'),
         ('Compression', '34% smaller'),
         ('Verified', '438 of 687 parts'),

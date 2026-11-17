@@ -601,6 +601,9 @@ class TransferDetails {
     required this.verifiedBytes,
     required this.verifiedParts,
     required this.totalParts,
+    this.preparing,
+    this.sending,
+    this.finishing,
   });
 
   final Transfer transfer;
@@ -630,6 +633,16 @@ class TransferDetails {
   final int verifiedBytes;
   final int verifiedParts;
   final int totalParts;
+
+  /// Stage timings seen in this run (null until both ends were seen): start to
+  /// the first verified bytes (hashing, offer, connecting).
+  final Duration? preparing;
+
+  /// First to last verified byte.
+  final Duration? sending;
+
+  /// Last verified byte to Delivered/Saved (final checks, save, confirmation).
+  final Duration? finishing;
 }
 
 // ---------------------------------------------------------------- notices, state

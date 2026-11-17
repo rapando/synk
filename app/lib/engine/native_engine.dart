@@ -229,6 +229,9 @@ class NativeEngine implements EngineBackend {
       verifiedBytes: d.verifiedBytes,
       verifiedParts: d.verifiedParts,
       totalParts: d.totalParts,
+      preparing: _msOrNull(d.preparingMs),
+      sending: _msOrNull(d.sendingMs),
+      finishing: _msOrNull(d.finishingMs),
     );
   });
 
@@ -291,6 +294,8 @@ rt.SynkConfig _config(EngineConfig c) => rt.SynkConfig(
 DateTime _time(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
 
 DateTime? _timeOrNull(int? ms) => ms == null ? null : _time(ms);
+
+Duration? _msOrNull(int? ms) => ms == null ? null : Duration(milliseconds: ms);
 
 Identity _identity(rt.IdentityStatus s) => Identity(
   kind: IdentityKind.values.byName(s.kind.name),

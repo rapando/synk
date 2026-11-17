@@ -1072,7 +1072,9 @@ class TransferDetails {
   /// Smoothed verified bytes per second while moving.
   final double? speedBytesPerSec;
 
-  /// Seconds left at that speed.
+  /// Seconds left: hidden for the first seconds of a moving stretch, then the
+  /// smoothed recent speed blended with the average since start (or since the last
+  /// route change). Shown beside `route`.
   final PlatformInt64? etaSecs;
 
   /// Current route.
@@ -1109,6 +1111,18 @@ class TransferDetails {
   /// Parts in total.
   final PlatformInt64 totalParts;
 
+  /// Milliseconds from the start of this run to the first verified bytes (hashing,
+  /// offer, connecting). Seen in this run only; the engine reports no stage timings.
+  final PlatformInt64? preparingMs;
+
+  /// Milliseconds from the first to the last verified byte (this run).
+  final PlatformInt64? sendingMs;
+
+  /// Milliseconds from the last verified byte to Delivered/Saved: final checks, save
+  /// and the receiver's confirmation (this run). Verification itself happens per
+  /// part while sending.
+  final PlatformInt64? finishingMs;
+
   const TransferDetails({
     required this.transfer,
     this.speedBytesPerSec,
@@ -1124,6 +1138,9 @@ class TransferDetails {
     required this.verifiedBytes,
     required this.verifiedParts,
     required this.totalParts,
+    this.preparingMs,
+    this.sendingMs,
+    this.finishingMs,
   });
 
   @override
@@ -1141,7 +1158,10 @@ class TransferDetails {
       heldExpiresAt.hashCode ^
       verifiedBytes.hashCode ^
       verifiedParts.hashCode ^
-      totalParts.hashCode;
+      totalParts.hashCode ^
+      preparingMs.hashCode ^
+      sendingMs.hashCode ^
+      finishingMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1161,7 +1181,10 @@ class TransferDetails {
           heldExpiresAt == other.heldExpiresAt &&
           verifiedBytes == other.verifiedBytes &&
           verifiedParts == other.verifiedParts &&
-          totalParts == other.totalParts;
+          totalParts == other.totalParts &&
+          preparingMs == other.preparingMs &&
+          sendingMs == other.sendingMs &&
+          finishingMs == other.finishingMs;
 }
 
 /// Which way the files move.

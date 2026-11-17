@@ -520,11 +520,7 @@ fn details_report_speed_parts_and_compression() {
     #[allow(clippy::cast_precision_loss)]
     let expected = (LEAF_BYTES * 2) as f64;
     assert_eq!(d.speed_bytes_per_sec, Some(expected));
-    assert_eq!(
-        d.eta_secs,
-        Some(2),
-        "2 leaves and a byte left at 2 leaves/s"
-    );
+    assert_eq!(d.eta_secs, None, "no time left in the first seconds");
     assert_eq!((d.verified_parts, d.total_parts), (2, 5));
     assert_eq!(d.compression_saved_bytes, Some(600));
     assert_eq!((d.route, d.route_since), (RouteKind::Relayed, Some(5)));
@@ -536,6 +532,202 @@ fn details_report_speed_parts_and_compression() {
     );
     let d = m.details(&tid(1)).expect("details");
     assert_eq!((d.speed_bytes_per_sec, d.eta_secs), (None, None));
+}
+
+/// Feeds an incoming send of `total` bytes: one progress event per 500 ms from `t`
+/// (seconds after `t0`), at `rate(i)` bytes/s for sample `i`; returns the bytes done
+/// and the ETA after each sample.
+fn feed(
+    m: &mut Model,
+    t0: Instant,
+    from_ms: u64,
+    done: &mut u64,
+    total: u64,
+    samples: usize,
+    rate: impl Fn(usize) -> u64,
+) -> Vec<Option<i64>> {
+    let mut out = Vec::new();
+    for i in 0..samples {
+        *done = (*done + rate(i) / 2).min(total);
+        let ms = from_ms + 500 * (i as u64 + 1);
+        m.apply(
+            progress(tid(1), *done, total),
+            t0 + Duration::from_millis(ms),
+            i64::try_from(ms).unwrap_or(i64::MAX),
+        );
+        out.push(m.details(&tid(1)).expect("details").eta_secs);
+    }
+    out
+}
+
+const MB: u64 = 1_000_000;
+
+#[test]
+fn time_left_is_hidden_at_first() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let total = 1000 * MB;
+    m.apply(added(tid(1), Direction::Incoming, &[total]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    m.apply(progress(tid(1), 0, total), t0, 0);
+    let mut done = 0;
+    // 4.5 s of samples: still hidden.
+    let etas = feed(&mut m, t0, 0, &mut done, total, 9, |_| 10 * MB);
+    assert!(etas.iter().all(Option::is_none), "{etas:?}");
+    // From 5 s on it is shown: ~995 MB left at 10 MB/s.
+    let etas = feed(&mut m, t0, 4500, &mut done, total, 2, |_| 10 * MB);
+    let eta = etas[1].expect("shown after 5 s");
+    assert!((90..=110).contains(&eta), "{eta}");
+}
+
+#[test]
+fn time_left_needs_some_bytes_moved() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let total = 1000 * MB;
+    m.apply(added(tid(1), Direction::Incoming, &[total]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    m.apply(progress(tid(1), 0, total), t0, 0);
+    let mut done = 0;
+    // 10 s at a trickle: fewer than ETA_MIN_BYTES moved.
+    let etas = feed(&mut m, t0, 0, &mut done, total, 20, |_| 1000);
+    assert!(done < ETA_MIN_BYTES);
+    assert!(etas.iter().all(Option::is_none), "{etas:?}");
+}
+
+#[test]
+fn time_left_is_stable_under_a_noisy_rate() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let total = 2000 * MB;
+    m.apply(added(tid(1), Direction::Incoming, &[total]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    m.apply(progress(tid(1), 0, total), t0, 0);
+    let mut done = 0;
+    // Alternating 4 and 16 MB/s (average 10 MB/s) for 30 s.
+    let noisy = |i: usize| if i.is_multiple_of(2) { 4 * MB } else { 16 * MB };
+    let etas = feed(&mut m, t0, 0, &mut done, total, 60, noisy);
+    let shown: Vec<i64> = etas.iter().skip(20).map(|e| e.expect("shown")).collect();
+    for w in shown.windows(2) {
+        // One sample (500 ms) later the estimate moves by well under the 4x swing of
+        // the instantaneous rate.
+        let (a, b) = (w[0] as f64, w[1] as f64);
+        assert!((a - b).abs() / a < 0.25, "{a} -> {b} in {shown:?}");
+    }
+    // And it is near the truth: bytes left at the 10 MB/s average.
+    let truth = (total - done) / (10 * MB);
+    let last = *shown.last().expect("some") as u64;
+    assert!(last.abs_diff(truth) * 4 <= truth, "{last} vs {truth}");
+}
+
+#[test]
+fn time_left_recovers_after_a_pause_and_a_stall() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let total = 2000 * MB;
+    m.apply(added(tid(1), Direction::Incoming, &[total]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    m.apply(progress(tid(1), 0, total), t0, 0);
+    let mut done = 0;
+    feed(&mut m, t0, 0, &mut done, total, 20, |_| 10 * MB);
+    // Paused: hidden, and hidden again for the first seconds after resuming.
+    m.apply(
+        state(tid(1), TransferState::Paused(PauseReason::Offline)),
+        t0 + Duration::from_secs(10),
+        10_000,
+    );
+    assert_eq!(m.details(&tid(1)).expect("details").eta_secs, None);
+    m.apply(
+        state(tid(1), TransferState::Receiving),
+        t0 + Duration::from_secs(60),
+        60_000,
+    );
+    m.apply(
+        progress(tid(1), done, total),
+        t0 + Duration::from_secs(60),
+        60_000,
+    );
+    // Resumed at 20 MB/s: the old 10 MB/s does not linger.
+    let etas = feed(&mut m, t0, 60_000, &mut done, total, 20, |_| 20 * MB);
+    assert!(etas[..9].iter().all(Option::is_none), "{etas:?}");
+    let eta = etas[19].expect("shown") as u64;
+    let truth = (total - done) / (20 * MB);
+    assert!(eta.abs_diff(truth) * 5 <= truth, "{eta} vs {truth}");
+    // A stall without a pause (no bytes for 5 s) then 20 MB/s again: the estimate
+    // comes back near the truth within a few seconds.
+    let at = 70_000;
+    let etas = feed(&mut m, t0, at, &mut done, total, 10, |_| 0);
+    assert!(etas.iter().all(|e| e.is_none_or(|s| s >= 0)), "{etas:?}");
+    let etas = feed(&mut m, t0, at + 5000, &mut done, total, 16, |_| 20 * MB);
+    let eta = etas[15].expect("shown") as u64;
+    let truth = (total - done) / (20 * MB);
+    assert!(eta.abs_diff(truth) * 2 <= truth, "{eta} vs {truth}");
+}
+
+#[test]
+fn a_route_change_restarts_the_average() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let total = 4000 * MB;
+    m.apply(added(tid(1), Direction::Incoming, &[total]), t0, 0);
+    m.apply(state(tid(1), TransferState::Receiving), t0, 0);
+    let route = |r| TransferEvent::Route {
+        id: tid(1),
+        route: r,
+    };
+    m.apply(route(Route::Direct), t0, 0);
+    m.apply(progress(tid(1), 0, total), t0, 0);
+    let mut done = 0;
+    // 60 s Direct at 50 MB/s, then Relayed at 2 MB/s.
+    feed(&mut m, t0, 0, &mut done, total, 120, |_| 50 * MB);
+    m.apply(route(Route::Relayed), t0 + Duration::from_secs(60), 60_000);
+    let etas = feed(&mut m, t0, 60_000, &mut done, total, 20, |_| 2 * MB);
+    assert!(etas.iter().all(|e| e.is_some_and(|s| s >= 0)), "{etas:?}");
+    // 10 s later the estimate follows the relayed rate, not the 60 s Direct average.
+    let eta = etas[19].expect("shown") as u64;
+    let truth = (total - done) / (2 * MB);
+    assert!(eta.abs_diff(truth) * 2 <= truth, "{eta} vs {truth}");
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!(d.route, RouteKind::Relayed, "shown beside the estimate");
+}
+
+#[test]
+fn eta_from_is_never_negative_or_nan() {
+    assert_eq!(eta_from(0, 0.0), Some(0));
+    assert_eq!(eta_from(0, f64::NAN), Some(0));
+    assert_eq!(eta_from(100, 0.0), None);
+    assert_eq!(eta_from(100, -5.0), None);
+    assert_eq!(eta_from(100, f64::NAN), None);
+    assert_eq!(eta_from(100, f64::INFINITY), None);
+    assert_eq!(eta_from(u64::MAX, 1e-9), None, "beyond a week is not shown");
+    assert_eq!(eta_from(100, f64::MIN_POSITIVE), None);
+    assert_eq!(eta_from(100, 50.0), Some(2));
+    assert_eq!(eta_from(101, 50.0), Some(3));
+}
+
+#[test]
+fn stage_durations_come_from_existing_events() {
+    let t0 = Instant::now();
+    let mut m = model();
+    let size = 8 * LEAF_BYTES;
+    m.apply(added(tid(1), Direction::Outgoing, &[size]), t0, 1_000);
+    m.apply(state(tid(1), TransferState::Sending), t0, 1_000);
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!(
+        (d.preparing_ms, d.sending_ms, d.finishing_ms),
+        (None, None, None)
+    );
+    m.apply(progress(tid(1), 0, size), t0, 3_000);
+    m.apply(progress(tid(1), LEAF_BYTES, size), t0, 4_000);
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!((d.preparing_ms, d.sending_ms), (Some(3_000), None));
+    m.apply(progress(tid(1), size, size), t0, 9_000);
+    m.apply(state(tid(1), TransferState::Delivered), t0, 9_500);
+    let d = m.details(&tid(1)).expect("details");
+    assert_eq!(
+        (d.preparing_ms, d.sending_ms, d.finishing_ms),
+        (Some(3_000), Some(5_000), Some(500))
+    );
 }
 
 #[test]

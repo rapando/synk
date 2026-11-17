@@ -66,17 +66,40 @@ pub(crate) fn id_text(id: &TransferId) -> String {
     id.to_base64()
 }
 
-/// Smoothed speed from progress samples.
+/// No time-left estimate before the current moving stretch is this old...
+const ETA_MIN_ELAPSED: Duration = Duration::from_secs(5);
+/// ...and has moved this many verified bytes (four parts).
+const ETA_MIN_BYTES: u64 = 4 * LEAF_BYTES;
+/// The average since start (or since the last route change) joins the estimate once
+/// it covers this long.
+const ETA_MIN_AVERAGE: Duration = Duration::from_secs(2);
+/// Share of the smoothed recent rate in the estimate; the rest is the average.
+const ETA_RECENT_WEIGHT: f64 = 0.5;
+/// Longer estimates are not shown (a near-stall says nothing useful).
+const ETA_MAX_SECS: f64 = 7.0 * 24.0 * 3600.0;
+
+/// Smoothed speed and time-left estimate from progress samples of one moving stretch
+/// (reset whenever the transfer stops moving).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Speed {
     last: Option<(Instant, u64)>,
+    /// Exponential moving average of the sampled rate (bytes/s).
     rate: Option<f64>,
+    /// First sample of this stretch.
+    start: Option<(Instant, u64)>,
+    /// Baseline of the average: the stretch start, or the sample before the last
+    /// route change (the old route's rate says little about the new one).
+    base: Option<(Instant, u64)>,
 }
 
 impl Speed {
     fn sample(&mut self, at: Instant, done: u64) {
         match self.last {
-            None => self.last = Some((at, done)),
+            None => {
+                self.last = Some((at, done));
+                self.start = Some((at, done));
+                self.base = Some((at, done));
+            }
             Some((t0, d0)) => {
                 let dt = at.saturating_duration_since(t0);
                 if dt < SPEED_SAMPLE {
@@ -93,8 +116,111 @@ impl Speed {
         }
     }
 
+    /// The route changed: the average restarts from the latest sample.
+    fn route_changed(&mut self) {
+        if self.last.is_some() {
+            self.base = self.last;
+        }
+    }
+
     fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Seconds left for `left` bytes: hidden until the stretch is
+    /// [`ETA_MIN_ELAPSED`] old and moved [`ETA_MIN_BYTES`]; then the smoothed recent
+    /// rate blended with the average since [`Self::base`], so it does not jump with
+    /// every sample.
+    fn eta_secs(&self, left: u64) -> Option<i64> {
+        let (t_start, d_start) = self.start?;
+        let (t_last, d_last) = self.last?;
+        let recent = self.rate?;
+        if t_last.saturating_duration_since(t_start) < ETA_MIN_ELAPSED
+            || d_last.saturating_sub(d_start) < ETA_MIN_BYTES
+        {
+            return None;
+        }
+        let average = self.base.and_then(|(t_base, d_base)| {
+            let dt = t_last.saturating_duration_since(t_base);
+            #[allow(clippy::cast_precision_loss)]
+            (dt >= ETA_MIN_AVERAGE).then(|| d_last.saturating_sub(d_base) as f64 / dt.as_secs_f64())
+        });
+        let rate = match average {
+            Some(a) => ETA_RECENT_WEIGHT * recent + (1.0 - ETA_RECENT_WEIGHT) * a,
+            None => recent,
+        };
+        eta_from(left, rate)
+    }
+}
+
+/// Whole seconds to move `left` bytes at `rate` bytes/s; `None` for a rate that is not
+/// a positive number or an estimate beyond [`ETA_MAX_SECS`]. Never negative.
+fn eta_from(left: u64, rate: f64) -> Option<i64> {
+    if left == 0 {
+        return Some(0);
+    }
+    if !rate.is_finite() || rate <= 0.0 {
+        return None;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let secs = (left as f64 / rate).ceil();
+    #[allow(clippy::cast_possible_truncation)]
+    (secs.is_finite() && secs <= ETA_MAX_SECS).then(|| secs.max(0.0) as i64)
+}
+
+/// Stage marks of one transfer in this run (Unix milliseconds), taken from existing
+/// engine events: the engine reports no stage timings itself. Not kept in the history.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Stages {
+    /// First `Sending`/`Receiving` in this run, and the verified bytes then.
+    moving_since: Option<(i64, u64)>,
+    /// First progress past that point: verified bytes started to move.
+    first_bytes_at: Option<i64>,
+    /// Every byte verified.
+    all_verified_at: Option<i64>,
+    /// Delivered or Saved.
+    finished_at: Option<i64>,
+}
+
+impl Stages {
+    fn moving(&mut self, at: i64, done: u64) {
+        if self.moving_since.is_none() {
+            self.moving_since = Some((at, done));
+        }
+    }
+
+    fn progress(&mut self, at: i64, done: u64, total: u64) {
+        let Some((_, base)) = self.moving_since else {
+            return;
+        };
+        if self.first_bytes_at.is_none() && done > base {
+            self.first_bytes_at = Some(at);
+        }
+        if self.first_bytes_at.is_some() && self.all_verified_at.is_none() && done >= total {
+            self.all_verified_at = Some(at);
+        }
+    }
+
+    fn finished(&mut self, at: i64) {
+        if self.first_bytes_at.is_some() && self.all_verified_at.is_none() {
+            self.all_verified_at = Some(at);
+        }
+        if self.all_verified_at.is_some() && self.finished_at.is_none() {
+            self.finished_at = Some(at);
+        }
+    }
+
+    /// Milliseconds from start to first verified bytes (hashing, offer, accept,
+    /// connecting), of moving verified bytes, and from the last verified byte to
+    /// Delivered/Saved (final checks, save, receiver's confirmation). Each is `None`
+    /// until both ends of it were seen in this run; pauses inside a stage count.
+    fn durations(&self) -> (Option<i64>, Option<i64>, Option<i64>) {
+        let span = |a: Option<i64>, b: Option<i64>| Some(b?.saturating_sub(a?).max(0));
+        (
+            span(self.moving_since.map(|(t, _)| t), self.first_bytes_at),
+            span(self.first_bytes_at, self.all_verified_at),
+            span(self.all_verified_at, self.finished_at),
+        )
     }
 }
 
@@ -117,6 +243,8 @@ pub(crate) struct Entry {
     /// Held: the hours left last marked for the UI ([`Model::refresh_held`]).
     pub held_hours_shown: Option<u32>,
     pub speed: Speed,
+    /// Stage timings seen in this run.
+    pub stages: Stages,
     pub updated_at: i64,
 }
 
@@ -268,6 +396,7 @@ impl Model {
                     held_expires_at: None,
                     held_hours_shown: None,
                     speed: Speed::default(),
+                    stages: Stages::default(),
                     updated_at,
                 },
             );
@@ -312,6 +441,7 @@ impl Model {
                 held_expires_at: None,
                 held_hours_shown: None,
                 speed: Speed::default(),
+                stages: Stages::default(),
                 updated_at: at,
             });
             entry.live = true;
@@ -373,8 +503,13 @@ impl Model {
                 };
                 entry.held_expires_at = held.map(|e| e.saturating_mul(1000));
                 entry.held_hours_shown = held.map(|e| held_hours_left(e, at / 1000));
-                if !matches!(state, TransferState::Sending | TransferState::Receiving) {
+                if matches!(state, TransferState::Sending | TransferState::Receiving) {
+                    entry.stages.moving(at, entry.rec.done_bytes);
+                } else {
                     entry.speed.reset();
+                }
+                if matches!(state, TransferState::Delivered | TransferState::Saved) {
+                    entry.stages.finished(at);
                 }
                 match outcome_of(state) {
                     Some(outcome) => {
@@ -402,6 +537,8 @@ impl Model {
             TransferEvent::Progress { done, .. } => {
                 entry.rec.done_bytes = done;
                 entry.speed.sample(now, done);
+                let total = entry.total();
+                entry.stages.progress(at, done, total);
                 false
             }
             TransferEvent::FileDone {
@@ -425,6 +562,9 @@ impl Model {
             }
             TransferEvent::Route { route, .. } => {
                 if entry.route != Some(route) {
+                    if entry.route.is_some() {
+                        entry.speed.route_changed();
+                    }
                     entry.route = Some(route);
                     entry.route_since = Some(at);
                 }
@@ -936,8 +1076,8 @@ impl Model {
         let moving = matches!(transfer.status.phase, Phase::Sending | Phase::Receiving);
         let speed = e.speed.rate.filter(|r| moving && *r > 0.0);
         let left = e.total().saturating_sub(e.rec.done_bytes);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-        let eta = speed.map(|r| (left as f64 / r).ceil() as i64);
+        let eta = e.speed.eta_secs(left).filter(|_| moving);
+        let (preparing_ms, sending_ms, finishing_ms) = e.stages.durations();
         let parts = |bytes: u64| bytes.div_ceil(LEAF_BYTES);
         let total_parts: u64 = e.rec.files.iter().map(|f| parts(f.size)).sum();
         let verified_parts: u64 = transfer
@@ -969,6 +1109,9 @@ impl Model {
             verified_bytes: to_i64(e.rec.done_bytes),
             verified_parts: to_i64(verified_parts),
             total_parts: to_i64(total_parts),
+            preparing_ms,
+            sending_ms,
+            finishing_ms,
             transfer,
         })
     }
