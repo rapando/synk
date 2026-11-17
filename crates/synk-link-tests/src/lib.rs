@@ -234,6 +234,7 @@ fn relaxed_limits() -> RateLimits {
         push_token_device: lots,
         me_device: lots,
         admin_login_ip: lots,
+        transfer_report_device: lots,
     }
 }
 
