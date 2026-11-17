@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/rapando/synk/compare/v0.3.2...v0.4.0) (2026-11-17)
+
+
+### Features
+
+* iPhone builds, native-style UI, rename on send, QR linking, admin delete and transfer log ([#24](https://github.com/rapando/synk/issues/24)) ([b922836](https://github.com/rapando/synk/commit/b9228368e87cf7b80c3824c4dd4259a9b64d4fa9))
+* redesign the download page and the admin dashboard ([#22](https://github.com/rapando/synk/issues/22)) ([3051aa5](https://github.com/rapando/synk/commit/3051aa5cc3880672ebfc3f20a9f99cfa340c6c32))
+
 ## [0.3.2](https://github.com/rapando/synk/compare/v0.3.1...v0.3.2) (2026-11-16)
 
 
