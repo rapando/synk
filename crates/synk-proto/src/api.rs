@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::bytes::ByteBuf;
 use crate::chunking::IndexSet;
 use crate::identity::{DeviceCert, DeviceKey, EcdsaSignature, Ed25519Signature, TransportKey};
-use crate::ids::{ChallengeId, HoldId, InviteId, InviteToken, Nonce, SessionToken};
+use crate::ids::{ChallengeId, HoldId, InviteId, InviteToken, Nonce, SessionToken, TransferId};
 use crate::username::Username;
 
 /// Request header carrying the client's protocol version.
@@ -75,6 +75,9 @@ pub mod paths {
     /// `GET` → [`super::MeResponse`]: the caller's username and account status.
     /// Authenticated; answers for every account status.
     pub const ME: &str = "/v1/me";
+    /// `POST` [`super::TransferReportRequest`] → 204. Authenticated, approved accounts
+    /// only; the admin dashboard's Transfers page reads these reports.
+    pub const TRANSFER_REPORT: &str = "/v1/transfers/report";
 }
 
 /// Step 1 of registration.
@@ -545,6 +548,78 @@ pub struct PushTokenRequest {
     pub platform: PushPlatform,
     /// Token from the platform SDK (a secret; never logged).
     pub token: String,
+}
+
+/// Which side of a transfer the reporting device was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportDirection {
+    /// The reporter sent the file.
+    Sent,
+    /// The reporter received the file.
+    Received,
+}
+
+/// The route a reported transfer used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportRoute {
+    /// Peer to peer.
+    Direct,
+    /// Through the relay.
+    Relayed,
+    /// Through the hold store.
+    Held,
+}
+
+/// How a reported transfer ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportOutcome {
+    /// Sent and confirmed by the receiver.
+    Delivered,
+    /// Received and saved.
+    Saved,
+    /// Ended with an error.
+    Failed,
+    /// Cancelled by either side.
+    Cancelled,
+    /// A held file expired.
+    Expired,
+}
+
+/// One finished transfer, as one side reports it to the server for the administrator
+/// (file name, type, size, route, speed; never contents). Both sides may report the
+/// same transfer; the server keeps one row per (`transfer_id`, reporter) and ignores a
+/// repeat. `transfer_id` is per file: for a send of several files the app derives one
+/// id per file so both sides compute the same ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferReportRequest {
+    /// Client-chosen id of this file's transfer (16 bytes, base64url).
+    pub transfer_id: TransferId,
+    /// The reporter's side.
+    pub direction: ReportDirection,
+    /// The other side's username; stored only if an active account has it.
+    #[serde(default)]
+    pub peer: Option<Username>,
+    /// File name, 1 to 255 characters, no control characters.
+    pub file_name: String,
+    /// File size in bytes.
+    pub size_bytes: u64,
+    /// Route used.
+    pub route: ReportRoute,
+    /// Start, Unix seconds.
+    pub started_at: i64,
+    /// End, Unix seconds.
+    pub finished_at: i64,
+    /// Duration in milliseconds.
+    pub duration_ms: u64,
+    /// Average speed in bytes per second; the server computes `size / duration` when
+    /// absent.
+    #[serde(default)]
+    pub avg_bytes_per_sec: Option<u64>,
+    /// How it ended.
+    pub outcome: ReportOutcome,
 }
 
 /// Error codes in [`ApiError`].

@@ -1,6 +1,6 @@
 //! Background maintenance: the 90-day username release (which also drops the device's
 //! contact edges and cancels its invites), and deleting expired sessions, challenges,
-//! and long-expired invites. Every step is one idempotent statement (or one transaction), so
+//! long-expired invites, and old transfer reports. Every step is one idempotent statement (or one transaction), so
 //! several instances may run it at the same time. Tests call [`run_once`] directly
 //! after moving a fake clock.
 
@@ -29,6 +29,8 @@ pub struct MaintenanceReport {
     pub challenges_deleted: u64,
     /// Long-expired invites deleted.
     pub invites_deleted: u64,
+    /// Transfer reports past their retention deleted.
+    pub reports_deleted: u64,
 }
 
 /// Runs every maintenance step once at the state's current time.
@@ -46,11 +48,17 @@ pub async fn run_once(state: &AppState) -> Result<MaintenanceReport, sqlx::Error
         db::challenges::delete_expired(&state.db, now - CHALLENGE_GRACE_SECS).await?;
     let invites_deleted =
         db::invites::delete_expired(&state.db, now - INVITE_RETENTION_SECS).await?;
+    let reports_deleted = db::transfer_reports::delete_older_than(
+        &state.db,
+        now - state.config.transfer_report_retention_days * 86_400,
+    )
+    .await?;
     Ok(MaintenanceReport {
         released,
         sessions_deleted,
         challenges_deleted,
         invites_deleted,
+        reports_deleted,
     })
 }
 
@@ -68,6 +76,7 @@ pub fn spawn(state: AppState) -> JoinHandle<()> {
                     sessions_deleted = r.sessions_deleted,
                     challenges_deleted = r.challenges_deleted,
                     invites_deleted = r.invites_deleted,
+                    reports_deleted = r.reports_deleted,
                     "maintenance run"
                 ),
                 Err(e) => tracing::warn!(

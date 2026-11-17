@@ -4,7 +4,7 @@
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_SECURITY_POLICY, LOCATION, SET_COOKIE};
-use synk_proto::api::{AccountStatus, ApiErrorCode, ServerEvent, paths};
+use synk_proto::api::{AccountStatus, ApiErrorCode, ServerEvent, event_close, paths};
 use synk_server::admin::{AdminPassword, CSP};
 use synk_server::rate_limit::Limit;
 
@@ -468,7 +468,7 @@ async fn approve_reject_disable_enable() {
     // Unknown actions and ids.
     let page = b.get("/admin").await;
     assert_eq!(
-        b.act(&page, p_id, "delete").await.status,
+        b.act(&page, p_id, "frobnicate").await.status,
         StatusCode::NOT_FOUND
     );
 
@@ -480,4 +480,195 @@ async fn approve_reject_disable_enable() {
     assert!(cleared.contains("Max-Age=0"));
     let page = b.get("/admin").await;
     assert!(page.body.contains("action=\"/admin/login\""));
+}
+
+/// Dashboard with approval off, so accounts can use holds right away.
+pub fn admin_open(c: &mut synk_server::config::Config) {
+    with_admin(c);
+    c.require_approval = false;
+}
+
+#[tokio::test]
+async fn delete_needs_a_session_and_the_csrf_token() {
+    let srv = server!(with_admin);
+    let p = User::new(&srv, "delguard").await;
+    let id = p.id(&srv).await;
+    let mut anon = Browser::new(&srv);
+    let r = anon
+        .get(&format!("/admin/accounts/{id}/confirm-delete"))
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(!r.body.contains("delguard"));
+    let mut b = Browser::new(&srv);
+    let page = b.login_ok().await;
+    for fields in [vec![], vec![("csrf", "nope")]] {
+        let r = b
+            .post(&format!("/admin/accounts/{id}/delete"), &fields)
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    let r = anon
+        .post(
+            &format!("/admin/accounts/{id}/delete"),
+            &[("csrf", &page.csrf())],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(p.id(&srv).await, id, "nothing was deleted");
+}
+
+#[tokio::test]
+async fn delete_removes_an_account_of_any_status() {
+    let srv = server!(with_admin);
+    let p = User::new(&srv, "delpending").await;
+    let id = p.id(&srv).await;
+    let mut b = Browser::new(&srv);
+    let page = b.login_ok().await;
+    assert!(
+        page.body
+            .contains(&format!("/admin/accounts/{id}/confirm-delete"))
+    );
+    let confirm = b.get(&format!("/admin/accounts/{id}/confirm-delete")).await;
+    assert_eq!(confirm.status, StatusCode::OK);
+    assert!(confirm.body.contains("Delete @delpending?"));
+    assert!(confirm.body.contains("cannot be undone"));
+    assert!(
+        confirm
+            .body
+            .contains(&format!("action=\"/admin/accounts/{id}/delete\""))
+    );
+    // Rejected accounts have a tab, and a Delete link.
+    b.act(&page, id, "reject").await;
+    let rejected = b.get("/admin?tab=rejected").await;
+    assert!(rejected.body.contains("@delpending"), "{}", rejected.body);
+    let r = b.act(&confirm, id, "delete").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.location(), Some("/admin"));
+    srv.get(paths::ME, p.s())
+        .await
+        .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+    assert!(
+        crate::contacts::device_id(&srv, "delpending")
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn delete_unknown_ids_are_404() {
+    let srv = server!(with_admin);
+    let mut b = Browser::new(&srv);
+    let page = b.login_ok().await;
+    assert_eq!(
+        b.act(&page, 999_999, "delete").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let r = b.get("/admin/accounts/999999/confirm-delete").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = b.get("/admin/accounts/abc/confirm-delete").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        b.post("/admin/accounts/abc/delete", &[("csrf", &page.csrf())])
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn delete_cascades_and_frees_the_username() {
+    let srv = server!(admin_open);
+    let (a, bob) = crate::holds::pair(&srv).await;
+    let c = User::new(&srv, "carol").await;
+    a.add_ok(&srv, "carol").await;
+    c.add_ok(&srv, "sender").await;
+    // An add from someone the account never added back.
+    let d = User::new(&srv, "dave").await;
+    d.add_ok(&srv, "sender").await;
+    // A hold with objects on both ends, a push token, an invite, a report.
+    let held = crate::holds::Held::new(7, 2 * 1024 * 1024);
+    let hold = held.create_ok(&srv, &a, &bob).await;
+    held.upload_all(&srv, &hold, &a).await;
+    assert!(!crate::holds::objects(&srv, &hold).await.is_empty());
+    a.invite(&srv).await;
+    let report = synk_proto::api::TransferReportRequest {
+        transfer_id: synk_proto::ids::TransferId([1; 16]),
+        direction: synk_proto::api::ReportDirection::Sent,
+        peer: Some(synk_proto::username::Username::parse("receiver").expect("name")),
+        file_name: "a.txt".into(),
+        size_bytes: 10,
+        route: synk_proto::api::ReportRoute::Direct,
+        started_at: srv.state.now() - 5,
+        finished_at: srv.state.now(),
+        duration_ms: 5000,
+        avg_bytes_per_sec: None,
+        outcome: synk_proto::api::ReportOutcome::Delivered,
+    };
+    let r = srv
+        .post(paths::TRANSFER_REPORT, Some(&report), Some(a.s()))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    // bob's own report about a stays, with the peer cleared.
+    let back = synk_proto::api::TransferReportRequest {
+        direction: synk_proto::api::ReportDirection::Received,
+        peer: Some(synk_proto::username::Username::parse("sender").expect("name")),
+        ..report.clone()
+    };
+    let r = srv
+        .post(paths::TRANSFER_REPORT, Some(&back), Some(bob.s()))
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+
+    let a_id = a.id(&srv).await;
+    let (mut a_events, _) = EventClient::connect_ok(&srv, a.s()).await;
+    let (mut bob_events, _) = EventClient::connect_ok(&srv, bob.s()).await;
+    let mut b = Browser::new(&srv);
+    let page = b.login_ok().await;
+    let r = b.act(&page, a_id, "delete").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+
+    // Sessions are dead, the event stream is closed, the others forget the account.
+    srv.get(paths::CONTACTS, a.s())
+        .await
+        .assert_err(StatusCode::UNAUTHORIZED, ApiErrorCode::Unauthorized);
+    assert_eq!(a_events.closed().await, Some(event_close::SESSION_ENDED));
+    assert_eq!(
+        bob_events.event().await,
+        ServerEvent::ContactRemoved {
+            device_key: a.dev.device_key()
+        }
+    );
+    bob.assert_list(&srv, &[], &[]).await;
+    c.assert_list(&srv, &[], &[]).await;
+    // Rows are gone, except bob's report (peer cleared).
+    let count = |sql: &'static str| {
+        let db = srv.state.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&db)
+                .await
+                .expect("count")
+        }
+    };
+    assert_eq!(count("SELECT count(*) FROM held_files").await, 0);
+    assert_eq!(count("SELECT count(*) FROM sessions s JOIN devices d ON d.id = s.device_id WHERE d.username = 'sender'").await, 0);
+    assert_eq!(count("SELECT count(*) FROM invites").await, 0);
+    assert_eq!(
+        count("SELECT count(*) FROM contact_edges WHERE to_username = 'sender'").await,
+        0,
+        "adds that named the account went with it"
+    );
+    assert_eq!(
+        count("SELECT count(*) FROM transfer_reports WHERE peer_device IS NULL").await,
+        1
+    );
+    assert_eq!(count("SELECT count(*) FROM transfer_reports").await, 1);
+    assert!(crate::holds::objects(&srv, &hold).await.is_empty());
+    // The username is free at once: the same name registers again, as a new account
+    // that nobody is connected to.
+    let again = User::new(&srv, "sender").await;
+    assert_ne!(again.id(&srv).await, a_id);
+    again.assert_list(&srv, &[], &[]).await;
+    bob.assert_list(&srv, &[], &[]).await;
+    d.assert_list(&srv, &[], &[]).await;
 }

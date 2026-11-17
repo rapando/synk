@@ -7,8 +7,9 @@ use synk_proto::api::AccountStatus;
 use synk_proto::identity::DeviceKey;
 use synk_proto::username::Username;
 
-use super::devices::decode_username;
+use super::devices::{Released, decode_username};
 use crate::error::ApiErr;
+use synk_proto::ids::HoldId;
 
 /// Most accounts one dashboard page lists per section.
 pub const LIST_LIMIT: i64 = 500;
@@ -26,14 +27,18 @@ pub struct AccountRow {
     pub status: AccountStatus,
     /// Registration, Unix seconds.
     pub created_at: i64,
+    /// Transfer reports this device has sent (not yet deleted by retention).
+    pub reports: i64,
 }
 
 /// Active accounts with one of `statuses`, oldest registration first, at most
 /// [`LIST_LIMIT`].
 pub async fn accounts(db: &PgPool, statuses: &[AccountStatus]) -> Result<Vec<AccountRow>, ApiErr> {
     let names: Vec<&str> = statuses.iter().map(|s| s.as_str()).collect();
-    let rows: Vec<(i64, String, Vec<u8>, String, i64)> = sqlx::query_as(
-        "SELECT id, username, device_key, status, created_at FROM devices
+    let rows: Vec<(i64, String, Vec<u8>, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, username, device_key, status, created_at,
+                (SELECT count(*) FROM transfer_reports r WHERE r.reporter_device = devices.id)
+         FROM devices
          WHERE released_at IS NULL AND status = ANY($1)
          ORDER BY created_at, id
          LIMIT $2",
@@ -43,7 +48,7 @@ pub async fn accounts(db: &PgPool, statuses: &[AccountStatus]) -> Result<Vec<Acc
     .fetch_all(db)
     .await?;
     rows.into_iter()
-        .map(|(id, name, key, status, created_at)| {
+        .map(|(id, name, key, status, created_at, reports)| {
             Ok(AccountRow {
                 id,
                 username: decode_username(name)?,
@@ -53,6 +58,7 @@ pub async fn accounts(db: &PgPool, statuses: &[AccountStatus]) -> Result<Vec<Acc
                 })?,
                 status: AccountStatus::from_name(&status),
                 created_at,
+                reports,
             })
         })
         .collect()
@@ -155,6 +161,84 @@ pub async fn set_status(
     }
     tx.commit().await?;
     Ok(StatusChange::Changed { sessions_revoked })
+}
+
+/// What [`delete_account`] removed, for the caller's follow-up (events, storage).
+#[derive(Debug, Clone)]
+pub struct Deleted {
+    /// Sessions that were revoked.
+    pub sessions_revoked: u64,
+    /// Held files (either direction) whose objects the caller must delete from storage.
+    pub holds: Vec<HoldId>,
+    /// The device, its key, and its connected contacts, shaped like a release so the
+    /// same event hook (`events::devices_released`) closes connections and tells the
+    /// contacts.
+    pub gone: Released,
+}
+
+/// Deletes device `id` for good, whatever its status, in one transaction: the device
+/// row, which cascades to its sessions, push token, contact edges (from and to it),
+/// invites, held files and transfer reports. Reports that named it as the peer stay
+/// with the peer cleared. Adds that were made before anyone owned the username (no
+/// `to_device`) stay, as they do after a 90-day release. Returns `None` when no active device has
+/// that id. The caller deletes the hold objects after the commit.
+pub async fn delete_account(db: &PgPool, id: i64) -> Result<Option<Deleted>, ApiErr> {
+    let mut tx = db.begin().await?;
+    let row: Option<(Vec<u8>,)> = sqlx::query_as(
+        "SELECT device_key FROM devices
+         WHERE id = $1 AND released_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((key,)) = row else {
+        return Ok(None);
+    };
+    let device_key = DeviceKey::from_slice(&key).map_err(|_| {
+        tracing::error!("stored device key has the wrong length");
+        ApiErr::internal()
+    })?;
+    // Connected pairs whose other side stays active, before the edges go.
+    let contacts: Vec<(i64,)> = sqlx::query_as(
+        "SELECT e.to_device FROM contact_edges e
+         JOIN contact_edges r ON r.from_device = e.to_device AND r.to_device = e.from_device
+         JOIN devices d ON d.id = e.to_device AND d.released_at IS NULL
+         WHERE e.from_device = $1",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let holds: Vec<(Vec<u8>,)> = sqlx::query_as(
+        "SELECT id FROM held_files
+         WHERE (sender_device = $1 OR receiver_device = $1) AND objects_deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let sessions_revoked = sqlx::query("DELETE FROM sessions WHERE device_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    // Everything else hangs off the device row by ON DELETE CASCADE / SET NULL.
+    sqlx::query("DELETE FROM devices WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let holds = holds
+        .into_iter()
+        .filter_map(|(h,)| HoldId::from_slice(&h).ok())
+        .collect();
+    Ok(Some(Deleted {
+        sessions_revoked,
+        holds,
+        gone: Released {
+            id,
+            device_key,
+            contacts: contacts.into_iter().map(|(c,)| c).collect(),
+        },
+    }))
 }
 
 /// Stores a dashboard session.

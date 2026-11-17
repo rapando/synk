@@ -231,7 +231,7 @@ async fn cancel(srv: &TestServer, id: &HoldId, u: &User) -> Resp {
     srv.delete(&hold_path(paths::HOLD, id), u.s()).await
 }
 
-async fn objects(srv: &TestServer, id: &HoldId) -> Vec<ObjectName> {
+pub(crate) async fn objects(srv: &TestServer, id: &HoldId) -> Vec<ObjectName> {
     srv.state
         .hold_storage
         .list(*id)

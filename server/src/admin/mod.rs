@@ -1,5 +1,5 @@
 //! The admin dashboard at `/admin` (PROTOCOL §8.2 "Admin dashboard"): approve or
-//! reject new accounts, disable or enable approved ones, and see a few counts.
+//! reject new accounts, disable or enable approved ones, delete accounts, and see a few counts.
 //!
 //! - **Enabled** only when `SYNK_ADMIN_PASSWORD` is set; otherwise the routes are not
 //!   mounted and answer 404. The password is hashed with Argon2id at start-up
@@ -9,7 +9,9 @@
 //!   served with a strict CSP (`default-src 'none'; style-src 'self'; font-src 'self';
 //!   img-src 'self'; form-action 'self'; frame-ancestors 'none'`), one stylesheet,
 //!   `/admin/admin.css`, one icon, `/admin/favicon.svg`, and four woff2 fonts under
-//!   `/admin/fonts/`. The dashboard has tabs (`?tab=waiting|approved|disabled`).
+//!   `/admin/fonts/`. The dashboard has tabs (`?tab=waiting|approved|disabled|rejected`)
+//!   and a Delete button per account (a confirm page first); `/admin/transfers` lists
+//!   the transfer reports apps sent.
 //! - **Sessions**: a random 256-bit token in the `synk_admin` cookie (`HttpOnly; Secure;
 //!   SameSite=Strict; Path=/admin`, 8 hours), stored as SHA-256 only. `Secure` is left
 //!   out only for plain http to a loopback host with no proxy in between (development).
@@ -131,6 +133,8 @@ pub fn router() -> Router<AppState> {
         .route("/admin/fonts/{name}", get(font))
         .route("/admin/login", post(login))
         .route("/admin/logout", post(logout))
+        .route("/admin/transfers", get(transfers))
+        .route("/admin/accounts/{id}/confirm-delete", get(confirm_delete))
         .route("/admin/accounts/{id}/{action}", post(account_action))
         .layer(from_fn(security_headers))
 }
@@ -494,7 +498,91 @@ async fn logout(
     res
 }
 
-/// `POST /admin/accounts/{id}/{approve|reject|disable|enable}`.
+/// `GET /admin/transfers`: reported transfers, newest first (`?user=&size=&page=`).
+async fn transfers(State(state): State<AppState>, req: Request) -> Response {
+    let headers = req.headers().clone();
+    let token = match session(&state, &headers).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return see_other("/admin"),
+        Err(_) => return unavailable(),
+    };
+    let q = page::TransferQuery::parse(req.uri().query());
+    let user = (!q.user.is_empty()).then_some(q.user.as_str());
+    let Ok(mut rows) =
+        db::transfer_reports::list(&state.db, user, q.size + 1, q.page * q.size).await
+    else {
+        return unavailable();
+    };
+    let more = rows.len() as i64 > q.size;
+    rows.truncate(usize::try_from(q.size).unwrap_or(0));
+    page::html(
+        StatusCode::OK,
+        page::transfers(
+            &csrf_for(&token),
+            &q,
+            &rows,
+            more,
+            state.config.public_domain.as_deref(),
+            state.now(),
+        ),
+    )
+}
+
+/// `GET /admin/accounts/{id}/confirm-delete`: the second step of deleting an account.
+async fn confirm_delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let token = match session(&state, &headers).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return see_other("/admin"),
+        Err(_) => return unavailable(),
+    };
+    let Ok(id) = id.parse::<i64>() else {
+        return page::error(StatusCode::NOT_FOUND, "Not found.");
+    };
+    match db::devices::account_of(&state.db, id).await {
+        Ok(Some((name, status))) => page::html(
+            StatusCode::OK,
+            page::confirm_delete(
+                &csrf_for(&token),
+                id,
+                name.as_str(),
+                status,
+                state.config.public_domain.as_deref(),
+            ),
+        ),
+        Ok(None) => page::error(StatusCode::NOT_FOUND, "That account does not exist."),
+        Err(_) => unavailable(),
+    }
+}
+
+/// Deletes the account (see [`db::admin::delete_account`]), then closes its
+/// connections and removes its held objects from storage (best effort).
+async fn delete_account(state: &AppState, id: i64) -> Response {
+    match db::admin::delete_account(&state.db, id).await {
+        Ok(Some(done)) => {
+            tracing::info!(
+                device_id = id,
+                sessions_revoked = done.sessions_revoked,
+                holds = done.holds.len(),
+                "account deleted by admin"
+            );
+            crate::events::devices_released(state, std::slice::from_ref(&done.gone));
+            for hold in done.holds {
+                if let Err(e) = state.hold_storage.delete_hold(hold).await {
+                    tracing::warn!(hold = ?hold, error = %e, "deleting hold objects of a deleted account failed");
+                }
+            }
+            see_other("/admin")
+        }
+        Ok(None) => page::error(StatusCode::NOT_FOUND, "That account does not exist."),
+        Err(_) => unavailable(),
+    }
+}
+
+/// `POST /admin/accounts/{id}/{approve|reject|disable|enable|delete}`.
 async fn account_action(
     State(state): State<AppState>,
     Path((id, action)): Path<(String, String)>,
@@ -503,6 +591,12 @@ async fn account_action(
 ) -> Response {
     if let Err(res) = checked_post(&state, &headers, form).await {
         return *res;
+    }
+    if action == "delete" {
+        let Ok(id) = id.parse::<i64>() else {
+            return page::error(StatusCode::NOT_FOUND, "Not found.");
+        };
+        return delete_account(&state, id).await;
     }
     let (from, to) = match action.as_str() {
         "approve" => (AccountStatus::Pending, AccountStatus::Approved),

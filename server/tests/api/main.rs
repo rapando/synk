@@ -19,3 +19,4 @@ mod presence;
 mod push;
 mod register;
 mod relay;
+mod transfers;
