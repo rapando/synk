@@ -811,11 +811,13 @@ impl Model {
         self.transfers.get(id).map(|e| e.rec.peer)
     }
 
-    /// What "Send again" needs: the peer's username, the source paths, the note.
+    /// What "Send again" needs: the peer's username, the source paths, the names the
+    /// receiver saw (`None` where it was the file's own name), the note.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn send_again(
         &self,
         id: &TransferId,
-    ) -> Option<(String, Vec<PathBuf>, Option<String>)> {
+    ) -> Option<(String, Vec<PathBuf>, Vec<Option<String>>, Option<String>)> {
         let e = self.transfers.get(id)?;
         let view = self.view_of(e);
         if !view.can_send_again {
@@ -827,7 +829,17 @@ impl Model {
             .iter()
             .map(|f| f.source_path.clone())
             .collect::<Option<Vec<_>>>()?;
-        Some((view.peer?, paths, e.rec.note.clone()))
+        let names = e
+            .rec
+            .files
+            .iter()
+            .zip(&paths)
+            .map(|(f, p)| {
+                (p.file_name().map(|n| n.to_string_lossy()).as_deref() != Some(&f.name))
+                    .then(|| f.name.clone())
+            })
+            .collect();
+        Some((view.peer?, paths, names, e.rec.note.clone()))
     }
 
     /// Deletes finished sends from the model. Returns those removed; running ones and

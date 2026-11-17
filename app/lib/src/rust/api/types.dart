@@ -1030,6 +1030,10 @@ enum SynkErrorCode {
   /// The note is over 500 characters.
   noteTooLong,
 
+  /// A name chosen for a file to send is not allowed (empty, a path separator or
+  /// control character, too long, or a changed extension).
+  invalidFileName,
+
   /// A file to send cannot be read.
   fileUnreadable,
 

@@ -84,7 +84,7 @@ fn a_second_init_reattaches_and_a_different_config_is_refused() {
         let e = a.create_invite().await.expect_err("not registered");
         assert_eq!(e.code, C::NotRegistered);
         let e = a
-            .send("bob".into(), vec![], None)
+            .send("bob".into(), vec![], vec![], None)
             .await
             .expect_err("no send");
         assert_eq!(e.code, C::NotRegistered);

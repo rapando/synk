@@ -57,8 +57,9 @@ use crate::store::{
 };
 
 pub use control::EngineControl;
-pub use error::{EngineError, TransferError};
+pub use error::{EngineError, FileNameError, TransferError};
 pub use hold::{HeldTuning, HoldBody, HoldError, HoldFuture, HoldService, HoldSide, PeerPresence};
+pub use send::checked_offered_name;
 pub use tuning::{Tuning, TuningError};
 
 use receive::{InMsg, IncomingTransfer};
@@ -717,6 +718,23 @@ impl Engine {
         files: Vec<PathBuf>,
         note: Option<String>,
     ) -> Result<TransferId, EngineError> {
+        let files = files.into_iter().map(|p| (p, None)).collect();
+        self.send_named(peer, files, note).await
+    }
+
+    /// Like [`Engine::send`], with an optional name per file: the name the receiver
+    /// sees. A name must pass [`checked_offered_name`] (same extension as the file,
+    /// no separators or control characters, at most 255 bytes) or the whole send is
+    /// refused with [`EngineError::FileName`]. The file on disk is never renamed. The
+    /// name is recorded with the send's intent, so a restart while hashing keeps it,
+    /// and with the offer, so resume does.
+    pub async fn send_named(
+        &self,
+        peer: DeviceKey,
+        files: Vec<(PathBuf, Option<String>)>,
+        note: Option<String>,
+    ) -> Result<TransferId, EngineError> {
+        let (files, names): (Vec<PathBuf>, Vec<Option<String>>) = files.into_iter().unzip();
         if self.inner.stopping() {
             return Err(EngineError::ShutDown);
         }
@@ -730,7 +748,8 @@ impl Engine {
         }
         let note = note.map(Note::new).transpose()?;
         let mut summaries = Vec::with_capacity(files.len());
-        for path in &files {
+        for (path, custom) in files.iter().zip(&names) {
+            let name = send::offered_name_for(path, custom.as_deref())?;
             let meta = tokio::fs::metadata(path)
                 .await
                 .map_err(|source| EngineError::Source {
@@ -744,7 +763,7 @@ impl Engine {
                 });
             }
             summaries.push(FileSummary {
-                name: send::offered_name(path),
+                name,
                 size: meta.len(),
             });
         }
@@ -762,8 +781,10 @@ impl Engine {
             peer,
             sources: files
                 .iter()
-                .map(|p| SourceRef {
+                .zip(&summaries)
+                .map(|(p, summary)| SourceRef {
                     path: Some(p.clone()),
+                    name: (summary.name != send::offered_name(p)).then(|| summary.name.clone()),
                     ..SourceRef::default()
                 })
                 .collect(),

@@ -426,7 +426,13 @@ fn send_again_needs_the_sources() {
     assert!(m.view(&tid(1)).expect("view").can_send_again);
     assert_eq!(
         m.send_again(&tid(1)),
-        Some(("bob".into(), vec!["/a".into()], Some("hello".into())))
+        Some((
+            "bob".into(),
+            vec!["/a".into()],
+            // The path's own name is "a", the offered one "f0.bin".
+            vec![Some("f0.bin".into())],
+            Some("hello".into())
+        ))
     );
     assert!(
         !m.view(&tid(2)).expect("view").can_send_again,
@@ -935,4 +941,40 @@ fn account_status_is_part_of_the_identity_and_its_changes_are_sent() {
         Some(AccountStatusKind::Approved)
     );
     assert_eq!(m.snapshot().identity.account, AccountStatusKind::Approved);
+}
+
+#[test]
+fn send_again_keeps_the_chosen_name() {
+    let t0 = Instant::now();
+    let mut m = model();
+    m.set_sources(tid(1), vec!["/x/IMG_1.jpg".into(), "/x/b.txt".into()]);
+    m.apply(
+        TransferEvent::Added {
+            id: tid(1),
+            direction: Direction::Outgoing,
+            peer: PEER,
+            files: vec![
+                FileSummary {
+                    name: "Holiday.jpg".into(),
+                    size: 1,
+                },
+                FileSummary {
+                    name: "b.txt".into(),
+                    size: 1,
+                },
+            ],
+            note: None,
+        },
+        t0,
+        0,
+    );
+    m.apply(
+        state(tid(1), TransferState::Failed(ErrorCode::SourceChanged)),
+        t0,
+        1,
+    );
+    let (_, paths, names, _) = m.send_again(&tid(1)).expect("again");
+    assert_eq!(paths.len(), 2);
+    // The renamed file keeps its name; the other is offered under its own.
+    assert_eq!(names, vec![Some("Holiday.jpg".to_string()), None]);
 }

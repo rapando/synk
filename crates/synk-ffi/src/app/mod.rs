@@ -956,6 +956,7 @@ impl App {
         &self,
         peer: String,
         paths: Vec<String>,
+        names: Vec<Option<String>>,
         note: Option<String>,
     ) -> Result<String, SynkError> {
         let link = self.need_link()?;
@@ -977,8 +978,13 @@ impl App {
         let engine = guard
             .as_ref()
             .ok_or_else(|| SynkError::new(C::EngineNotRunning, "the engine is not running"))?;
+        let files = paths
+            .iter()
+            .cloned()
+            .zip(names.into_iter().chain(std::iter::repeat(None)))
+            .collect();
         let id = engine
-            .send(device, paths.clone(), note)
+            .send_named(device, files, note)
             .await
             .map_err(|e| errors::engine(&e))?;
         drop(guard);
@@ -1037,7 +1043,7 @@ impl App {
         self.check()?;
         let tid = parse_id(&id)?;
         let again = self.model().send_again(&tid);
-        let Some((peer, paths, note)) = again else {
+        let Some((peer, paths, names, note)) = again else {
             return Err(SynkError::new(
                 if self.model().has(&tid) {
                     C::NotAllowed
@@ -1051,7 +1057,7 @@ impl App {
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        self.send(peer, paths, note).await
+        self.send(peer, paths, names, note).await
     }
 
     pub(crate) async fn pause_all(&self) -> Result<(), SynkError> {

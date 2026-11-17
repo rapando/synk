@@ -29,7 +29,8 @@ mod wire;
 pub use contacts::{AddressBook, ContactPolicy, MemoryDirectory, PeerStatus};
 pub use engine::{
     AcceptAll, AcceptDecision, AcceptPolicy, Checkpointing, Engine, EngineConfig, EngineControl,
-    EngineError, EventReceiver, Retry, TransferError, TransferObserver, Tuning, TuningError,
+    EngineError, EventReceiver, FileNameError, Retry, TransferError, TransferObserver, Tuning,
+    TuningError,
 };
 pub use events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
 pub use history::{HistoryRecord, HistoryStore};

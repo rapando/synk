@@ -131,10 +131,15 @@ abstract class SynkEngine implements RustOpaqueInterface {
   Future<void> retry({required String id});
 
   /// Sends files (paths) and an optional note (≤ 500 characters) to a contact.
+  /// `names` is the name the receiver sees for each path, in order: `None` (or a
+  /// list shorter than `paths`) keeps the file's own name. A name must keep the
+  /// file's extension and have no `/`, `\\` or control characters, at most 255
+  /// bytes, else `InvalidFileName`. The file on disk is never renamed.
   /// Returns the transfer id at once; the rest arrives as events.
   Future<String> send({
     required String peer,
     required List<String> paths,
+    required List<String?> names,
     String? note,
   });
 

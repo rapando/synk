@@ -555,6 +555,9 @@ pub enum SynkErrorCode {
     TooManyFiles,
     /// The note is over 500 characters.
     NoteTooLong,
+    /// A name chosen for a file to send is not allowed (empty, a path separator or
+    /// control character, too long, or a changed extension).
+    InvalidFileName,
     /// A file to send cannot be read.
     FileUnreadable,
     /// No such transfer.
