@@ -14,7 +14,8 @@ use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
-use bytes::Bytes;
+use futures_util::TryStreamExt;
+use std::io;
 use synk_proto::FromBase64;
 use synk_proto::api::{
     ApiErrorCode, CreateHoldRequest, HoldDeliveredRequest, HoldList, HoldState, HoldStatus,
@@ -31,7 +32,7 @@ use crate::db::holds::{self as db, CreateOutcome, HoldRow, ListRole, NewHold};
 use crate::error::{ApiErr, ApiJson};
 use crate::holds::delete_objects;
 use crate::state::AppState;
-use crate::storage::{ObjectKey, StorageError};
+use crate::storage::{ByteStream, ObjectKey, StorageError, drain_exact};
 
 /// Most holds one list call returns (newest first).
 const LIST_LIMIT: i64 = 1000;
@@ -124,38 +125,56 @@ fn parse_index(raw: &str) -> Result<u64, ApiErr> {
         .map_err(|_| ApiErr::bad_request("segment index must be a decimal number"))
 }
 
-/// Reads a body that must be exactly `expected` bytes; `Content-Length` must say so
-/// up front (so a wrong length is refused before any byte is accepted).
-async fn read_exact(headers: &HeaderMap, body: Body, expected: u64) -> Result<Bytes, ApiErr> {
+/// Checks that `Content-Length` declares exactly `expected` bytes (so a wrong length
+/// is refused before any byte is read).
+fn check_length(headers: &HeaderMap, expected: u64) -> Result<(), ApiErr> {
     let declared = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
     match declared {
-        None => {
-            return Err(ApiErr::new(
-                StatusCode::LENGTH_REQUIRED,
-                ApiErrorCode::BadRequest,
-                "Content-Length is required",
-            ));
-        }
-        Some(n) if n != expected => {
-            return Err(ApiErr::bad_request(format!(
-                "body must be exactly {expected} bytes"
-            )));
-        }
-        Some(_) => {}
-    }
-    let cap = usize::try_from(expected).map_err(|_| ApiErr::payload_too_large())?;
-    let bytes = axum::body::to_bytes(body, cap)
-        .await
-        .map_err(|_| ApiErr::bad_request("body could not be read"))?;
-    if bytes.len() as u64 != expected {
-        return Err(ApiErr::bad_request(format!(
+        None => Err(ApiErr::new(
+            StatusCode::LENGTH_REQUIRED,
+            ApiErrorCode::BadRequest,
+            "Content-Length is required",
+        )),
+        Some(n) if n != expected => Err(ApiErr::bad_request(format!(
             "body must be exactly {expected} bytes"
-        )));
+        ))),
+        Some(_) => Ok(()),
     }
-    Ok(bytes)
+}
+
+/// The request body as a [`ByteStream`] (read as the storage consumes it; never
+/// buffered whole here).
+fn body_stream(body: Body) -> ByteStream {
+    Box::pin(body.into_data_stream().map_err(io::Error::other))
+}
+
+/// Streams a body of exactly `expected` bytes (already declared by `Content-Length`)
+/// into `key`, or, when `already_stored`, reads and checks it without rewriting the
+/// object (stored objects are never rewritten; a repeat is a no-op).
+async fn store_body(
+    state: &AppState,
+    key: ObjectKey,
+    body: Body,
+    expected: u64,
+    already_stored: bool,
+    op: &'static str,
+) -> Result<(), ApiErr> {
+    let body = body_stream(body);
+    let result = if already_stored {
+        drain_exact(body, expected).await
+    } else {
+        state.hold_storage.put_stream(key, expected, body).await
+    };
+    result.map_err(|e| match e {
+        StorageError::Body(e) if e.kind() == io::ErrorKind::InvalidData => {
+            ApiErr::bad_request(format!("body must be exactly {expected} bytes"))
+        }
+        StorageError::Body(_) => ApiErr::bad_request("body could not be read"),
+        other => storage_failed(&other, op),
+    })
 }
 
 /// After a write whose bookkeeping `UPDATE` matched nothing: the hold ended (or
@@ -308,15 +327,17 @@ pub(super) async fn put_header(
     let (row, role) = load(&state, &authed, &raw_id).await?;
     require(role, Role::Sender)?;
     require_state(&row, &state, HoldState::Uploading)?;
-    let data = read_exact(&headers, body, u64::from(row.header_len)).await?;
-    // Stored objects are never rewritten: a repeat is a no-op.
-    if !row.header_uploaded {
-        state
-            .hold_storage
-            .put(ObjectKey::header(row.id), data)
-            .await
-            .map_err(|e| storage_failed(&e, "put header"))?;
-    }
+    let expected = u64::from(row.header_len);
+    check_length(&headers, expected)?;
+    store_body(
+        &state,
+        ObjectKey::header(row.id),
+        body,
+        expected,
+        row.header_uploaded,
+        "put header",
+    )
+    .await?;
     if !db::mark_header(&state.db, &row.id, state.hold_deadlines()).await? {
         return Err(write_refused(&state, row.id).await);
     }
@@ -341,14 +362,16 @@ pub(super) async fn put_chunk(
         .held_segment_len(index)
         .ok_or_else(|| ApiErr::bad_request("segment index out of range"))?;
     require_state(&row, &state, HoldState::Uploading)?;
-    let data = read_exact(&headers, body, expected).await?;
-    if !row.has_segment(index) {
-        state
-            .hold_storage
-            .put(ObjectKey::segment(row.id, index), data)
-            .await
-            .map_err(|e| storage_failed(&e, "put segment"))?;
-    }
+    check_length(&headers, expected)?;
+    store_body(
+        &state,
+        ObjectKey::segment(row.id, index),
+        body,
+        expected,
+        row.has_segment(index),
+        "put segment",
+    )
+    .await?;
     if !db::mark_segment(&state.db, &row.id, index, state.hold_deadlines()).await? {
         return Err(write_refused(&state, row.id).await);
     }

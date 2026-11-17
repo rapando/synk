@@ -578,6 +578,93 @@ async fn put_without_length(
         .unwrap_or_else(|| panic!("no HTTP status line in {head:?}"))
 }
 
+/// A raw HTTP/1.1 `PUT` that declares `declared` bytes but sends only `sent`, then
+/// closes its sending side (a client that drops mid-upload). Returns the response
+/// status line's code, if the server answered at all.
+async fn put_truncated(
+    srv: &TestServer,
+    path: &str,
+    s: &SessionToken,
+    declared: u64,
+    sent: &[u8],
+) -> Option<u16> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let addr = srv.base.trim_start_matches("http://");
+    let mut conn = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut req = format!(
+        "PUT {path} HTTP/1.1\r\nhost: {addr}\r\n{PROTOCOL_HEADER}: 1\r\n\
+         authorization: Bearer {}\r\ncontent-length: {declared}\r\n\r\n",
+        s.to_base64()
+    )
+    .into_bytes();
+    req.extend_from_slice(sent);
+    conn.write_all(&req).await.expect("write");
+    conn.shutdown().await.expect("shutdown");
+    let mut resp = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(15), conn.read_to_end(&mut resp)).await;
+    let head = String::from_utf8_lossy(&resp);
+    head.lines()
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|c| c.parse().ok())
+}
+
+/// Segment bodies are streamed to storage (p5-17): a body that stops short of its
+/// declared length, or a client that drops mid-upload, stores nothing and marks
+/// nothing; the full body is accepted afterwards.
+#[tokio::test]
+async fn truncated_or_dropped_uploads_store_nothing() {
+    let srv = server!(long_sessions);
+    let (s, r) = pair(&srv).await;
+    let held = Held::new(16, 4 * MIB + 1);
+    let id = held.create_ok(&srv, &s, &r).await;
+    let seg = held.segment(0);
+    let len = seg.len() as u64;
+
+    // Half of segment 0, then the connection's sending side closes.
+    let code = put_truncated(&srv, &chunk_path(&id, 0), s.s(), len, &seg[..seg.len() / 2]).await;
+    assert!(
+        matches!(code, None | Some(400)),
+        "a truncated body is refused or the connection dropped: {code:?}"
+    );
+    // A header cut short, likewise.
+    let header = held.header();
+    let path = hold_path(paths::HOLD_HEADER, &id);
+    let code = put_truncated(&srv, &path, s.s(), header.len() as u64, &header[..3]).await;
+    assert!(matches!(code, None | Some(400)), "header: {code:?}");
+
+    // Nothing stored or counted (the handler may still be unwinding; give it a moment).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let st: HoldStatus = status(&srv, &id, &s).await.ok();
+        assert!(st.uploaded.is_empty() && !st.header_uploaded);
+        if objects(&srv, &id).await.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "a partial object became visible");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // The whole body is accepted afterwards and reads back byte for byte.
+    assert_eq!(
+        held.put_segment(&srv, &id, 0, &s).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(objects(&srv, &id).await, vec![ObjectName::Segment(0)]);
+    assert_eq!(
+        read_all(&*srv.state.hold_storage, ObjectKey::segment(id, 0), None).await,
+        seg
+    );
+    // A repeat with a short body is still refused (the body is checked even when the
+    // object is already stored) and leaves the stored object as it was.
+    let code = put_truncated(&srv, &chunk_path(&id, 0), s.s(), len, &seg[..10]).await;
+    assert!(matches!(code, None | Some(400)), "repeat: {code:?}");
+    assert_eq!(
+        read_all(&*srv.state.hold_storage, ObjectKey::segment(id, 0), None).await,
+        seg
+    );
+}
+
 #[tokio::test]
 async fn uploads_without_content_length_are_refused_with_411() {
     let srv = server!(long_sessions);
@@ -1076,8 +1163,56 @@ async fn storage_contract(storage: Arc<dyn HoldStorage>) {
         b"header v2"
     );
 
+    // Streamed puts (p5-17): exact size stored; short or long bodies fail with
+    // `Body` and leave the previous object (or none) in place.
+    let pieces = |v: Vec<Bytes>| -> synk_server::storage::ByteStream {
+        Box::pin(futures_util::stream::iter(v.into_iter().map(Ok)))
+    };
+    let half = seg.len() / 2;
+    storage
+        .put_stream(
+            ObjectKey::segment(a, 1),
+            seg.len() as u64,
+            pieces(vec![seg.slice(..half), seg.slice(half..)]),
+        )
+        .await
+        .expect("put_stream");
+    assert_eq!(
+        read_all(&*storage, ObjectKey::segment(a, 1), None).await,
+        seg
+    );
+    for body in [
+        vec![small.slice(..10)],
+        vec![small.clone(), Bytes::from_static(b"x")],
+    ] {
+        for key in [ObjectKey::segment(a, 1), ObjectKey::segment(a, 2)] {
+            let e = storage
+                .put_stream(key, small.len() as u64, pieces(body.clone()))
+                .await
+                .expect_err("wrong length");
+            assert!(matches!(e, StorageError::Body(_)), "{e}");
+        }
+    }
+    assert_eq!(
+        read_all(&*storage, ObjectKey::segment(a, 1), None).await,
+        seg
+    );
+    assert!(matches!(
+        storage.get(ObjectKey::segment(a, 2), None).await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(
+        storage.list(a).await.expect("list"),
+        vec![
+            ObjectName::Header,
+            ObjectName::Segment(0),
+            ObjectName::Segment(1),
+            ObjectName::Segment(10)
+        ]
+    );
+
     // Deleting a hold removes all of its objects and nothing else; idempotent.
-    assert_eq!(storage.delete_hold(a).await.expect("delete"), 3);
+    assert_eq!(storage.delete_hold(a).await.expect("delete"), 4);
     assert!(storage.list(a).await.expect("list").is_empty());
     assert!(matches!(
         storage.get(ObjectKey::segment(a, 0), None).await,
