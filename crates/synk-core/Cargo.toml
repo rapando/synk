@@ -51,6 +51,8 @@ libc.workspace = true
 [dev-dependencies]
 # In-process relay for the relayed-route test (src/net/tests.rs only).
 iroh = { workspace = true, features = ["test-utils"] }
+# Captures log lines in the report tests (no file name may appear in a log).
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -978,3 +978,228 @@ fn send_again_keeps_the_chosen_name() {
     // The renamed file keeps its name; the other is offered under its own.
     assert_eq!(names, vec![Some("Holiday.jpg".to_string()), None]);
 }
+
+// ---- transfer reports (PROTOCOL §8.2) ----
+
+mod reports {
+    use synk_core::report::file_transfer_id;
+    use synk_proto::api::{ReportDirection, ReportOutcome, ReportRoute};
+
+    use super::*;
+
+    fn run(m: &mut Model, id: TransferId, dir: Direction, sizes: &[u64], t0: Instant) {
+        m.apply(added(id, dir, sizes), t0, 1_000_000);
+        let st = if dir == Direction::Outgoing {
+            TransferState::Sending
+        } else {
+            TransferState::Receiving
+        };
+        m.apply(state(id, st), t0, 1_000_000);
+    }
+
+    fn done(id: TransferId, i: u32) -> TransferEvent {
+        TransferEvent::FileDone {
+            id,
+            file_index: i,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn a_delivered_send_gives_one_report_per_file_with_the_stable_ids() {
+        let mut m = model();
+        let t0 = Instant::now();
+        let id = tid(1);
+        run(&mut m, id, Direction::Outgoing, &[1000, 3000], t0);
+        m.apply(
+            TransferEvent::Route {
+                id,
+                route: Route::Relayed,
+            },
+            t0,
+            1_000_100,
+        );
+        m.apply(progress(id, 1, 4000), t0, 1_001_000);
+        m.apply(progress(id, 4000, 4000), t0, 1_005_000);
+        m.apply(done(id, 0), t0, 1_005_000);
+        m.apply(done(id, 1), t0, 1_005_000);
+        assert!(
+            m.take_reports().is_empty(),
+            "nothing before a terminal state"
+        );
+        m.apply(state(id, TransferState::Delivered), t0, 1_006_000);
+        let r = m.take_reports();
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].transfer_id, file_transfer_id(&id, 0));
+        assert_eq!(r[1].transfer_id, file_transfer_id(&id, 1));
+        assert_ne!(r[0].transfer_id, r[1].transfer_id);
+        for x in &r {
+            assert_eq!(x.direction, ReportDirection::Sent);
+            assert_eq!(x.outcome, ReportOutcome::Delivered);
+            assert_eq!(x.route, ReportRoute::Relayed);
+            assert_eq!(
+                x.peer.as_ref().map(|p| p.to_string()).as_deref(),
+                Some("bob")
+            );
+            assert_eq!(x.started_at, 1000);
+            assert_eq!(x.finished_at, 1006);
+        }
+        assert_eq!((r[0].file_name.as_str(), r[0].size_bytes), ("f0.bin", 1000));
+        // Moving time 1.001 s .. 1.005 s is 4000 ms; a file gets its share by size.
+        assert_eq!(r[0].duration_ms, 1000);
+        assert_eq!(r[1].duration_ms, 3000);
+        assert_eq!(r[0].avg_bytes_per_sec, Some(1000));
+        assert_eq!(r[1].avg_bytes_per_sec, Some(1000));
+        assert!(m.take_reports().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn sender_and_receiver_derive_the_same_ids_and_report_their_own_side() {
+        let (mut s, mut r) = (model(), model());
+        let t0 = Instant::now();
+        let id = tid(2);
+        run(&mut s, id, Direction::Outgoing, &[5, 6], t0);
+        run(&mut r, id, Direction::Incoming, &[5, 6], t0);
+        for m in [&mut s, &mut r] {
+            m.apply(done(id, 0), t0, 1_002_000);
+            m.apply(done(id, 1), t0, 1_002_000);
+        }
+        s.apply(state(id, TransferState::Delivered), t0, 1_003_000);
+        r.apply(state(id, TransferState::Saved), t0, 1_003_000);
+        let (a, b) = (s.take_reports(), r.take_reports());
+        assert_eq!(a.len(), 2);
+        assert_eq!(
+            a.iter().map(|x| x.transfer_id).collect::<Vec<_>>(),
+            b.iter().map(|x| x.transfer_id).collect::<Vec<_>>()
+        );
+        assert!(a.iter().all(|x| x.direction == ReportDirection::Sent));
+        assert!(b.iter().all(|x| x.direction == ReportDirection::Received));
+        assert!(b.iter().all(|x| x.outcome == ReportOutcome::Saved));
+        assert!(b.iter().all(|x| x.peer.is_some()));
+    }
+
+    #[test]
+    fn a_failed_file_and_the_rest_are_reported_each_with_its_own_outcome() {
+        let mut m = model();
+        let t0 = Instant::now();
+        let id = tid(3);
+        run(&mut m, id, Direction::Incoming, &[10, 20, 30], t0);
+        m.apply(done(id, 0), t0, 1_001_000);
+        m.apply(
+            TransferEvent::FileFailed {
+                id,
+                file_index: 1,
+                code: ErrorCode::SourceChanged,
+            },
+            t0,
+            1_001_000,
+        );
+        m.apply(
+            state(id, TransferState::Failed(ErrorCode::VerificationFailed)),
+            t0,
+            1_002_000,
+        );
+        let r = m.take_reports();
+        let o: Vec<_> = r.iter().map(|x| x.outcome).collect();
+        assert_eq!(
+            o,
+            vec![
+                ReportOutcome::Saved,
+                ReportOutcome::Failed,
+                ReportOutcome::Failed
+            ]
+        );
+        assert!(r[1].avg_bytes_per_sec.is_none());
+    }
+
+    #[test]
+    fn cancelled_before_start_is_not_reported_but_after_start_it_is() {
+        let t0 = Instant::now();
+        let mut m = model();
+        m.apply(added(tid(4), Direction::Outgoing, &[10]), t0, 1_000_000);
+        m.apply(
+            state(tid(4), TransferState::Cancelled { by_peer: false }),
+            t0,
+            1_000_500,
+        );
+        assert!(m.take_reports().is_empty());
+
+        run(&mut m, tid(5), Direction::Outgoing, &[10], t0);
+        m.apply(progress(tid(5), 3, 10), t0, 1_000_800);
+        m.apply(
+            state(tid(5), TransferState::Cancelled { by_peer: true }),
+            t0,
+            1_001_000,
+        );
+        let r = m.take_reports();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].outcome, ReportOutcome::Cancelled);
+    }
+
+    #[test]
+    fn expired_held_sends_report_expired_on_the_held_route_and_zero_duration_has_no_speed() {
+        let t0 = Instant::now();
+        let mut m = model();
+        run(&mut m, tid(6), Direction::Outgoing, &[10], t0);
+        m.apply(
+            TransferEvent::Route {
+                id: tid(6),
+                route: Route::Held,
+            },
+            t0,
+            1_000_000,
+        );
+        m.apply(state(tid(6), TransferState::Expired), t0, 1_000_000);
+        let r = m.take_reports();
+        assert_eq!(r[0].outcome, ReportOutcome::Expired);
+        assert_eq!(r[0].route, ReportRoute::Held);
+        assert_eq!(r[0].duration_ms, 0);
+        assert!(r[0].avg_bytes_per_sec.is_none());
+
+        // Delivered in no time at all: no speed either.
+        run(&mut m, tid(7), Direction::Outgoing, &[10], t0);
+        m.apply(done(tid(7), 0), t0, 1_000_000);
+        m.apply(state(tid(7), TransferState::Delivered), t0, 1_000_000);
+        let r = m.take_reports();
+        assert_eq!(r[0].outcome, ReportOutcome::Delivered);
+        assert!(r[0].avg_bytes_per_sec.is_none());
+    }
+
+    #[test]
+    fn a_repeated_terminal_state_is_reported_once_and_names_are_cleaned() {
+        let t0 = Instant::now();
+        let mut m = model();
+        let id = tid(8);
+        m.apply(
+            TransferEvent::Added {
+                id,
+                direction: Direction::Outgoing,
+                peer: PEER,
+                files: vec![
+                    FileSummary {
+                        name: "a\u{7}b\n.txt".into(),
+                        size: 1,
+                    },
+                    FileSummary {
+                        name: "\u{1}".into(),
+                        size: 1,
+                    },
+                ],
+                note: None,
+            },
+            t0,
+            1_000_000,
+        );
+        m.apply(state(id, TransferState::Sending), t0, 1_000_000);
+        m.apply(state(id, TransferState::Delivered), t0, 1_001_000);
+        m.apply(state(id, TransferState::Delivered), t0, 1_002_000);
+        let r = m.take_reports();
+        assert_eq!(r.len(), 1, "a name with nothing left is not reported");
+        assert_eq!(r[0].file_name, "ab.txt");
+        assert_eq!(r[0].transfer_id, file_transfer_id(&id, 0));
+        assert_eq!(
+            r[0].peer.as_ref().map(|p| p.to_string()).as_deref(),
+            Some("bob")
+        );
+    }
+}

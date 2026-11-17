@@ -22,6 +22,7 @@ pub mod keystore;
 pub mod link;
 pub mod names;
 pub mod net;
+pub mod report;
 pub mod store;
 pub mod tree;
 mod wire;

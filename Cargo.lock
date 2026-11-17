@@ -4509,6 +4509,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "webpki-roots",
  "zeroize",
  "zstd",

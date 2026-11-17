@@ -21,6 +21,7 @@ pub(crate) mod history;
 pub(crate) mod keys;
 pub(crate) mod model;
 pub(crate) mod policy;
+pub(crate) mod reports;
 pub(crate) mod runtime;
 
 use std::collections::HashMap;
@@ -30,7 +31,9 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use synk_core::history::HistoryStore;
-use synk_core::link::{AddOutcome, ContactInfo, ContactStatus, LinkConfig, TlsRoots, parse_invite};
+use synk_core::link::{
+    AddOutcome, ContactInfo, ContactStatus, LinkConfig, LinkState, TlsRoots, parse_invite,
+};
 use synk_core::{
     Engine, FileSecretStore, FileStore, KeyStore, LinkError, LinkEvent, SecretStore, ServerLink,
     SignError, SoftwareDeviceSigner, TransferEvent,
@@ -45,6 +48,7 @@ use self::history::HistoryWriter;
 use self::keys::{CallbackSlot, DartKeys, DartSigner, SOFTWARE_KEYS_AVAILABLE, WrappedSecretStore};
 use self::model::{Model, Notice, id_text, identity_status, now_ms};
 use self::policy::{AppAcceptPolicy, DEFAULT_PROMPT_BYTES};
+use self::reports::{AppSink, ReportQueue};
 use crate::api::types::{
     AddContactResult, AppEvent, AppSnapshot, ContactList, ContactStatusKind, ContactView,
     EngineInfo, IdentityStatus, InvitePreviewView, InviteSummaryView, InviteView, SynkConfig,
@@ -129,6 +133,8 @@ pub(crate) struct App {
     kick: Notify,
     sink: Mutex<Option<StreamSink<AppEvent>>>,
     history: Arc<HistoryWriter>,
+    /// Transfer reports for the server (best effort, durable outbox).
+    reports: Arc<ReportQueue<AppSink>>,
     policy: Arc<AppAcceptPolicy>,
     invalidated: AtomicBool,
     retrying: AtomicBool,
@@ -282,8 +288,10 @@ impl App {
             .and_then(|b| u64::try_from(b).ok())
             .unwrap_or(DEFAULT_PROMPT_BYTES);
         let (inputs, rx) = mpsc::unbounded_channel();
+        let reports_dir = data.join("reports");
         let app = Arc::new_cyclic(|me| App {
             me: me.clone(),
+            reports: reports::open(&reports_dir, me.clone()),
             policy: Arc::new(AppAcceptPolicy::new(prompt)),
             history: HistoryWriter::new(store),
             cfg,
@@ -302,6 +310,7 @@ impl App {
             push_token: Mutex::new(None),
         });
         tokio::spawn(pump(app.clone(), rx));
+        tokio::spawn(app.reports.clone().run(app.stop.subscribe()));
         let opened = {
             let _l = app.lifecycle.lock().await;
             app.open_identity(false).await
@@ -498,6 +507,7 @@ impl App {
             .model()
             .engine_started(restored, Instant::now(), now_ms());
         self.history.put(persist);
+        self.queue_reports();
         link.attach(engine.control());
         link.start();
         let inputs = self.inputs.clone();
@@ -612,9 +622,13 @@ impl App {
             Input::Transfer(ev) => {
                 let persist = self.model().apply(ev, Instant::now(), now_ms());
                 self.history.put(persist);
+                self.queue_reports();
             }
             Input::Link(ev) => match ev {
                 LinkEvent::State(s) => {
+                    if s == LinkState::Online {
+                        self.reports.retry_now();
+                    }
                     self.model().set_link_state(s);
                     self.refresh_identity();
                 }
@@ -647,6 +661,12 @@ impl App {
                 }
             },
         }
+    }
+
+    /// Hands the reports of files that just finished to the outbox (never waits).
+    fn queue_reports(&self) {
+        let reports = self.model().take_reports();
+        self.reports.enqueue(reports);
     }
 
     /// Sends what may leave now; returns when the next held-back event may.
@@ -1142,6 +1162,7 @@ impl App {
             link.shutdown().await;
         }
         self.history.flush().await;
+        self.reports.flush(reports::unix_now()).await;
         // A last flush for a listener, then stop the pump.
         self.flush();
         let _ = self.stop.send(true);

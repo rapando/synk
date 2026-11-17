@@ -24,7 +24,8 @@ use synk_proto::api::{
     HoldList, HoldStatus, InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest,
     LoginRequest, MeResponse, OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse,
     PublishPresenceRequest, PushTokenRequest, RegisterChallengeRequest, RegisterRequest,
-    RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse, paths,
+    RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse, TransferReportRequest,
+    paths,
 };
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::{HoldId, InviteId, InviteToken, SessionToken};
@@ -728,6 +729,26 @@ impl ServerClient {
         let m = reqwest::Method::PUT;
         self.no_content(m, paths::PUSH_TOKEN, Some(req), Some(session), Repeat::Safe)
             .await
+    }
+
+    // --- transfer reports (PROTOCOL §8.2 "Transfer reports") ---
+
+    /// `POST /v1/transfers/report` → 204 (a repeat of the same `transfer_id` is
+    /// accepted and ignored, so repeating the request is safe).
+    pub async fn post_transfer_report(
+        &self,
+        session: &SessionToken,
+        req: &TransferReportRequest,
+    ) -> Result<(), ApiCallError> {
+        let m = reqwest::Method::POST;
+        self.no_content(
+            m,
+            paths::TRANSFER_REPORT,
+            Some(req),
+            Some(session),
+            Repeat::Safe,
+        )
+        .await
     }
 
     /// `DELETE /v1/push-token` → 204 (idempotent).

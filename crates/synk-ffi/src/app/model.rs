@@ -24,7 +24,7 @@ use synk_core::history::{
 };
 use synk_core::link::{ContactStatus, ContactsView, LinkState};
 use synk_core::{PauseReason, RelayState, Route, TransferEvent, TransferState};
-use synk_proto::api::AccountStatus;
+use synk_proto::api::{AccountStatus, TransferReportRequest};
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::TransferId;
 use synk_proto::peer::{DeferReason, ErrorCode};
@@ -328,6 +328,8 @@ impl Outbox {
 /// The app state.
 #[derive(Debug)]
 pub(crate) struct Model {
+    /// Transfer reports for files that just finished; taken by [`Model::take_reports`].
+    reports: Vec<TransferReportRequest>,
     seq: u64,
     transfers: HashMap<TransferId, Entry>,
     /// Source paths of sends whose `Added` has not arrived yet.
@@ -360,6 +362,7 @@ fn outcome_of(state: TransferState) -> Option<HistoryOutcome> {
 impl Model {
     pub(crate) fn new(identity: IdentityStatus) -> Self {
         Self {
+            reports: Vec::new(),
             seq: 0,
             transfers: HashMap::new(),
             sources: HashMap::new(),
@@ -401,6 +404,11 @@ impl Model {
                 },
             );
         }
+    }
+
+    /// Transfer reports for the files that finished since the last call.
+    pub(crate) fn take_reports(&mut self) -> Vec<TransferReportRequest> {
+        std::mem::take(&mut self.reports)
     }
 
     /// Applies one engine event. Returns the records to persist.
@@ -513,6 +521,7 @@ impl Model {
                 }
                 match outcome_of(state) {
                     Some(outcome) => {
+                        let first_end = !entry.rec.outcome.is_final();
                         entry.rec.outcome = outcome;
                         entry.rec.finished_at = Some(at);
                         if matches!(outcome, HistoryOutcome::Delivered | HistoryOutcome::Saved) {
@@ -528,6 +537,9 @@ impl Model {
                                 .filter(|f| f.outcome == FileOutcome::Done)
                                 .map(|f| f.size)
                                 .sum();
+                        }
+                        if first_end {
+                            self.reports.extend(entry.file_reports(state, at));
                         }
                         true
                     }
@@ -1265,6 +1277,8 @@ pub(crate) fn account_kind(status: Option<AccountStatus>) -> AccountStatusKind {
         Some(AccountStatus::Disabled) => AccountStatusKind::Disabled,
     }
 }
+
+mod report;
 
 #[cfg(test)]
 mod tests;
