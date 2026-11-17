@@ -48,37 +48,52 @@ class Composer extends StatelessWidget {
           glyph: SynkGlyph.plus,
           semanticLabel: l10n.attachFiles,
           onPressed: onAttach,
+          ghost: SynkColors.surface2,
         ),
         const SizedBox(width: SynkSpace.s8 - _hitInset),
         Expanded(
-          child: SynkTappable(
-            onTap: onTapField,
-            alignment: AlignmentDirectional.centerStart,
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(
-                vertical: SynkSpace.s9,
-                horizontal: SynkSpace.s14,
-              ),
-              decoration: BoxDecoration(
-                color: SynkColors.surface1,
-                borderRadius: BorderRadius.circular(SynkRadii.full),
-              ),
-              child: Text(
-                l10n.composerHint(recipient),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: SynkText.body.copyWith(color: SynkColors.textMuted),
+          // The send arrow sits inside the pill, on its right.
+          child: Container(
+            height: SynkSizes.composerField,
+            decoration: BoxDecoration(
+              color: SynkColors.surface1,
+              borderRadius: BorderRadius.circular(SynkRadii.full),
+              border: Border.all(
+                color: SynkColors.line,
+                width: SynkSizes.hairline,
               ),
             ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SynkTappable(
+                    onTap: onTapField,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: SynkSpace.s16,
+                      ),
+                      child: Text(
+                        l10n.composerHint(recipient),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: SynkText.body.copyWith(
+                          color: SynkColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconCircleButton(
+                  glyph: SynkGlyph.up,
+                  semanticLabel: l10n.send,
+                  onPressed: onSend,
+                  filled: true,
+                  diameter: SynkSizes.sendButton,
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(width: SynkSpace.s8 - _hitInset),
-        IconCircleButton(
-          glyph: SynkGlyph.up,
-          semanticLabel: l10n.send,
-          onPressed: onSend,
-          filled: true,
         ),
       ],
     );

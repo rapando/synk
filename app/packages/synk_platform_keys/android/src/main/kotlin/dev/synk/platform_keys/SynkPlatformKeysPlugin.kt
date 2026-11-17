@@ -2,6 +2,8 @@ package dev.synk.platform_keys
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -124,6 +126,7 @@ class SynkPlatformKeysPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, A
                 }
                 "unlock" -> unlock(call, reply)
                 "deviceInfo" -> reply.send(deviceInfo())
+                "openAppSettings" -> reply.send(openAppSettings())
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
@@ -144,6 +147,16 @@ class SynkPlatformKeysPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, A
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
         return mapOf("status" to "ok", "name" to name, "biometrics" to biometrics)
+    }
+
+    /** Opens this app's page in system Settings (the camera permission, after a denial). */
+    private fun openAppSettings(): Map<String, Any?> = try {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        mapOf("status" to "ok")
+    } catch (e: Exception) {
+        status("failed", describe(e))
     }
 
     // ------------------------------------------------------------------ device key

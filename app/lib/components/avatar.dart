@@ -9,8 +9,14 @@ enum SynkAvatarSize {
   /// Desktop sidebar rows.
   compact,
 
-  /// List rows.
+  /// List rows (desktop and the You screen).
   regular,
+
+  /// Phone chat rows.
+  row,
+
+  /// Conversation header.
+  header,
 
   /// Invite confirmation.
   large,
@@ -40,12 +46,16 @@ class SynkAvatar extends StatelessWidget {
   double get _extent => switch (size) {
     SynkAvatarSize.compact => SynkSizes.avatarCompact,
     SynkAvatarSize.regular => SynkSizes.avatar,
+    SynkAvatarSize.row => SynkSizes.avatarRow,
+    SynkAvatarSize.header => SynkSizes.avatarHeader,
     SynkAvatarSize.large => SynkSizes.avatarLarge,
   };
 
   TextStyle get _style => switch (size) {
     SynkAvatarSize.compact => SynkText.avatarSmall,
     SynkAvatarSize.regular => SynkText.avatar,
+    SynkAvatarSize.row => SynkText.avatarRow,
+    SynkAvatarSize.header => SynkText.avatar,
     SynkAvatarSize.large => SynkText.avatarLarge,
   };
 
@@ -53,6 +63,15 @@ class SynkAvatar extends StatelessWidget {
     final trimmed = name.trim().replaceFirst(RegExp('^@'), '');
     if (trimmed.isEmpty) return '';
     return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  }
+
+  /// A stable tint for [name] (one of the five signal colours at 18%).
+  static Color tintOf(String name) {
+    var hash = 0x811C9DC5;
+    for (final unit in name.trim().replaceFirst(RegExp('^@'), '').codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xFFFFFFFF;
+    }
+    return SynkColors.avatarTints[hash % SynkColors.avatarTints.length];
   }
 
   @override
@@ -64,7 +83,7 @@ class SynkAvatar extends StatelessWidget {
         height: _extent,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: SynkColors.surface2,
+          color: device == null ? tintOf(name ?? '') : SynkColors.surface2,
           shape: device == null ? BoxShape.circle : BoxShape.rectangle,
           borderRadius: device == null
               ? null

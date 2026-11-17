@@ -41,6 +41,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Synk uses the camera only to scan a code that links your devices.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Synk uses Face ID to unlock the app and protect this device's key.</string>
 	<key>NSLocalNetworkUsageDescription</key>

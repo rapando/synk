@@ -22,6 +22,19 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
     'Inter-SemiBold.ttf',
     'Inter-Bold.ttf',
   ]);
+  // Cupertino widgets (the iOS dialogs) set these two families, which a real
+  // iPhone resolves to San Francisco. Goldens use Inter in their place.
+  for (final family in const [
+    'CupertinoSystemText',
+    'CupertinoSystemDisplay',
+  ]) {
+    await _load(family, const [
+      'Inter-Regular.ttf',
+      'Inter-Medium.ttf',
+      'Inter-SemiBold.ttf',
+      'Inter-Bold.ttf',
+    ]);
+  }
   await _load(SynkFonts.mono, const [
     'JetBrainsMono-Regular.ttf',
     'JetBrainsMono-Medium.ttf',

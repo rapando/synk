@@ -183,7 +183,8 @@ class SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsetsDirectional.only(
-      top: first ? SynkSpace.s6 : SynkSpace.s14,
+      top: first ? SynkSpace.s6 : SynkSpace.s20,
+      bottom: SynkSpace.s4,
       start: inset ? SynkSpace.s8 : 0,
       end: inset ? SynkSpace.s8 : 0,
     ),

@@ -369,6 +369,46 @@ class AppLocalizationsEn extends AppLocalizations {
   String get continuePlain => 'Continue';
 
   @override
+  String get setUpServerNotice =>
+      'The server operator can see the name, type, size and speed of files you send or receive. File contents are never sent.';
+
+  @override
+  String get scanCode => 'Scan a code';
+
+  @override
+  String get scanHint => 'Point the camera at the code on your other device.';
+
+  @override
+  String get scanNotSynk => 'That isn\'t a Synk code.';
+
+  @override
+  String get scanCameraDenied =>
+      'Synk needs the camera to scan a code. You can allow it in Settings.';
+
+  @override
+  String get scanCameraUnavailable => 'The camera isn\'t available.';
+
+  @override
+  String get openSettings => 'Open Settings';
+
+  @override
+  String get scanFromPhone => 'Scan this code from your phone.';
+
+  @override
+  String isYourDeviceTitle(String name) {
+    return 'Is @$name your device?';
+  }
+
+  @override
+  String get isYourDeviceBody => 'Only say yes if it is a device you own.';
+
+  @override
+  String get yesMyDevice => 'Yes, it\'s mine';
+
+  @override
+  String get noNotMine => 'No, it isn\'t';
+
+  @override
   String get setUpFootnote => 'No password. Your key never leaves this device.';
 
   @override
@@ -638,6 +678,31 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String renameFile(String name) {
+    return 'Rename $name';
+  }
+
+  @override
+  String fileNameField(String name) {
+    return 'New name for $name, without the extension';
+  }
+
+  @override
+  String fileExtensionFixed(String extension) {
+    return 'Extension $extension, cannot be changed';
+  }
+
+  @override
+  String get fileNameEmpty => 'Give the file a name.';
+
+  @override
+  String get fileNameInvalid =>
+      'That name can\'t be used. Leave out slashes and control characters.';
+
+  @override
+  String get fileNameTooLong => 'That name is too long.';
+
+  @override
   String get dayToday => 'Today';
 
   @override
@@ -647,6 +712,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String mobileDataTitle(String size) {
     return 'Send $size on mobile data?';
   }
+
+  @override
+  String mobileDataReceiveTitle(String size) {
+    return 'Download $size on mobile data?';
+  }
+
+  @override
+  String get mobileDataWarning => 'This will use your mobile data.';
 
   @override
   String get sendNow => 'Send now';
@@ -705,6 +778,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get detailsTimeLeft => 'Time left';
+
+  @override
+  String get detailsTook => 'Took';
+
+  @override
+  String averageSpeed(String size) {
+    return '$size/s average';
+  }
 
   @override
   String get detailsRoute => 'Route';

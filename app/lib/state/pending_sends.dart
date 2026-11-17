@@ -20,6 +20,7 @@ class PendingSend {
     required this.peer,
     required this.paths,
     required this.names,
+    this.sendAs = const [],
     required this.totalBytes,
     this.note,
     required this.queuedAt,
@@ -30,6 +31,9 @@ class PendingSend {
 
   /// File names, for the Waiting list on Transfers.
   final List<String> names;
+
+  /// The name the receiver sees for each path (null: the file's own).
+  final List<String?> sendAs;
   final int totalBytes;
   final String? note;
   final DateTime queuedAt;
@@ -38,6 +42,7 @@ class PendingSend {
     'peer': peer,
     'paths': paths,
     'names': names,
+    'sendAs': sendAs,
     'total': totalBytes,
     'note': note,
     'at': queuedAt.millisecondsSinceEpoch,
@@ -49,6 +54,7 @@ class PendingSend {
     final paths = json['paths'];
     if (peer is! String || paths is! List || paths.isEmpty) return null;
     final names = json['names'];
+    final sendAs = json['sendAs'];
     final at = json['at'];
     final total = json['total'];
     final note = json['note'];
@@ -56,6 +62,9 @@ class PendingSend {
       peer: peer,
       paths: [for (final p in paths) '$p'],
       names: names is List ? [for (final n in names) '$n'] : const [],
+      sendAs: sendAs is List
+          ? [for (final n in sendAs) n is String ? n : null]
+          : const [],
       totalBytes: total is int ? total : 0,
       note: note is String ? note : null,
       queuedAt: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
@@ -132,7 +141,7 @@ class PendingSendsNotifier extends AsyncNotifier<List<PendingSend>> {
       final sources = ref.read(sendSourcesProvider);
       for (final s in queued) {
         try {
-          await repo.send(s.peer, s.paths, note: s.note);
+          await repo.send(s.peer, s.paths, names: s.sendAs, note: s.note);
         } on EngineError catch (e) {
           if (_retryLater(e.code)) {
             keep.add(s);

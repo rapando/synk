@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'engine_backend.dart';
+import 'file_names.dart';
 import 'models.dart';
 
 /// An in-memory [EngineBackend] for widget and repository tests (tasks 15/16).
@@ -82,6 +83,9 @@ class FakeEngine implements EngineBackend {
 
   /// Every call the app made, e.g. `pause:<id>`, `send:bob`.
   final List<String> calls = [];
+
+  /// The `names` of every `send`, in order (null: the file's own name).
+  final List<List<String?>> sendNames = [];
 
   /// Usernames someone else has (register fails with `usernameTaken`).
   final Set<String> takenUsernames = {};
@@ -263,17 +267,18 @@ class FakeEngine implements EngineBackend {
     required String peer,
     required TransferDirection direction,
     required Map<String, int> files,
+    List<String>? names,
     String? note,
   }) {
     _ids += 1;
     final now = _clock();
-    var i = 0;
+    final entries = files.entries.toList();
     final list = [
-      for (final e in files.entries)
+      for (var i = 0; i < entries.length; i++)
         TransferFile(
-          index: i++,
-          name: e.key.split('/').last,
-          size: e.value,
+          index: i,
+          name: names != null ? names[i] : entries[i].key.split('/').last,
+          size: entries[i].value,
           phase: direction == TransferDirection.outgoing
               ? TransferPhase.sending
               : TransferPhase.receiving,
@@ -879,8 +884,14 @@ class FakeEngine implements EngineBackend {
   }
 
   @override
-  Future<String> send(String peer, List<String> paths, {String? note}) async {
+  Future<String> send(
+    String peer,
+    List<String> paths, {
+    List<String?> names = const [],
+    String? note,
+  }) async {
     _check('send:$peer');
+    sendNames.add(names);
     _needRegistered();
     if (paths.isEmpty) {
       throw const EngineError(
@@ -901,10 +912,31 @@ class FakeEngine implements EngineBackend {
         '@$peer cannot receive files',
       );
     }
+    // The same rules as the engine's `checked_offered_name`.
+    final offered = <String>[];
+    for (var i = 0; i < paths.length; i++) {
+      final own = paths[i].split('/').last;
+      final custom = i < names.length ? names[i] : null;
+      if (custom == null) {
+        offered.add(own);
+        continue;
+      }
+      final ownParts = splitFileName(own);
+      final parts = splitFileName(custom.trim());
+      if (parts.extension != ownParts.extension ||
+          checkFileNameStem(parts.stem, parts.extension) != null) {
+        throw const EngineError(
+          EngineErrorCode.invalidFileName,
+          'the file name is not allowed',
+        );
+      }
+      offered.add(custom.trim());
+    }
     final t = _newTransfer(
       peer: peer,
       direction: TransferDirection.outgoing,
       files: {for (final p in paths) p: fileSizes[p] ?? 1000},
+      names: offered,
       note: note,
     );
     _putTransfer(t);

@@ -258,7 +258,8 @@ class TransferDetailsView extends ConsumerWidget {
     TransferDetails? d, {
     required bool wifi,
   }) {
-    if (d == null) return const [];
+    final took = _took(l10n, t, d);
+    if (d == null) return [?took];
     final speed = d.speedBytesPerSecond;
     final left = d.timeLeft;
     final raw = d.rawBytes;
@@ -267,6 +268,7 @@ class TransferDetailsView extends ConsumerWidget {
     final holdTotal = d.holdTotalBytes;
     final moving = t.isMoving;
     return [
+      ?took,
       if (moving && speed != null && speed > 0)
         (l10n.detailsSpeed, l10n.speed(formatBytes(l10n, speed.round()))),
       if (moving && left != null)
@@ -296,6 +298,52 @@ class TransferDetailsView extends ConsumerWidget {
                 ),
         ),
     ];
+  }
+
+  /// "Took" and "Average speed" of a finished send or receive. Speed uses the
+  /// sending stage when the engine measured it (it leaves out waiting and
+  /// paused time), else the time from start to finish.
+  static (String, String)? _took(
+    AppLocalizations l10n,
+    Transfer t,
+    TransferDetails? d,
+  ) {
+    final end = t.finishedAt;
+    final done =
+        t.status.phase == TransferPhase.delivered ||
+        t.status.phase == TransferPhase.saved;
+    if (!done || end == null) return null;
+    final elapsed = end.difference(t.createdAt);
+    if (elapsed <= Duration.zero) return null;
+    final timed = d?.sending != null && d!.sending! > Duration.zero
+        ? d.sending!
+        : elapsed;
+    final bps = t.totalBytes / (timed.inMilliseconds / 1000);
+    return (
+      l10n.detailsTook,
+      [
+        _exactDuration(l10n, elapsed),
+        if (t.totalBytes > 0) l10n.averageSpeed(formatBytes(l10n, bps.round())),
+      ].join(l10n.statusSeparator),
+    );
+  }
+
+  /// "1 h 20 min", "3 min 12 s", "45 s" (formatDuration rounds up).
+  static String _exactDuration(AppLocalizations l10n, Duration d) {
+    final s = d.inSeconds;
+    if (s < 60) return l10n.durationSeconds(s < 1 ? 1 : s);
+    if (s < 3600) {
+      final sec = s % 60;
+      return [
+        l10n.durationMinutes(s ~/ 60),
+        if (sec > 0) l10n.durationSeconds(sec),
+      ].join(' ');
+    }
+    final min = (s % 3600) ~/ 60;
+    return [
+      l10n.durationHours(s ~/ 3600),
+      if (min > 0) l10n.durationMinutes(min),
+    ].join(' ');
   }
 
   /// "Direct" ("Direct · Wi-Fi" while this device is on Wi-Fi), "Relayed",
@@ -430,11 +478,13 @@ class TransferDetailsView extends ConsumerWidget {
     return null;
   }
 
-  static Widget _pair(Widget secondary, Widget primary) => Row(
+  /// Full-width buttons, the primary one first.
+  static Widget _pair(Widget secondary, Widget primary) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Expanded(child: secondary),
-      const SizedBox(width: SynkSpace.s10),
-      Expanded(child: primary),
+      primary,
+      const SizedBox(height: SynkSpace.s8),
+      secondary,
     ],
   );
 }

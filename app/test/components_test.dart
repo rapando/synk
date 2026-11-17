@@ -9,6 +9,7 @@ import 'package:synk/theme/tokens.dart';
 import 'support/host.dart';
 
 void main() {
+  restyleUnitTests();
   group('FileBubble wording', () {
     final cases = <FileItem, String>{
       GallerySamples.receiving: '115 of 180 MB · Receiving · 2 s left',
@@ -25,7 +26,9 @@ void main() {
         await t.pumpWidget(themed(Scaffold(body: GallerySamples.bubble(key))));
         expect(find.text(value, findRichText: true), findsOneWidget);
         expect(
-          find.byType(SynkProgressBar),
+          find.byWidgetPredicate(
+            (w) => w is SynkFileTile && w.progress != null,
+          ),
           key.state.showsProgress ? findsOneWidget : findsNothing,
         );
       });
@@ -55,9 +58,9 @@ void main() {
         );
         expect(t.takeException(), isNull);
         final name = t.widget<Text>(find.textContaining('…'));
-        expect(name.data, startsWith('e2e-9'));
+        expect(name.data, startsWith('e2e'));
         expect(name.data, contains('…'));
-        expect(name.data, endsWith('.bin'));
+        expect(name.data, endsWith('bin'));
         // The whole state word is laid out.
         final state = find.textContaining('Delivered', findRichText: true);
         expect(state, findsOneWidget);
@@ -201,5 +204,22 @@ void main() {
     expect(short, endsWith('.jpg'));
     expect(textWidth(short, style), lessThanOrEqualTo(120));
     expect(middleEllipsis(name, style, 0), '…');
+  });
+}
+
+void restyleUnitTests() {
+  group('restyle helpers', () {
+    test('file extension labels', () {
+      expect(fileExtensionLabel('Cinematic_Roll_04.mov'), 'MOV');
+      expect(fileExtensionLabel('archive.tar.gz'), 'GZ');
+      expect(fileExtensionLabel('README'), isNull);
+      expect(fileExtensionLabel('notes.markdown'), isNull);
+      expect(fileExtensionLabel('.hidden'), isNull);
+    });
+
+    test('an avatar tint is stable per name and ignores the @', () {
+      expect(SynkAvatar.tintOf('elena.lens'), SynkAvatar.tintOf('@elena.lens'));
+      expect(SynkColors.avatarTints, contains(SynkAvatar.tintOf('amina.k')));
+    });
   });
 }

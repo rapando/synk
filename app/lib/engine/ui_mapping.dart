@@ -65,6 +65,7 @@ extension TransferUi on Transfer {
       doneBytes: f.doneBytes,
       timeLeft: moving ? timeLeft : null,
       note: index == files.length - 1 ? note : null,
+      at: createdAt,
     );
   }
 

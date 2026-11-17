@@ -18,6 +18,8 @@ import '../state/clock.dart';
 import '../state/drafts.dart';
 import '../state/pending_sends.dart';
 import '../state/platform_info.dart';
+import '../theme/glyphs.dart';
+import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
@@ -94,11 +96,12 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
 
   Future<void> _send() async {
     final draft = ref.read(draftProvider(_username));
-    if (draft.files.isEmpty || _sending) return;
+    if (draft.files.isEmpty || _sending || draft.hasInvalidName) return;
     final l10n = AppLocalizations.of(context);
     final trimmed = draft.note.trim();
     final note = trimmed.isEmpty ? null : trimmed;
     final paths = [for (final f in draft.files) f.path];
+    final sendAs = [for (final f in draft.files) f.sendNameOrNull];
     final notifier = ref.read(draftProvider(_username).notifier);
 
     if (ref.read(meteredProvider) && draft.totalBytes > mobileDataPromptBytes) {
@@ -111,7 +114,8 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
               PendingSend(
                 peer: _username,
                 paths: paths,
-                names: [for (final f in draft.files) f.name],
+                names: [for (final f in draft.files) f.sendName],
+                sendAs: sendAs,
                 totalBytes: draft.totalBytes,
                 note: note,
                 queuedAt: ref.read(clockProvider)(),
@@ -127,7 +131,7 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     try {
       await ref
           .read(transfersRepositoryProvider)
-          .send(_username, paths, note: note);
+          .send(_username, paths, names: sendAs, note: note);
       notifier.clear();
     } on EngineError catch (e) {
       if (mounted) showSynkToast(context, errorSentence(e.message));
@@ -136,27 +140,25 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     }
   }
 
-  Future<_MobileDataChoice?> _askMobileData(int bytes) =>
-      showSynkSheet<_MobileDataChoice>(context, (sheet) {
-        final l10n = AppLocalizations.of(sheet);
-        return SynkSheet(
-          children: [
-            Text(
-              l10n.mobileDataTitle(formatBytes(l10n, bytes)),
-              style: SynkText.titleSmall,
-            ),
-            PrimaryButton(
-              label: l10n.sendNow,
-              onPressed: () =>
-                  Navigator.of(sheet).pop(_MobileDataChoice.sendNow),
-            ),
-            SecondaryButton(
-              label: l10n.waitForWifi,
-              onPressed: () => Navigator.of(sheet).pop(_MobileDataChoice.wait),
-            ),
-          ],
-        );
-      });
+  Future<_MobileDataChoice?> _askMobileData(int bytes) {
+    final l10n = AppLocalizations.of(context);
+    return showSynkDialog<_MobileDataChoice>(
+      context,
+      title: l10n.mobileDataTitle(formatBytes(l10n, bytes)),
+      body: l10n.mobileDataWarning,
+      actions: [
+        SynkDialogAction(
+          label: l10n.waitForWifi,
+          value: _MobileDataChoice.wait,
+        ),
+        SynkDialogAction(
+          label: l10n.sendNow,
+          value: _MobileDataChoice.sendNow,
+          emphasised: true,
+        ),
+      ],
+    );
+  }
 
   Future<void> _dropped(DropDoneDetails details) async {
     setState(() => _dragging = false);
@@ -193,24 +195,41 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
         ? (l10n.routeRelayed, Presence.online, SynkColors.cyan)
         : (l10n.routeDirect, Presence.online, null);
 
+    final routeLine = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        StatusDot(presence, color: dotColor),
+        const SizedBox(width: SynkSpace.s5),
+        Text(word, style: SynkText.status),
+      ],
+    );
+    final titleStyle = SynkText.monoLarge.copyWith(fontWeight: FontWeight.w500);
     final header = DecoratedBox(
       decoration: const BoxDecoration(
+        color: SynkColors.surface1,
         border: Border(
           bottom: BorderSide(color: SynkColors.line, width: SynkSizes.hairline),
         ),
       ),
-      child: SynkTopBar(
-        title: '@$_username',
-        titleStyle: SynkText.monoLarge.copyWith(fontWeight: FontWeight.w500),
-        onBack: widget.onBack,
-        subtitle: Row(
-          children: [
-            StatusDot(presence, color: dotColor),
-            const SizedBox(width: SynkSpace.s5),
-            Text(word, style: SynkText.status),
-          ],
-        ),
-      ),
+      child: context.isIOS
+          ? SynkCenteredTopBar(
+              title: '@$_username',
+              titleStyle: titleStyle,
+              onBack: widget.onBack,
+              avatar: contact?.isMine ?? false
+                  ? const SynkAvatar.device(
+                      glyph: SynkGlyph.phone,
+                      size: SynkAvatarSize.header,
+                    )
+                  : SynkAvatar(name: _username, size: SynkAvatarSize.header),
+              subtitle: routeLine,
+            )
+          : SynkTopBar(
+              title: '@$_username',
+              titleStyle: titleStyle,
+              onBack: widget.onBack,
+              subtitle: routeLine,
+            ),
     );
 
     final banners = [
@@ -224,15 +243,25 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
       enabled: canSend,
       onAttach: _pick,
       onTapField: _pick,
-      onSend: draft.files.isNotEmpty && !_sending ? _send : null,
+      onSend: draft.files.isNotEmpty && !_sending && !draft.hasInvalidName
+          ? _send
+          : null,
       tray: draft.files.isEmpty
           ? null
           : ComposerTray(
               files: [
                 for (final f in draft.files)
-                  TrayFile(name: f.name, size: f.size),
+                  TrayFile(
+                    id: f.path,
+                    name: f.sendName,
+                    size: f.size,
+                    stem: f.stem,
+                    extension: f.extension,
+                    problem: f.problem,
+                  ),
               ],
               onRemove: ref.read(draftProvider(_username).notifier).removeAt,
+              onRename: ref.read(draftProvider(_username).notifier).rename,
               note: _note,
             ),
     );
@@ -487,7 +516,17 @@ class _DaySeparator extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: SynkSpace.s4),
       child: Center(
-        child: Text(dayLabel(l10n, day, now), style: SynkText.micro),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            vertical: SynkSpace.s4,
+            horizontal: SynkSpace.s12,
+          ),
+          decoration: BoxDecoration(
+            color: SynkColors.surface1,
+            borderRadius: BorderRadius.circular(SynkRadii.full),
+          ),
+          child: Text(dayLabel(l10n, day, now), style: SynkText.micro),
+        ),
       ),
     );
   }

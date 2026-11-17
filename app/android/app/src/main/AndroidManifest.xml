@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <!-- Android 13+: asked when the transfer notification is first needed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Camera: only to scan the code that links two of the person's devices
+         (You > Scan a code). Asked on first use; no camera is not a blocker. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <!-- Android 7-9 only: publishing received files to the public
          Download/Synk. Android 10+ uses MediaStore without any permission. -->
     <uses-permission

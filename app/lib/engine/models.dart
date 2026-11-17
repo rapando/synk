@@ -765,6 +765,9 @@ enum EngineErrorCode {
   noFiles,
   tooManyFiles,
   noteTooLong,
+
+  /// A name chosen for a file to send is not allowed.
+  invalidFileName,
   fileUnreadable,
   unknownTransfer,
   notAllowed,

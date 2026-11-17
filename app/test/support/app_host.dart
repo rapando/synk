@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +25,11 @@ final testNow = DateTime(2026, 11, 14, 15);
 
 const phoneSize = Size(390, 844);
 const desktopSize = Size(1280, 800);
+
+/// The phone goldens are taken as iOS (large titles, iOS tab bar); the
+/// desktop ones keep the test default.
+TargetPlatform? iosOnPhone(Size size) =>
+    size == phoneSize ? TargetPlatform.iOS : null;
 
 /// Everything the app reads from outside, in a test.
 class AppHarness {
@@ -65,12 +72,20 @@ Future<AppHarness> pumpApp(
   bool biometrics = true,
   BiometricKind biometricKind = BiometricKind.unknown,
   bool macOS = false,
+  TargetPlatform? platform,
   String deviceName = 'Pixel 9',
   Map<String, Object> prefs = const {},
   EngineStarter? starter,
   List<PlatformEntry> initialEntries = const [],
   void Function(AppHarness harness)? setUp,
+  List<Override> overrides = const [],
 }) async {
+  // The theme (and so the iOS or Android chrome) follows the target
+  // platform; tests run as Android unless they ask otherwise.
+  if (platform != null) {
+    debugDefaultTargetPlatformOverride = platform;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  }
   SharedPreferences.setMockInitialValues(prefs);
   EditableText.debugDeterministicCursor = true;
   addTearDown(() => EditableText.debugDeterministicCursor = false);
@@ -114,6 +129,7 @@ Future<AppHarness> pumpApp(
           harness.files.macOS = ref.watch(isMacOSProvider);
           return harness.files;
         }),
+        ...overrides,
       ],
       child: const SynkApp(),
     ),

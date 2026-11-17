@@ -88,6 +88,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(engine.calls, contains('pause:s9'));
+    // The engine's next snapshot holds the over-limit download back and the
+    // app asks about mobile data once; leave it waiting.
+    await dismissMobileDataPrompt(tester);
 
     await tester.tap(
       find.descendant(
@@ -101,6 +104,28 @@ void main() {
     await tester.tap(find.text('Download now'));
     await tester.pumpAndSettle();
     expect(engine.calls, contains('accept:s8'));
+  });
+
+  testWidgets('the mobile-data popup warns, and Download now accepts', (
+    tester,
+  ) async {
+    final engine = allStatesConversation();
+    await pumpApp(tester, engine, size: tall);
+    await openChatWith(tester, 'elena.lens');
+    await tester.tap(
+      find.descendant(
+        of: bubbleOf('i_sending.fig'),
+        matching: find.bySemanticsLabel('Pause'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('on mobile data?'), findsOneWidget);
+    expect(find.text('This will use your mobile data.'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Download now'));
+    await tester.pumpAndSettle();
+    expect(engine.calls, contains('accept:s8'));
+    expect(find.textContaining('on mobile data?'), findsNothing);
   });
 
   testWidgets('send again: by the engine, or pick the files again', (
@@ -119,6 +144,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(engine.calls, contains('sendAgain:s3'));
+    await dismissMobileDataPrompt(tester);
 
     // Failed and not allowed: the picker opens and a toast explains.
     harness.nextPick = const [_photo];
@@ -433,4 +459,12 @@ class _FakeDropItem extends DropItem {
 
   @override
   Future<int> length() async => _length;
+}
+
+/// "Wait for Wi-Fi" on the mobile-data popup, if it is up.
+Future<void> dismissMobileDataPrompt(WidgetTester tester) async {
+  final wait = find.widgetWithText(TextButton, 'Wait for Wi-Fi');
+  if (wait.evaluate().isEmpty) return;
+  await tester.tap(wait);
+  await tester.pumpAndSettle();
 }

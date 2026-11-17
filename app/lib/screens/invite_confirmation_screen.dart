@@ -14,10 +14,17 @@ import '../theme/typography.dart';
 /// Invite confirmation (mockup screen 8, right), opened from an invite link:
 /// "Connect with @name?", a "This is my device" switch, Connect / Not now.
 class InviteConfirmationScreen extends ConsumerStatefulWidget {
-  const InviteConfirmationScreen({super.key, required this.link});
+  const InviteConfirmationScreen({
+    super.key,
+    required this.link,
+    this.initialMine = false,
+  });
 
   /// `synk://i/<token>` or `https://<domain>/i/<token>`. Never logged.
   final String link;
+
+  /// "This is my device" starts on (a code scanned on Scan a code).
+  final bool initialMine;
 
   @override
   ConsumerState<InviteConfirmationScreen> createState() =>
@@ -26,7 +33,7 @@ class InviteConfirmationScreen extends ConsumerStatefulWidget {
 
 class _InviteConfirmationScreenState
     extends ConsumerState<InviteConfirmationScreen> {
-  bool _mine = false;
+  late bool _mine = widget.initialMine;
   bool _busy = false;
   String? _error;
 

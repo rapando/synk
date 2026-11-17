@@ -29,7 +29,7 @@ class SynkToggle extends StatelessWidget {
         height: SynkSizes.toggleHeight,
         padding: const EdgeInsets.all(SynkSizes.toggleInset),
         decoration: BoxDecoration(
-          color: value ? SynkColors.cyanSolid : SynkColors.surface2,
+          color: value ? SynkColors.cyanSolid : SynkColors.toggleOff,
           borderRadius: BorderRadius.circular(SynkRadii.full),
         ),
         child: AnimatedAlign(
@@ -42,7 +42,7 @@ class SynkToggle extends StatelessWidget {
             height: SynkSizes.toggleKnob,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: value ? SynkColors.onCyan : SynkColors.textMuted,
+              color: SynkColors.textHigh,
             ),
           ),
         ),

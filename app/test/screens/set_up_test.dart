@@ -22,6 +22,12 @@ void main() {
       findsOneWidget,
     );
 
+    // Said once, before the account exists.
+    const notice =
+        'The server operator can see the name, type, size and speed of files '
+        'you send or receive. File contents are never sent.';
+    expect(find.text(notice), findsOneWidget);
+
     await tester.enterText(find.byType(TextField), 'S!');
     await tester.pump();
     expect(find.text(rule), findsOneWidget);
@@ -35,6 +41,11 @@ void main() {
     expect(engine.calls, contains('register:sam.pixel'));
     expect(find.text('Pick a username'), findsNothing);
     expect(find.text('No one here yet'), findsOneWidget);
+    // Never shown again once set up.
+    expect(find.text(notice), findsNothing);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    expect(find.text(notice), findsNothing);
   });
 
   testWidgets('a taken username is named under the field', (tester) async {

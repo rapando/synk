@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../components/components.dart';
 import '../l10n/app_localizations.dart';
 import '../state/platform_info.dart';
+import '../theme/glyphs.dart';
+import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'app_lock.dart';
@@ -44,6 +46,7 @@ class LockScreen extends StatelessWidget {
     super.key,
     required this.onUnlock,
     this.noScreenLock = false,
+    this.biometricKind = BiometricKind.unknown,
   });
 
   /// Null while the native prompt is open.
@@ -52,24 +55,45 @@ class LockScreen extends StatelessWidget {
   /// The last prompt found no screen lock or login password.
   final bool noScreenLock;
 
+  /// Which biometric glyph to show on iOS (Face ID unless Touch ID).
+  final BiometricKind biometricKind;
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final face =
+        context.isIOS && biometricKind != BiometricKind.touch && !noScreenLock;
     return Material(
       color: SynkColors.canvas,
       child: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: SynkSizes.galleryColumn,
-            ),
+            constraints: const BoxConstraints(maxWidth: SynkSizes.formColumn),
             child: Padding(
               padding: const EdgeInsets.all(SynkSpace.gutter),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(l10n.appTitle, style: SynkText.display),
+                  const Spacer(),
+                  const Center(child: SynkAppMark()),
+                  const SizedBox(height: SynkSpace.s20),
+                  Text(
+                    l10n.appTitle,
+                    textAlign: TextAlign.center,
+                    style: SynkText.hero,
+                  ),
                   const SizedBox(height: SynkSpace.s32),
+                  if (!noScreenLock)
+                    Center(
+                      child: ExcludeSemantics(
+                        child: SynkIcon(
+                          face ? SynkGlyph.faceId : SynkGlyph.fingerprint,
+                          size: SynkSizes.biometricGlyph,
+                          color: SynkColors.cyan,
+                        ),
+                      ),
+                    ),
+                  const Spacer(),
                   if (noScreenLock) ...[
                     NoScreenLockNotice(
                       macOS: platformIsMacOS,
@@ -79,6 +103,7 @@ class LockScreen extends StatelessWidget {
                     SecondaryButton(label: l10n.tryAgain, onPressed: onUnlock),
                   ] else
                     PrimaryButton(label: l10n.unlock, onPressed: onUnlock),
+                  const SizedBox(height: SynkSpace.s16),
                 ],
               ),
             ),
