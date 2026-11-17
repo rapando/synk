@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:synk/engine/models.dart';
+import 'package:synk/state/platform_info.dart';
 
 import '../support/app_host.dart';
 
@@ -164,6 +165,47 @@ void main() {
     await pumpApp(tester, unregisteredEngine(), biometrics: false);
     expect(find.text('Continue'), findsOneWidget);
   });
+
+  final iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  testWidgets('iOS with Face ID: plain Continue', (tester) async {
+    await pumpApp(
+      tester,
+      unregisteredEngine(),
+      biometricKind: BiometricKind.face,
+    );
+    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Continue with fingerprint'), findsNothing);
+  }, variant: iOS);
+
+  testWidgets('iOS with Touch ID: Continue with Touch ID', (tester) async {
+    await pumpApp(
+      tester,
+      unregisteredEngine(),
+      biometricKind: BiometricKind.touch,
+    );
+    expect(find.text('Continue with Touch ID'), findsOneWidget);
+  }, variant: iOS);
+
+  testWidgets('iOS no screen lock: no Android detail', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine, biometricKind: BiometricKind.face);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyUnavailable,
+      'no screen lock is set',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set a screen lock to use Synk.'), findsOneWidget);
+    expect(
+      find.text(
+        'Synk uses your PIN, pattern or fingerprint to protect your key.',
+      ),
+      findsNothing,
+    );
+  }, variant: iOS);
 
   testWidgets('other errors show the engine text as a sentence', (
     tester,

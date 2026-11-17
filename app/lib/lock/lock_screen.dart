@@ -1,8 +1,8 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../components/components.dart';
 import '../l10n/app_localizations.dart';
+import '../state/platform_info.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'app_lock.dart';
@@ -72,7 +72,8 @@ class LockScreen extends StatelessWidget {
                   const SizedBox(height: SynkSpace.s32),
                   if (noScreenLock) ...[
                     NoScreenLockNotice(
-                      macOS: defaultTargetPlatform == TargetPlatform.macOS,
+                      macOS: platformIsMacOS,
+                      iOS: platformIsIOS,
                     ),
                     const SizedBox(height: SynkSpace.s16),
                     SecondaryButton(label: l10n.tryAgain, onPressed: onUnlock),
@@ -90,10 +91,14 @@ class LockScreen extends StatelessWidget {
 
 /// "Set a screen lock to use Synk." and why (Set up and the lock screen).
 class NoScreenLockNotice extends StatelessWidget {
-  const NoScreenLockNotice({super.key, required this.macOS});
+  const NoScreenLockNotice({super.key, required this.macOS, this.iOS = false});
 
   /// macOS asks for a login password instead of a screen lock.
   final bool macOS;
+
+  /// iOS: the screen-lock line without Android's "PIN, pattern or
+  /// fingerprint" detail (an iPhone has a passcode).
+  final bool iOS;
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +114,7 @@ class NoScreenLockNotice extends StatelessWidget {
             textAlign: TextAlign.center,
             style: SynkText.body,
           ),
-          if (!macOS) ...[
+          if (!macOS && !iOS) ...[
             const SizedBox(height: SynkSpace.s6),
             Text(
               l10n.noScreenLockDetail,

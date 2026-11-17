@@ -63,6 +63,7 @@ Future<AppHarness> pumpApp(
   Size size = phoneSize,
   bool startNow = true,
   bool biometrics = true,
+  BiometricKind biometricKind = BiometricKind.unknown,
   bool macOS = false,
   String deviceName = 'Pixel 9',
   Map<String, Object> prefs = const {},
@@ -90,7 +91,11 @@ Future<AppHarness> pumpApp(
           starter ?? () => harness.start.future,
         ),
         deviceInfoProvider.overrideWith(
-          (ref) async => DeviceInfo(name: deviceName, biometrics: biometrics),
+          (ref) async => DeviceInfo(
+            name: deviceName,
+            biometrics: biometrics,
+            biometricKind: biometricKind,
+          ),
         ),
         isMacOSProvider.overrideWithValue(macOS),
         clockProvider.overrideWithValue(() => testNow),

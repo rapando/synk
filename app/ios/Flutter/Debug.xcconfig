@@ -1,0 +1,4 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
+#include "Generated.xcconfig"
+// Owner-local signing (DEVELOPMENT_TEAM, CODE_SIGN_STYLE); git-ignored, see Local.xcconfig.example.
+#include? "Local.xcconfig"

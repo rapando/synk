@@ -8,3 +8,4 @@ analyzer:
     - android/**
     - macos/**
     - rust_builder/cargokit/**
+    - ios/**

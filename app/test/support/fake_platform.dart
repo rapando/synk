@@ -84,6 +84,12 @@ class FakeSynkPlatform implements SynkPlatform {
   @override
   Future<ChosenFolder?> chooseFolder() async => nextFolder;
 
+  /// What [freeSpace] answers (null: unknown, as on Android and macOS).
+  int? free;
+
+  @override
+  Future<int?> freeSpace(String? path) async => free;
+
   /// What [pushToken] answers (null: push not set up, like a build without
   /// `google-services.json`).
   String? token;

@@ -225,7 +225,8 @@ class ChosenFolder {
 }
 
 /// The native side of the app (`synk/platform` channel): Android
-/// `MainActivity`/`SynkPlatform.kt`, macOS `MainFlutterWindow.swift`.
+/// `MainActivity`/`SynkPlatform.kt`, macOS `MainFlutterWindow.swift`, iOS
+/// `SynkFiles.swift` (files only).
 /// Every call is safe on every platform: a method the platform lacks answers
 /// with a neutral value.
 abstract interface class SynkPlatform {
@@ -242,36 +243,46 @@ abstract interface class SynkPlatform {
   Future<void> setBackground(BackgroundStatus status);
 
   /// Android: the system document picker; the chosen files are copied into
-  /// app storage (the engine reads paths). Empty when cancelled.
+  /// app storage (the engine reads paths). iOS: the document picker in open
+  /// mode; the files are read in place (security-scoped, see [bookmark]).
+  /// Empty when cancelled.
   Future<List<PickedFile>> pickFiles();
 
   /// Android: copies the verified file at [path] to `Download/Synk`, checks
-  /// the copy, and deletes [path]. Throws [PublishException].
+  /// the copy, and deletes [path]. iOS: moves it (hard link, same volume)
+  /// from the hidden save folder into Documents. Throws [PublishException].
   Future<PublishedFile> publishDownload(String path, String name);
 
   /// Android: opens a received file (its published [uri], else [path]
-  /// through the FileProvider). False when no app opened it.
+  /// through the FileProvider). iOS: Quick Look. False when nothing opened.
   Future<bool> openFile({required String path, String? uri});
 
-  /// Android: the share sheet for a received file.
+  /// Android and iOS: the share sheet for a received file.
   Future<void> shareFile({required String path, String? uri});
 
   /// Android: deletes the copies of picked or shared files in [release] at
-  /// once, and any other copy older than a day that is not in [keep].
+  /// once, and any other copy older than a day that is not in [keep]. iOS:
+  /// stops the security-scoped access to the files in [release].
   Future<void> pruneCopies(Set<String> keep, {Set<String> release});
 
   /// macOS: the real `~/Downloads` (not the sandbox container's link).
   Future<String?> downloadsDir();
 
-  /// macOS: a security-scoped bookmark (base64) for a file this run may read.
+  /// macOS and iOS: a security-scoped bookmark (base64) for a file this run
+  /// may read.
   Future<String?> bookmark(String path);
 
-  /// macOS: resolves [bookmark] and starts accessing it for this run.
+  /// macOS and iOS: resolves [bookmark] and starts accessing it for this run.
   /// Returns the file's current path, or null when it is gone.
   Future<String?> resolveBookmark(String bookmark);
 
   /// macOS: a folder picker. Null when cancelled.
   Future<ChosenFolder?> chooseFolder();
+
+  /// iOS: bytes the volume holding [path] can make available for important
+  /// data (`volumeAvailableCapacityForImportantUsage`, which counts space iOS
+  /// can purge). Null elsewhere or when unknown.
+  Future<int?> freeSpace(String? path);
 
   /// Android: the FCM token for held-file wake-ups (task 18); null when push
   /// is not set up in this build (no `google-services.json`) or unavailable.
@@ -407,6 +418,10 @@ class ChannelSynkPlatform implements SynkPlatform {
     if (path is! String || bookmark is! String) return null;
     return ChosenFolder(path: path, bookmark: bookmark);
   }
+
+  @override
+  Future<int?> freeSpace(String? path) =>
+      _call<int>('freeSpace', {'path': path});
 
   @override
   Future<String?> pushToken() async {

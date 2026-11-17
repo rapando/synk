@@ -3,6 +3,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/platform_info.dart';
 import 'synk_platform.dart';
 
 /// A file chosen to send: its path for the engine, name and size for the
@@ -45,10 +46,18 @@ Future<PickedFile> pickedFileOf(XFile file) async =>
 ///   paths and re-opens them after a restart; a content URI cannot be
 ///   re-opened by path). The copy is deleted once the send no longer needs
 ///   it. See `pending.md` (task 17) for the space cost.
+/// - iOS: the document picker through `synk/platform` in open mode
+///   (`ios/Runner/SynkFiles.swift`), not `file_selector` (which picks a copy
+///   into the app's tmp folder: twice the space for a large video, and gone
+///   after a restart). The file is read where it is, through a
+///   security-scoped URL whose access lasts for this run; `SendSources`
+///   keeps a bookmark of every sent file, resolved before the engine starts,
+///   so a send resumes after a kill.
 typedef FilePicker = Future<List<PickedFile>> Function();
 
 final filePickerProvider = Provider<FilePicker>((ref) {
-  if (defaultTargetPlatform == TargetPlatform.android) {
+  if (defaultTargetPlatform == TargetPlatform.android ||
+      ref.watch(isIOSProvider)) {
     final platform = ref.watch(synkPlatformProvider);
     return platform.pickFiles;
   }

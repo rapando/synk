@@ -99,7 +99,9 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final macOS = ref.watch(isMacOSProvider);
-    final biometrics = ref.watch(deviceInfoProvider).value?.biometrics ?? true;
+    final iOS = ref.watch(isIOSProvider);
+    final info = ref.watch(deviceInfoProvider).value;
+    final biometrics = info?.biometrics ?? true;
     final check = _check;
     final text = _controller.text.trim();
 
@@ -112,17 +114,23 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
       problem = _error;
     }
 
+    // iOS: Touch ID when the plugin reports it; Face ID (or unknown) has no
+    // approved wording yet, so plain Continue.
     final buttonLabel = !biometrics
         ? l10n.continuePlain
         : macOS
         ? l10n.continueTouchId
+        : iOS
+        ? (info?.biometricKind == BiometricKind.touch
+              ? l10n.continueTouchId
+              : l10n.continuePlain)
         : l10n.continueFingerprint;
 
     final keyFailure = _keyFailure;
     final Widget? notice = keyFailure != null
         ? _KeyFailedNotice(detail: keyFailure)
         : _noScreenLock
-        ? NoScreenLockNotice(macOS: macOS)
+        ? NoScreenLockNotice(macOS: macOS, iOS: iOS)
         : null;
 
     final action = notice != null
