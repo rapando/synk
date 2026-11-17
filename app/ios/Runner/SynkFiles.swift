@@ -1,4 +1,5 @@
 import Flutter
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
@@ -14,7 +15,17 @@ import UniformTypeIdentifiers
 ///   (`SendSources`) and, at the next start, `resolveBookmark` resolves it and starts
 ///   access again before the engine re-opens its sources (PROTOCOL §11 R4, as on macOS).
 ///   `pruneCopies` (Android's name; on iOS no copy exists) stops access for files of sends
-///   that ended. No Photos picker: Photos would hand over a re-encoded or copied file.
+///   that ended, and deletes staged gallery files (below) the same way.
+/// - Photos and videos (`pickMedia`): `PHPickerViewController` (no photo-library permission),
+///   images and videos, any number, `preferredAssetRepresentationMode = .current` so the
+///   original is handed over untouched (HEIC stays HEIC, MOV stays MOV). The picker's
+///   `loadFileRepresentation` file lives in the app's tmp folder only for the duration of
+///   its completion handler; it is renamed (not copied) into
+///   `Library/Application Support/outgoing/<uuid>/<original name>` on the same volume, so
+///   the engine reads a plain path that survives a restart. `preparing` (true/false) goes to
+///   Dart while the picker's own copy runs; `cancelPick` cancels it. Staged files are
+///   removed by `pruneCopies` once their send ended (or after a day when nothing records
+///   them, which is the clean-up of stale staging at launch).
 /// - Received files (`publishDownload`): the engine saves into the hidden
 ///   `Library/Application Support/incoming` (its `.synkpart` files never show in the
 ///   Files app; resume works there as everywhere, PROTOCOL §6). Once a file is Saved it
@@ -26,13 +37,18 @@ import UniformTypeIdentifiers
 /// - `freeSpace`: `volumeAvailableCapacityForImportantUsage`, which counts space iOS can
 ///   purge for the app (the engine's own statvfs check does not).
 final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
-  UIAdaptivePresentationControllerDelegate, UIDocumentInteractionControllerDelegate
+  UIAdaptivePresentationControllerDelegate, UIDocumentInteractionControllerDelegate,
+  PHPickerViewControllerDelegate
 {
   static let shared = SynkFiles()
 
   /// The engine's save folder under Application Support; `engine_start.dart` uses the
   /// same name.
   static let incomingFolder = "incoming"
+
+  /// Staged photos and videos to send, under Application Support (not tmp, which iOS clears).
+  static let outgoingFolder = "outgoing"
+  private static let staleStagingAge: TimeInterval = 24 * 3600
 
   private var registrar: FlutterPluginRegistrar?
   private let work = DispatchQueue(label: "dev.synk.files", qos: .userInitiated)
@@ -42,13 +58,20 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
   /// When each path was last picked in this run (main thread only).
   private var picked: [String: Date] = [:]
 
+  private var channel: FlutterMethodChannel?
   private var pickResult: FlutterResult?
+
+  /// Gallery pick in progress (main thread only).
+  private var mediaResult: FlutterResult?
+  private var mediaProgress: Progress?
+  private var mediaCancelled = false
   private var interaction: UIDocumentInteractionController?
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(
       name: "synk/platform", binaryMessenger: registrar.messenger())
     shared.registrar = registrar
+    shared.channel = channel
     registrar.addMethodCallDelegate(shared, channel: channel)
     shared.prepareIncomingFolder()
   }
@@ -58,6 +81,11 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
     switch call.method {
     case "pickFiles":
       pickFiles(result: result)
+    case "pickMedia":
+      pickMedia(result: result)
+    case "cancelPick":
+      cancelMedia()
+      result(nil)
     case "bookmark":
       guard let path = args["path"] as? String, !path.isEmpty else {
         result(nil)
@@ -74,6 +102,7 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
       let keep = args["keep"] as? [String] ?? []
       let release = args["release"] as? [String] ?? []
       stopAccess(release: release, keep: Set(keep))
+      work.async { Self.pruneStaged(keep: Set(keep), release: release) }
       result(nil)
     case "publishDownload":
       publish(args, result: result)
@@ -159,6 +188,167 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
     result([])
   }
 
+  // MARK: photos and videos to send
+
+  private func pickMedia(result: @escaping FlutterResult) {
+    guard mediaResult == nil, pickResult == nil, let presenter = presenter() else {
+      result(["files": []])
+      return
+    }
+    // No photo library argument: the out-of-process picker needs no permission.
+    var config = PHPickerConfiguration()
+    config.filter = .any(of: [.images, .videos])
+    config.selectionLimit = 0
+    // The original, not a transcoded copy (HEIC stays HEIC, MOV stays MOV).
+    config.preferredAssetRepresentationMode = .current
+    let picker = PHPickerViewController(configuration: config)
+    picker.delegate = self
+    mediaResult = result
+    presenter.present(picker, animated: true)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    guard mediaResult != nil else { return }
+    if results.isEmpty {
+      finishMedia(files: [], lowSpace: false)
+      return
+    }
+    mediaCancelled = false
+    channel?.invokeMethod("preparing", arguments: true)
+    stage(results.map { $0.itemProvider }, index: 0, staged: [], lowSpace: false)
+  }
+
+  /// Stages the picked items one after another (one temporary file at a time).
+  private func stage(
+    _ items: [NSItemProvider], index: Int, staged: [[String: Any]], lowSpace: Bool
+  ) {
+    if mediaCancelled || index >= items.count {
+      finishMedia(files: staged, lowSpace: lowSpace)
+      return
+    }
+    let provider = items[index]
+    let type = provider.registeredTypeIdentifiers.first {
+      guard let t = UTType($0) else { return false }
+      return t.conforms(to: .image) || t.conforms(to: .movie)
+    }
+    guard let type else {
+      stage(items, index: index + 1, staged: staged, lowSpace: lowSpace)
+      return
+    }
+    // The file at `url` exists only until this handler returns: adopt it here.
+    mediaProgress = provider.loadFileRepresentation(forTypeIdentifier: type) {
+      [weak self] url, error in
+      var entry: [String: Any]?
+      if let url { entry = Self.adopt(url, type: type) }
+      let full = (error as NSError?)?.code == NSFileWriteOutOfSpaceError
+      DispatchQueue.main.async {
+        guard let self else { return }
+        var next = staged
+        if let entry { next.append(entry) }
+        self.stage(items, index: index + 1, staged: next, lowSpace: lowSpace || full)
+      }
+    }
+  }
+
+  private func finishMedia(files: [[String: Any]], lowSpace: Bool) {
+    guard let result = mediaResult else { return }
+    mediaResult = nil
+    mediaProgress = nil
+    var out = files
+    if mediaCancelled {
+      for f in files { Self.removeStaged(path: f["path"] as? String) }
+      out = []
+    }
+    mediaCancelled = false
+    channel?.invokeMethod("preparing", arguments: false)
+    var answer: [String: Any] = ["files": out]
+    if lowSpace && out.isEmpty { answer["problem"] = "lowSpace" }
+    result(answer)
+  }
+
+  private func cancelMedia() {
+    guard mediaResult != nil else { return }
+    mediaCancelled = true
+    mediaProgress?.cancel()
+  }
+
+  /// Renames the picker's temporary file into its own folder under `outgoing` (same
+  /// volume: no copy) and answers `{path, name, size}`; nil when it cannot.
+  private static func adopt(_ temp: URL, type: String) -> [String: Any]? {
+    let fm = FileManager.default
+    guard
+      let support = try? fm.url(
+        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+        create: true)
+    else { return nil }
+    let dir = support.appendingPathComponent(outgoingFolder, isDirectory: true)
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    var name = cleanName(temp.lastPathComponent, fallback: "file")
+    if (name as NSString).pathExtension.isEmpty,
+      let ext = UTType(type)?.preferredFilenameExtension
+    {
+      name += "." + ext
+    }
+    let dest = dir.appendingPathComponent(name)
+    do {
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      try fm.moveItem(at: temp, to: dest)
+      let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+      return ["path": dest.path, "name": name, "size": size]
+    } catch {
+      try? fm.removeItem(at: dir)
+      return nil
+    }
+  }
+
+  /// Removes a staged file and its folder (only inside `outgoing`).
+  private static func removeStaged(path: String?) {
+    guard let path, let dir = stagingDir(of: path) else { return }
+    try? FileManager.default.removeItem(at: dir)
+  }
+
+  /// `outgoing/<uuid>` when [path] is a file directly inside one; nil otherwise.
+  private static func stagingDir(of path: String) -> URL? {
+    guard
+      let support = try? FileManager.default.url(
+        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+        create: false)
+    else { return nil }
+    let root = key(support.appendingPathComponent(outgoingFolder).path)
+    let dir = URL(fileURLWithPath: path).deletingLastPathComponent()
+    guard key(dir.deletingLastPathComponent().path) == root else { return nil }
+    return dir
+  }
+
+  /// Deletes the staged folders of [release]d files that nothing in [keep] uses, and any
+  /// other folder older than a day that is not in [keep] (stale staging; runs at every
+  /// launch through Dart's `pruneCopies`).
+  private static func pruneStaged(keep: Set<String>, release: [String]) {
+    let fm = FileManager.default
+    guard
+      let support = try? fm.url(
+        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+        create: false)
+    else { return }
+    let root = support.appendingPathComponent(outgoingFolder, isDirectory: true)
+    let keepDirs = Set(keep.compactMap { stagingDir(of: $0) }.map { key($0.path) })
+    for path in release {
+      if let dir = stagingDir(of: path), !keepDirs.contains(key(dir.path)) {
+        try? fm.removeItem(at: dir)
+      }
+    }
+    let cutoff = Date().addingTimeInterval(-staleStagingAge)
+    let dirs =
+      (try? fm.contentsOfDirectory(
+        at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    for dir in dirs where !keepDirs.contains(key(dir.path)) {
+      let modified = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?
+        .contentModificationDate
+      if let modified, modified < cutoff { try? fm.removeItem(at: dir) }
+    }
+  }
+
   /// `{path, name, size}` of a picked regular file; nil for anything else. A coordinated
   /// read makes iCloud download an evicted file first.
   private static func describe(_ url: URL) -> [String: Any]? {
@@ -234,6 +424,73 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
   }
 
+  // MARK: files opened from another app
+
+  /// Files handed to the app through "Copy to Synk" / "Open in Synk" (document types in
+  /// Info.plist; `SynkAppPlugin` forwards the URLs here). Calls [done] on the main thread
+  /// with `{path, name, size}` per regular file; folders and unreadable URLs are skipped.
+  ///
+  /// - In place (Files, iCloud Drive, other providers): the URL is security-scoped. Access
+  ///   starts and stays open like a picked file, so a big file is never copied, and `bookmark`
+  ///   keeps it readable after a restart.
+  /// - A copy iOS made inside the app's own container (`Documents/Inbox`, tmp): renamed (same
+  ///   volume, no copy) into `Application Support/outgoing/<uuid>/<name>`, the staging the
+  ///   gallery pick uses, so `pruneCopies` removes it when its send ended (or after a day when
+  ///   nothing records it).
+  func receiveOpened(_ urls: [URL], done: @escaping ([[String: Any]]) -> Void) {
+    var scoped: [URL] = []
+    var own: [URL] = []
+    for url in urls where url.isFileURL {
+      if Self.isInsideContainer(url) {
+        own.append(url)
+      } else if startAccess(url) {
+        scoped.append(url)
+        picked[Self.key(url.path)] = Date()
+      }
+    }
+    work.async {
+      var out: [[String: Any]] = []
+      for url in scoped {
+        if let entry = Self.describe(url) { out.append(entry) }
+      }
+      for url in own {
+        if let entry = Self.adoptOwn(url) { out.append(entry) }
+      }
+      DispatchQueue.main.async { done(out) }
+    }
+  }
+
+  /// True for a file inside this app's container (its Inbox copy), which needs no scope.
+  private static func isInsideContainer(_ url: URL) -> Bool {
+    isInside(url, URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+  }
+
+  /// Renames an Inbox copy into its own `outgoing/<uuid>` folder; nil when it is not a regular
+  /// file or cannot move.
+  private static func adoptOwn(_ url: URL) -> [String: Any]? {
+    let fm = FileManager.default
+    guard
+      let values = try? url.resourceValues(forKeys: [.isRegularFileKey]),
+      values.isRegularFile == true,
+      let support = try? fm.url(
+        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
+        create: true)
+    else { return nil }
+    let dir = support.appendingPathComponent(outgoingFolder, isDirectory: true)
+      .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let name = cleanName(url.lastPathComponent, fallback: "file")
+    let dest = dir.appendingPathComponent(name)
+    do {
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      try fm.moveItem(at: url, to: dest)
+      let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+      return ["path": dest.path, "name": name, "size": size]
+    } catch {
+      try? fm.removeItem(at: dir)
+      return nil
+    }
+  }
+
   // MARK: received files
 
   /// The engine's save folder: created here too, and left out of device backups (it
@@ -245,11 +502,13 @@ final class SynkFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate,
           for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil,
           create: true)
       else { return }
-      var dir = support.appendingPathComponent(Self.incomingFolder, isDirectory: true)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      var values = URLResourceValues()
-      values.isExcludedFromBackup = true
-      try? dir.setResourceValues(values)
+      for name in [Self.incomingFolder, Self.outgoingFolder] {
+        var dir = support.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? dir.setResourceValues(values)
+      }
     }
   }
 

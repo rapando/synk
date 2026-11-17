@@ -81,7 +81,7 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     }
   }
 
-  Future<void> _pick() => pickFilesInto(ref, _username);
+  Future<void> _pick() => attachInto(context, ref, _username);
 
   void _openDetails(String id, int index) {
     if (isDesktopWidth(context)) {

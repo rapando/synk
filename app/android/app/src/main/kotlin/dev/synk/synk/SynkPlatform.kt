@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -53,6 +54,11 @@ import java.util.concurrent.TimeUnit
  *   copied into `noBackupFilesDir/outgoing/<uuid>/` (never cleared by the OS, never backed
  *   up). Only `content://` URIs from other apps are read: a `file://` URI or one of our own
  *   provider could make a share leak the app's private files.
+ * - Photos and videos (`pickMedia`): the system Photo Picker (no permission); the originals
+ *   are copied unchanged into the same `outgoing/<uuid>/` folders under their own names, after
+ *   a free-space check that refuses with `problem: lowSpace` before anything is copied.
+ *   `preparing` (true/false) goes to Dart while the copy runs; `cancelPick` stops it and
+ *   removes what was copied. `freeSpace` answers `StatFs` for a path.
  * - Received files: `publishDownload` copies a verified file to MediaStore `Download/Synk`,
  *   checks the copy (SHA-256 of what was read against SHA-256 of what is stored), and only
  *   then deletes the original (PROTOCOL §11 R3).
@@ -65,6 +71,8 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
     const val ENGINE_ID = "synk_main"
     private const val TAG = "Synk"
     private const val COPY_BUFFER = 1 shl 20
+    /** Room left over after staging picked media. */
+    private const val SPACE_MARGIN = 64L * 1024 * 1024
     private const val ORPHAN_AGE_MS = 24L * 60 * 60 * 1000
     private const val PREFS = "synk_platform"
     private const val ASKED_NOTIFICATIONS = "asked_notifications"
@@ -76,6 +84,12 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
     private var activity = WeakReference<MainActivity>(null)
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var preparingMedia = false
+
+    @Volatile
+    private var mediaCancelled = false
 
     private val pending = mutableListOf<Map<String, Any?>>()
     private var dartReady = false
@@ -135,6 +149,12 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
                 result.success(null)
             }
             "pickFiles" -> pickFiles(result)
+            "pickMedia" -> pickMedia(result)
+            "cancelPick" -> {
+                if (preparingMedia) mediaCancelled = true
+                result.success(null)
+            }
+            "freeSpace" -> result.success(freeBytes(call.argument<String>("path")?.let { File(it) }))
             "pushToken" -> pushToken(result)
             "publishDownload" -> {
                 val path = call.argument<String>("path")
@@ -220,6 +240,80 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
                 val files = uris.mapNotNull { copyIn(it) }
                 main.post { result.success(files) }
             }
+        }
+    }
+
+    private fun pickMedia(result: MethodChannel.Result) {
+        val a = activity.get()
+        if (a == null || preparingMedia) {
+            result.success(mapOf("files" to emptyList<Any>()))
+            return
+        }
+        a.pickMedia { uris ->
+            if (uris.isEmpty()) {
+                result.success(mapOf("files" to emptyList<Any>()))
+                return@pickMedia
+            }
+            preparingMedia = true
+            mediaCancelled = false
+            channel?.invokeMethod("preparing", true)
+            io.execute {
+                val answer = stageMedia(uris)
+                preparingMedia = false
+                mediaCancelled = false
+                main.post {
+                    channel?.invokeMethod("preparing", false)
+                    result.success(answer)
+                }
+            }
+        }
+    }
+
+    /** Copies the picked originals; all or nothing when space is short or the person cancels. */
+    private fun stageMedia(uris: List<Uri>): Map<String, Any?> {
+        val none = mapOf("files" to emptyList<Any>())
+        val root = outgoingRoot()
+        root.mkdirs()
+        var total = 0L
+        for (uri in uris) total += sizeOf(uri) ?: 0L
+        val free = freeBytes(root)
+        if (free != null && total + SPACE_MARGIN > free) {
+            return mapOf("files" to emptyList<Any>(), "problem" to "lowSpace")
+        }
+        val files = mutableListOf<Map<String, Any?>>()
+        for (uri in uris) {
+            if (mediaCancelled) break
+            val one = copyIn(uri)
+            if (one != null) files.add(one)
+        }
+        if (mediaCancelled) {
+            files.forEach { (it["path"] as? String)?.let { p -> File(p).parentFile?.deleteRecursively() } }
+            return none
+        }
+        // Everything failed after the check passed: most likely the disk filled up meanwhile.
+        if (files.isEmpty() && (freeBytes(root) ?: Long.MAX_VALUE) < SPACE_MARGIN) {
+            return mapOf("files" to emptyList<Any>(), "problem" to "lowSpace")
+        }
+        return mapOf("files" to files)
+    }
+
+    private fun sizeOf(uri: Uri): Long? = try {
+        app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Bytes free on the volume holding [path] (its nearest existing parent); null when unknown. */
+    private fun freeBytes(path: File?): Long? {
+        var dir: File? = path ?: app.noBackupFilesDir
+        while (dir != null && !dir.exists()) dir = dir.parentFile
+        if (dir == null) return null
+        return try {
+            StatFs(dir.path).availableBytes
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -442,6 +536,7 @@ object SynkPlatform : MethodChannel.MethodCallHandler {
     private fun copy(input: InputStream, output: OutputStream, digest: MessageDigest?) {
         val buf = ByteArray(COPY_BUFFER)
         while (true) {
+            if (mediaCancelled) throw IOException("cancelled")
             val n = input.read(buf)
             if (n < 0) break
             output.write(buf, 0, n)

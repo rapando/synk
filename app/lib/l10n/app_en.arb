@@ -55,6 +55,11 @@
   "composerHint": "Send to @{name}",
   "@composerHint": {"placeholders": {"name": {"type": "String"}}},
   "attachFiles": "Attach files",
+  "attachPhotosAndVideos": "Photos and videos",
+  "attachFilesChoice": "Files",
+  "preparing": "Preparing",
+  "preparingBody": "Getting your originals ready. Large videos take a moment.",
+  "notEnoughSpaceForMedia": "Not enough free space to prepare these files. Free up some space and try again.",
   "send": "Send",
 
   "openGallery": "Component gallery",

@@ -72,6 +72,9 @@ Future<AppHarness> pumpApp(
   bool biometrics = true,
   BiometricKind biometricKind = BiometricKind.unknown,
   bool macOS = false,
+
+  /// A phone: the attach button offers Photos and videos.
+  bool photoPicker = false,
   TargetPlatform? platform,
   String deviceName = 'Pixel 9',
   Map<String, Object> prefs = const {},
@@ -113,6 +116,7 @@ Future<AppHarness> pumpApp(
           ),
         ),
         isMacOSProvider.overrideWithValue(macOS),
+        photoPickerEnabledProvider.overrideWithValue(photoPicker),
         clockProvider.overrideWithValue(() => testNow),
         synkPlatformProvider.overrideWithValue(harness.platform),
         networkSourceProvider.overrideWithValue(harness.network),

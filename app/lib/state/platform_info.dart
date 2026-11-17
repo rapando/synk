@@ -77,6 +77,12 @@ final mobileDataSettingProvider = Provider<bool>(
           ref.watch(isIOSProvider)),
 );
 
+/// The attach button offers "Photos and videos" (the system photo picker)
+/// beside "Files": phones only.
+final photoPickerEnabledProvider = Provider<bool>(
+  (ref) => ref.watch(mobileDataSettingProvider),
+);
+
 /// Files can be dropped onto a conversation (macOS; `desktop_drop`).
 final dropEnabledProvider = Provider<bool>((ref) => ref.watch(isMacOSProvider));
 

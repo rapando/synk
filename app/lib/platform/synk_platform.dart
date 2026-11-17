@@ -72,6 +72,36 @@ PickedFile? pickedFileFromMap(Object? raw) {
   );
 }
 
+/// Why a gallery pick brought nothing.
+enum MediaProblem {
+  /// Not enough free space to copy the picked items into app storage.
+  lowSpace,
+}
+
+/// What the gallery picker came back with: the staged originals (names and
+/// extensions untouched), and why some or all are missing.
+@immutable
+class MediaPick {
+  const MediaPick({this.files = const [], this.problem});
+
+  static const cancelled = MediaPick();
+
+  final List<PickedFile> files;
+  final MediaProblem? problem;
+
+  static MediaPick fromMap(Object? raw) {
+    if (raw is! Map) return cancelled;
+    final files = raw['files'];
+    return MediaPick(
+      files: [
+        if (files is List)
+          for (final f in files) ?pickedFileFromMap(f),
+      ],
+      problem: raw['problem'] == 'lowSpace' ? MediaProblem.lowSpace : null,
+    );
+  }
+}
+
 /// A command from outside the Flutter UI: the notification's or the menu-bar
 /// item's "Pause all"; [wake]: the Mac woke from sleep, or an Android push
 /// said a held file is waiting (task 18), so reconnect now and look for held
@@ -248,6 +278,21 @@ abstract interface class SynkPlatform {
   /// Empty when cancelled.
   Future<List<PickedFile>> pickFiles();
 
+  /// Android and iOS: the system photo picker (no photo-library permission),
+  /// several photos and videos. The originals are never re-encoded; each is
+  /// staged as a plain file under its own name (iOS: the picker's temporary
+  /// file is renamed into place; Android: copied, after a free-space check).
+  /// [mediaPreparing] is true while the staging runs; [cancelPick] stops it
+  /// (the call then answers [MediaPick.cancelled]).
+  Future<MediaPick> pickMedia();
+
+  /// True while [pickMedia] is staging picked items (after the picker closed),
+  /// false when that ends.
+  Stream<bool> get mediaPreparing;
+
+  /// Stops the staging of [pickMedia] and removes what was staged so far.
+  Future<void> cancelPick();
+
   /// Android: copies the verified file at [path] to `Download/Synk`, checks
   /// the copy, and deletes [path]. iOS: moves it (hard link, same volume)
   /// from the hidden save folder into Documents. Throws [PublishException].
@@ -262,7 +307,9 @@ abstract interface class SynkPlatform {
 
   /// Android: deletes the copies of picked or shared files in [release] at
   /// once, and any other copy older than a day that is not in [keep]. iOS:
-  /// stops the security-scoped access to the files in [release].
+  /// stops the security-scoped access to the files in [release] and deletes
+  /// staged gallery files the same way (released, or older than a day and not
+  /// in [keep]); called at every launch, which clears stale staging.
   Future<void> pruneCopies(Set<String> keep, {Set<String> release});
 
   /// macOS: the real `~/Downloads` (not the sandbox container's link).
@@ -281,7 +328,8 @@ abstract interface class SynkPlatform {
 
   /// iOS: bytes the volume holding [path] can make available for important
   /// data (`volumeAvailableCapacityForImportantUsage`, which counts space iOS
-  /// can purge). Null elsewhere or when unknown.
+  /// can purge). Android: `StatFs` free bytes of the volume holding [path]
+  /// (null path: app storage). Null on macOS or when unknown.
   Future<int?> freeSpace(String? path);
 
   /// Android: the FCM token for held-file wake-ups (task 18); null when push
@@ -304,6 +352,7 @@ class ChannelSynkPlatform implements SynkPlatform {
   final _entries = StreamController<PlatformEntry>.broadcast();
   final _commands = StreamController<PlatformCommand>.broadcast();
   final _pushTokens = StreamController<String>.broadcast();
+  final _preparing = StreamController<bool>.broadcast();
 
   Future<Object?> _onCall(MethodCall call) async {
     switch (call.method) {
@@ -317,6 +366,8 @@ class ChannelSynkPlatform implements SynkPlatform {
           case 'wake':
             _commands.add(PlatformCommand.wake);
         }
+      case 'preparing':
+        _preparing.add(call.arguments == true);
       case 'pushToken':
         final token = call.arguments;
         if (token is String && token.isNotEmpty) _pushTokens.add(token);
@@ -356,6 +407,16 @@ class ChannelSynkPlatform implements SynkPlatform {
     final raw = await _call<List<Object?>>('pickFiles');
     return [for (final r in raw ?? const []) ?pickedFileFromMap(r)];
   }
+
+  @override
+  Future<MediaPick> pickMedia() async =>
+      MediaPick.fromMap(await _call<Map<Object?, Object?>>('pickMedia'));
+
+  @override
+  Stream<bool> get mediaPreparing => _preparing.stream;
+
+  @override
+  Future<void> cancelPick() => _call<void>('cancelPick');
 
   @override
   Future<PublishedFile> publishDownload(String path, String name) async {

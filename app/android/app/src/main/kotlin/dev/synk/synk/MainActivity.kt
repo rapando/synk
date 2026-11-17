@@ -3,6 +3,7 @@ package dev.synk.synk
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import io.flutter.embedding.android.FlutterFragmentActivity
 
@@ -20,6 +21,17 @@ class MainActivity : FlutterFragmentActivity() {
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val cb = pickCallback
             pickCallback = null
+            cb?.invoke(uris)
+        }
+
+    private var mediaCallback: ((List<Uri>) -> Unit)? = null
+
+    // The system Photo Picker: no permission. Where it is unavailable the contract itself
+    // falls back to ACTION_OPEN_DOCUMENT (image and video types).
+    private val mediaPicker =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+            val cb = mediaCallback
+            mediaCallback = null
             cb?.invoke(uris)
         }
 
@@ -71,6 +83,23 @@ class MainActivity : FlutterFragmentActivity() {
             picker.launch(arrayOf("*/*"))
         } catch (e: Exception) {
             pickCallback = null
+            callback(emptyList())
+        }
+    }
+
+    /** The system Photo Picker for photos and videos, several at once. Empty when cancelled. */
+    fun pickMedia(callback: (List<Uri>) -> Unit) {
+        if (mediaCallback != null) {
+            callback(emptyList())
+            return
+        }
+        mediaCallback = callback
+        try {
+            mediaPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+            )
+        } catch (e: Exception) {
+            mediaCallback = null
             callback(emptyList())
         }
     }

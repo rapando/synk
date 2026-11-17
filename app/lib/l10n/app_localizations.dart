@@ -316,6 +316,36 @@ abstract class AppLocalizations {
   /// **'Attach files'**
   String get attachFiles;
 
+  /// No description provided for @attachPhotosAndVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos and videos'**
+  String get attachPhotosAndVideos;
+
+  /// No description provided for @attachFilesChoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get attachFilesChoice;
+
+  /// No description provided for @preparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing'**
+  String get preparing;
+
+  /// No description provided for @preparingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Getting your originals ready. Large videos take a moment.'**
+  String get preparingBody;
+
+  /// No description provided for @notEnoughSpaceForMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free space to prepare these files. Free up some space and try again.'**
+  String get notEnoughSpaceForMedia;
+
   /// No description provided for @send.
   ///
   /// In en, this message translates to:

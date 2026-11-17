@@ -152,6 +152,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get attachFiles => 'Attach files';
 
   @override
+  String get attachPhotosAndVideos => 'Photos and videos';
+
+  @override
+  String get attachFilesChoice => 'Files';
+
+  @override
+  String get preparing => 'Preparing';
+
+  @override
+  String get preparingBody =>
+      'Getting your originals ready. Large videos take a moment.';
+
+  @override
+  String get notEnoughSpaceForMedia =>
+      'Not enough free space to prepare these files. Free up some space and try again.';
+
+  @override
   String get send => 'Send';
 
   @override

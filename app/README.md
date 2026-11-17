@@ -33,7 +33,12 @@ iPhone, signed with a free Apple ID (`make doctor` checks the toolchain).
   never while it is closed or in the background.
 - **No https invite links.** `https://` invite links open the browser, not the app;
   `synk://` links work.
-- **No share-sheet extension.** Send files from inside Synk (the document picker).
+- **Share sheet: files yes, Photos no.** Synk appears in the share sheet's app row as
+  "Copy to Synk" for files from Files, Mail, Safari downloads, WhatsApp documents and the
+  like (Synk declares document types; it never becomes the default opener). Pick who to
+  send to, then the files wait in that chat's tray. Synk does not appear in the Photos
+  share sheet: that needs a Share extension with an App Group, which a free Apple ID does
+  not allow. From Photos, use the attach button > Photos and videos inside Synk.
 - **Local Network permission.** Same-Wi-Fi Direct needs it (iOS asks on first use).
   If it is denied, Synk cannot tell: transfers with a device on the same Wi-Fi show
   as Relayed. Turn it on in Settings > Privacy & Security > Local Network.
