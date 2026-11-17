@@ -29,6 +29,9 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 | 21 | Security review | heavy | 18, 20 | done |
 | 22 | Engine server link | careful | 4, 8 | done |
 | 23 | Security fixes | careful | 21 | done |
+| 24 | iOS port (local builds) | careful | 17 | Phases 0–3 done in code; untested on a device |
+| 25 | Held-route tuning S1–S3 | careful | 10, 19 | written; tests not run; unmeasured |
+| 26 | Time-left estimator | medium | 16 | written; tests not run |
 
 ## Briefs
 
@@ -75,3 +78,9 @@ Every brief points the worker at `docs/SPEC.md`, the listed skills in `.claude/s
 **21. Security review.** Review the whole system against the device-identity skill's checklist and the `security-reviewer` agent's list; produce findings with severity. Fixes are planned as follow-up tasks. *Verify:* written report; no unexamined area.
 
 **22. Engine server link.** (Added during the build: the engine needs a client for the Synk server before the held route and the app bridge can exist.) In `synk-core`: HTTP client for the server API and the `/v1/events` WebSocket; registration, login and certificate rotation through `DeviceSigner`; one key store for device/transport/hold keys (replacing the two CLI key formats); contacts and invites calls; a server-backed `AddressBook` and `ContactPolicy` kept current from the presence snapshot and events; presence publishing after every relay connect and address change; relay configuration from the server URL. *Verify:* two `synk-cli` processes that know only a server URL and each other's username connect by invite, find each other through the server, and transfer directly and through the relay; integration tests against a real server.
+
+**24. iOS port (local builds).** (Added after the build; SPEC §2 allows local builds to the owner's iPhone with a free Apple ID.) Engine and bridge build for `aarch64-apple-ios` (libc pin, PROTOCOL R18); Secure Enclave key and unlock; document picker with bookmarks (PROTOCOL R4); `synk://` links; `make ios` / `make ios-run`. No push, no https invite links, no share-sheet extension (`app/README.md` "iOS limits"). Skills: platform-release, device-identity, flutter-rust-bridge. *Verify:* install on a real iPhone; key creation, unlock, send and receive with the Mac and Android, resume after a kill. Not done yet.
+
+**25. Held-route tuning S1–S3.** (Added after the build.) S1: upload prefetch pipeline (`hold_send::upload_segments`); S2: adaptive upload and download windows (`hold::Window`, PROTOCOL §7.3 "Engine behaviour"); S3: the server streams hold bodies into storage (PROTOCOL §7.3 "Bodies"; no wire change). Skills: transfer-engine, synk-server, network-testing. *Verify:* `just check`; network-testing profiles for the held route before and after. Neither has been run; no speed claim until then.
+
+**26. Time-left estimator.** (Added after the build.) `synk-ffi` `app/model.rs`: time left hidden for the first seconds of a moving stretch, then the smoothed recent speed blended with the average since start or the last route change; stage durations in Transfer details. Skill: synk-ui. *Verify:* model unit tests (`crates/synk-ffi/src/app/model/tests.rs`) and widget tests; not run yet.

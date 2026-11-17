@@ -13,7 +13,7 @@ Primary use: the owner's Mac (arm64) ↔ the owner's Android phone, plus a few i
 
 ## 2. Non-goals (v1)
 
-- iOS, Windows, Linux (iOS waits for an Apple Developer account).
+- Windows, Linux. iOS: only local builds to the owner's own iPhone with a free Apple ID; store distribution, push and https invite links wait for a paid Apple Developer account.
 - Store distribution. Builds are installed directly on the owner's devices.
 - Group sharing (Swarms), free-standing text chat, multi-device accounts, account recovery.
 - Light theme. Lossy compression or re-encoding of any kind.
