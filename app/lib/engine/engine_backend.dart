@@ -50,7 +50,15 @@ abstract interface class EngineBackend {
   Future<Contact> acceptInvite(String link);
 
   // Transfers.
-  Future<String> send(String peer, List<String> paths, {String? note});
+  /// [names] is the name the receiver sees for each path (null: the file's own);
+  /// it keeps the file's extension (see `state/file_names.dart`). The file on
+  /// disk is never renamed.
+  Future<String> send(
+    String peer,
+    List<String> paths, {
+    List<String?> names = const [],
+    String? note,
+  });
   Future<void> accept(String id);
   Future<void> decline(String id);
   Future<void> pause(String id);

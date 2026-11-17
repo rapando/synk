@@ -1,0 +1,28 @@
+PODS:
+  - Flutter (1.0.0)
+  - synk_ffi (0.0.1):
+    - Flutter
+  - synk_platform_keys (0.1.0):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - synk_ffi (from `.symlinks/plugins/synk_ffi/ios`)
+  - synk_platform_keys (from `.symlinks/plugins/synk_platform_keys/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  synk_ffi:
+    :path: ".symlinks/plugins/synk_ffi/ios"
+  synk_platform_keys:
+    :path: ".symlinks/plugins/synk_platform_keys/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  synk_ffi: a0889cbf039b5e87d8db980ebf9c483744e8101a
+  synk_platform_keys: 9284c66e95d7a48c710797bec8b4a70d38ae1a9e
+
+PODFILE CHECKSUM: 53a6aebc29ccee84c41f92f409fc20cd4ca011f1
+
+COCOAPODS: 1.17.0

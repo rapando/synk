@@ -32,6 +32,37 @@ abstract final class SynkText {
     fontWeight: FontWeight.w600,
   );
 
+  /// Large screen title on iOS (Chats, Transfers, You).
+  static final TextStyle largeTitle = _sans.copyWith(
+    fontSize: 34,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );
+
+  /// Friendly title on Set up and the lock screen.
+  static final TextStyle hero = _sans.copyWith(
+    fontSize: 28,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );
+
+  /// File extension label on a file tile (PDF, MOV).
+  static final TextStyle extension = _mono.copyWith(
+    fontSize: 11,
+    fontWeight: FontWeight.w500,
+    height: 1,
+  );
+
+  /// Title of a row in an inset grouped list.
+  static final TextStyle groupTitle = _sans.copyWith(fontSize: 16);
+
+  /// Chat row name.
+  static final TextStyle chatName = _mono.copyWith(
+    fontSize: 15,
+    fontWeight: FontWeight.w500,
+    height: 1.3,
+  );
+
   /// The "Synk" wordmark (splash, Set up); coloured cyan where used.
   static final TextStyle wordmark = _sans.copyWith(
     fontSize: 20,
@@ -127,6 +158,10 @@ abstract final class SynkText {
     fontSize: 13,
     fontWeight: FontWeight.w600,
   );
+  static final TextStyle avatarRow = _sans.copyWith(
+    fontSize: 18,
+    fontWeight: FontWeight.w600,
+  );
   static final TextStyle avatarLarge = _sans.copyWith(
     fontSize: 22,
     fontWeight: FontWeight.w600,
@@ -146,7 +181,7 @@ abstract final class SynkText {
 
   /// Big percentage in the transfer-details sheet.
   static final TextStyle monoDisplay = _mono.copyWith(
-    fontSize: 30,
+    fontSize: 36,
     fontWeight: FontWeight.w500,
   );
 }

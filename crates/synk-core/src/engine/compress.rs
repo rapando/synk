@@ -416,4 +416,40 @@ mod tests {
         assert!(FileCodec::new("paper.pdf", 5).wants(0, b"%PDF-1.7"));
         assert!(known_compressed_name("a.tar.GZ") && !known_compressed_name("a.txt"));
     }
+
+    /// An MP4 never reaches the encoder: `send::prepare_leaf` calls
+    /// `LeafEncoder::encode` (and `record`) only when `wants` is true.
+    #[test]
+    fn video_bypasses_the_compressor_by_name_and_by_content() {
+        // The start of an MP4: a `ftyp` box (size, "ftyp", brand), then a tail that
+        // would compress well, so only the classification can keep it raw.
+        let head = b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2avc1mp41";
+        let mut leaf0 = head.to_vec();
+        leaf0.extend(text(LEAF - head.len()));
+        assert!(known_compressed_magic(&leaf0));
+        let size = 10 * LEAF as u64;
+        // By name: raw before any leaf is looked at, whatever the leaves hold.
+        for name in ["clip.mp4", "CLIP.MP4", "holiday.m4v", "a.b.mov"] {
+            let named = FileCodec::new(name, size);
+            assert!(named.is_raw(), "{name}");
+            assert!(!named.wants(0, &leaf0), "{name}");
+            for i in 1..10 {
+                assert!(!named.wants(i, &text(LEAF)), "{name}");
+            }
+        }
+        // The same bytes renamed: leaf 0's `ftyp` box makes it raw at once, and it
+        // stays raw for every later leaf (no sampling, so no leaf is compressed).
+        for name in ["clip.bin", "clip", "clip.dat"] {
+            assert!(!known_compressed_name(name));
+            let renamed = FileCodec::new(name, size);
+            assert!(!renamed.is_raw());
+            assert!(!renamed.wants(0, &leaf0), "{name}");
+            assert!(renamed.is_raw(), "{name}");
+            for i in 1..10 {
+                assert!(!renamed.wants(i, &text(LEAF)), "{name}");
+            }
+        }
+        // Without the box the same tail is sampled (and compressed) as usual.
+        assert!(FileCodec::new("clip.bin", size).wants(0, &text(LEAF)));
+    }
 }

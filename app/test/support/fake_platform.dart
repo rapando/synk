@@ -47,6 +47,38 @@ class FakeSynkPlatform implements SynkPlatform {
   @override
   Future<List<PickedFile>> pickFiles() async => const [];
 
+  /// What [pickMedia] answers, and how often it ran / was cancelled.
+  MediaPick nextMedia = MediaPick.cancelled;
+  int mediaPicks = 0;
+  int cancelledPicks = 0;
+
+  /// When set, [pickMedia] stays "preparing" until this completes.
+  Completer<void>? mediaGate;
+  final _preparing = StreamController<bool>.broadcast();
+
+  @override
+  Future<MediaPick> pickMedia() async {
+    mediaPicks += 1;
+    final gate = mediaGate;
+    if (gate != null) {
+      _preparing.add(true);
+      await gate.future;
+      _preparing.add(false);
+      if (cancelledPicks > 0) return MediaPick.cancelled;
+    }
+    return nextMedia;
+  }
+
+  @override
+  Stream<bool> get mediaPreparing => _preparing.stream;
+
+  @override
+  Future<void> cancelPick() async {
+    cancelledPicks += 1;
+    final gate = mediaGate;
+    if (gate != null && !gate.isCompleted) gate.complete();
+  }
+
   @override
   Future<PublishedFile> publishDownload(String path, String name) async {
     if (!publishing) throw const PublishException(PublishProblem.failed);
@@ -83,6 +115,12 @@ class FakeSynkPlatform implements SynkPlatform {
 
   @override
   Future<ChosenFolder?> chooseFolder() async => nextFolder;
+
+  /// What [freeSpace] answers (null: unknown, as on Android and macOS).
+  int? free;
+
+  @override
+  Future<int?> freeSpace(String? path) async => free;
 
   /// What [pushToken] answers (null: push not set up, like a build without
   /// `google-services.json`).

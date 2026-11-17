@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 /// product-mock CSS). Widgets reference tokens by name and never use literal
 /// colours, sizes, or font names.
 abstract final class SynkColors {
+  static const Color transparent = Color(0x00000000);
+
   // Surfaces.
   static const Color canvas = Color(0xFF0B0F17);
   static const Color surface1 = Color(0xFF131B2E);
@@ -34,6 +36,28 @@ abstract final class SynkColors {
   static const Color emerald = Color(0xFF34D399);
   static const Color amber = Color(0xFFFBBF24);
   static const Color rose = Color(0xFFFB7185);
+  static const Color blue = Color(0xFF60A5FA);
+
+  /// Outgoing bubble fill: cyan at 16% over the canvas.
+  static const Color bubbleOutgoing = Color(0xFF0A2A35);
+
+  /// File tile inside a bubble or row (white at 8%, a neutral lift).
+  static const Color tile = Color(0x14FFFFFF);
+
+  /// Switch track when off (white at 16%).
+  static const Color toggleOff = Color(0x29FFFFFF);
+
+  /// Avatar tints: the five signal colours at 18%. A name picks one by hash.
+  static const List<Color> avatarTints = [
+    Color(0x2E22D3EE),
+    Color(0x2E60A5FA),
+    Color(0x2E34D399),
+    Color(0x2EFBBF24),
+    Color(0x2EFB7185),
+  ];
+
+  /// Tab-bar hairline and the translucent search field (white at 7%).
+  static const Color field = Color(0x12FFFFFF);
 
   /// Connection-banner fill (amber at 10%).
   static const Color amberWash = Color(0x1AFBBF24);
@@ -74,6 +98,7 @@ abstract final class SynkSpace {
   static const double s18 = 18;
   static const double s20 = 20;
   static const double s24 = 24;
+  static const double s28 = 28;
   static const double s32 = 32;
   static const double s48 = 48;
 
@@ -101,11 +126,24 @@ abstract final class SynkRadii {
   /// File bubbles and the desktop window.
   static const double bubble = 14;
 
+  /// Message bubble corners, and the small corner on the tail side.
+  static const double message = 18;
+  static const double messageTail = 6;
+
+  /// Inset grouped lists and sheet groups.
+  static const double group = 12;
+
+  /// File tile in a bubble or row.
+  static const double tile = 11;
+
   /// Top corners of a bottom sheet.
   static const double sheet = 22;
 
   /// Phone frame in the gallery.
   static const double frame = 28;
+
+  /// The app mark on Set up and the lock screen.
+  static const double mark = 20;
 
   /// Pills, buttons, circles.
   static const double full = 999;
@@ -118,9 +156,42 @@ abstract final class SynkSizes {
 
   /// Icon stroke width in the 24-unit icon grid.
   static const double iconStroke = 1.8;
+  static const double iconStrokeFilled = 2.4;
   static const double iconGrid = 24;
 
   static const double avatar = 36;
+
+  /// Avatar in a phone list row.
+  static const double avatarRow = 48;
+  static const double avatarHeader = 32;
+
+  /// Chats row height (avatar plus 4 px above and below).
+  static const double chatRow = 56;
+  static const double tabBar = 49;
+  static const double tabIcon = 24;
+  static const double navBar = 72;
+
+  /// File tile side, and the progress ring drawn around it.
+  static const double tick = 14;
+  static const double fileTile = 44;
+  static const double fileTileRinged = 40;
+  static const double ring = 50;
+  static const double ringStroke = 2.5;
+
+  /// Composer field and send button inside it.
+  static const double composerField = 44;
+  static const double sendButton = 32;
+  static const double searchField = 36;
+
+  /// Large iOS-style screen title row.
+  static const double appMark = 72;
+  static const double appMarkGlyph = 36;
+  static const double biometricGlyph = 72;
+  static const double buttonHeight = 50;
+  static const double chevron = 16;
+  static const double settingsRow = 52;
+  static const double dialogRadius = 28;
+  static const double dialogMax = 320;
   static const double avatarCompact = 28;
   static const double avatarLarge = 64;
   static const double statusDot = 7;
@@ -130,10 +201,10 @@ abstract final class SynkSizes {
   /// Minimum tap target for anything tappable.
   static const double tapTarget = 44;
 
-  static const double toggleWidth = 34;
-  static const double toggleHeight = 20;
-  static const double toggleKnob = 14;
-  static const double toggleInset = 3;
+  static const double toggleWidth = 51;
+  static const double toggleHeight = 31;
+  static const double toggleKnob = 27;
+  static const double toggleInset = 2;
 
   static const double grabWidth = 36;
   static const double grabHeight = 4;

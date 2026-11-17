@@ -43,9 +43,16 @@ futures-util.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# Not imported: holds libc at the version iroh's netdev builds with on iOS
+# (see the workspace Cargo.toml).
+libc.workspace = true
+
 [dev-dependencies]
 # In-process relay for the relayed-route test (src/net/tests.rs only).
 iroh = { workspace = true, features = ["test-utils"] }
+# Captures log lines in the report tests (no file name may appear in a log).
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

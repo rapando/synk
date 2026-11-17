@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:synk/engine/models.dart';
+import 'package:synk/state/platform_info.dart';
 
 import '../support/app_host.dart';
 
@@ -21,6 +22,12 @@ void main() {
       findsOneWidget,
     );
 
+    // Said once, before the account exists.
+    const notice =
+        'The server operator can see the name, type, size and speed of files '
+        'you send or receive. File contents are never sent.';
+    expect(find.text(notice), findsOneWidget);
+
     await tester.enterText(find.byType(TextField), 'S!');
     await tester.pump();
     expect(find.text(rule), findsOneWidget);
@@ -34,6 +41,11 @@ void main() {
     expect(engine.calls, contains('register:sam.pixel'));
     expect(find.text('Pick a username'), findsNothing);
     expect(find.text('No one here yet'), findsOneWidget);
+    // Never shown again once set up.
+    expect(find.text(notice), findsNothing);
+    await tester.tap(find.text('You'));
+    await tester.pumpAndSettle();
+    expect(find.text(notice), findsNothing);
   });
 
   testWidgets('a taken username is named under the field', (tester) async {
@@ -164,6 +176,47 @@ void main() {
     await pumpApp(tester, unregisteredEngine(), biometrics: false);
     expect(find.text('Continue'), findsOneWidget);
   });
+
+  final iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  testWidgets('iOS with Face ID: plain Continue', (tester) async {
+    await pumpApp(
+      tester,
+      unregisteredEngine(),
+      biometricKind: BiometricKind.face,
+    );
+    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Continue with fingerprint'), findsNothing);
+  }, variant: iOS);
+
+  testWidgets('iOS with Touch ID: Continue with Touch ID', (tester) async {
+    await pumpApp(
+      tester,
+      unregisteredEngine(),
+      biometricKind: BiometricKind.touch,
+    );
+    expect(find.text('Continue with Touch ID'), findsOneWidget);
+  }, variant: iOS);
+
+  testWidgets('iOS no screen lock: no Android detail', (tester) async {
+    final engine = unregisteredEngine();
+    await pumpApp(tester, engine, biometricKind: BiometricKind.face);
+    engine.failNext = const EngineError(
+      EngineErrorCode.keyUnavailable,
+      'no screen lock is set',
+    );
+    await tester.enterText(find.byType(TextField), 'sam');
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set a screen lock to use Synk.'), findsOneWidget);
+    expect(
+      find.text(
+        'Synk uses your PIN, pattern or fingerprint to protect your key.',
+      ),
+      findsNothing,
+    );
+  }, variant: iOS);
 
   testWidgets('other errors show the engine text as a sentence', (
     tester,

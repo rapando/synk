@@ -8,6 +8,7 @@ import '../engine/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../lock/lock_screen.dart';
 import '../state/platform_info.dart';
+import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
@@ -99,7 +100,9 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final macOS = ref.watch(isMacOSProvider);
-    final biometrics = ref.watch(deviceInfoProvider).value?.biometrics ?? true;
+    final iOS = ref.watch(isIOSProvider);
+    final info = ref.watch(deviceInfoProvider).value;
+    final biometrics = info?.biometrics ?? true;
     final check = _check;
     final text = _controller.text.trim();
 
@@ -112,17 +115,23 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
       problem = _error;
     }
 
+    // iOS: Touch ID when the plugin reports it; Face ID (or unknown) has no
+    // approved wording yet, so plain Continue.
     final buttonLabel = !biometrics
         ? l10n.continuePlain
         : macOS
         ? l10n.continueTouchId
+        : iOS
+        ? (info?.biometricKind == BiometricKind.touch
+              ? l10n.continueTouchId
+              : l10n.continuePlain)
         : l10n.continueFingerprint;
 
     final keyFailure = _keyFailure;
     final Widget? notice = keyFailure != null
         ? _KeyFailedNotice(detail: keyFailure)
         : _noScreenLock
-        ? NoScreenLockNotice(macOS: macOS)
+        ? NoScreenLockNotice(macOS: macOS, iOS: iOS)
         : null;
 
     final action = notice != null
@@ -131,6 +140,8 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               notice,
+              const SizedBox(height: SynkSpace.s18),
+              const _ServerNotice(),
               const SizedBox(height: SynkSpace.s18),
               SecondaryButton(
                 label: l10n.tryAgain,
@@ -142,6 +153,8 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const _ServerNotice(),
+              const SizedBox(height: SynkSpace.s18),
               PrimaryButton(
                 label: buttonLabel,
                 onPressed: check.valid && !_busy ? _submit : null,
@@ -155,28 +168,43 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
             ],
           );
 
+    final fieldTrailing = text.isEmpty
+        ? null
+        : problem == null && check.valid
+        ? const SynkIcon(SynkGlyph.check, color: SynkColors.emerald)
+        : const SynkIcon(SynkGlyph.close, color: SynkColors.rose);
+
     final top = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(l10n.appTitle, style: SynkText.wordmark),
-        const SizedBox(height: SynkSpace.s18),
+        const Center(child: SynkAppMark()),
+        const SizedBox(height: SynkSpace.s24),
         Semantics(
           header: true,
-          child: Text(l10n.setUpTitle, style: SynkText.display),
+          child: Text(
+            l10n.setUpTitle,
+            textAlign: TextAlign.center,
+            style: SynkText.hero,
+          ),
         ),
-        const SizedBox(height: SynkSpace.s6),
+        const SizedBox(height: SynkSpace.s8),
         Text(
           l10n.setUpSubtitle,
-          style: SynkText.body.copyWith(color: SynkColors.textMuted),
+          textAlign: TextAlign.center,
+          style: SynkText.body.copyWith(
+            color: SynkColors.textMuted,
+            fontSize: 15,
+          ),
         ),
-        const SizedBox(height: SynkSpace.s18),
+        const SizedBox(height: SynkSpace.s28),
         SynkTextField(
           controller: _controller,
           prefix: '@',
           hintText: l10n.usernamePlaceholder,
           semanticLabel: l10n.usernameLabel,
           autofocus: true,
+          trailing: fieldTrailing,
           onChanged: _changed,
           onSubmitted: (_) => _submit(),
           textInputAction: TextInputAction.done,
@@ -221,7 +249,7 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
                     : Padding(
                         padding: const EdgeInsets.fromLTRB(
                           SynkSpace.gutter,
-                          SynkSpace.s72,
+                          SynkSpace.s48,
                           SynkSpace.gutter,
                           SynkSpace.gutter,
                         ),
@@ -249,6 +277,30 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
       ),
     );
   }
+}
+
+/// What the server operator can see, said once before the account exists.
+/// Calm and muted: information, not a warning. Only on this screen.
+class _ServerNotice extends StatelessWidget {
+  const _ServerNotice();
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Padding(
+        padding: EdgeInsets.only(top: SynkSpace.s2),
+        child: SynkIcon(SynkGlyph.info, color: SynkColors.textMuted),
+      ),
+      const SizedBox(width: SynkSpace.s10),
+      Expanded(
+        child: Text(
+          AppLocalizations.of(context).setUpServerNotice,
+          style: SynkText.caption,
+        ),
+      ),
+    ],
+  );
 }
 
 /// "Synk couldn't create its key on this Mac." and the technical detail in a

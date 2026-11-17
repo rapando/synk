@@ -11,6 +11,7 @@ use synk_proto::identity::DeviceKey;
 
 use crate::crypto;
 use crate::db::admin::{AccountRow, Counts};
+use crate::db::transfer_reports::ReportRow;
 
 /// An HTML response.
 pub(super) fn html(status: StatusCode, body: String) -> Response {
@@ -120,6 +121,8 @@ pub(super) enum Tab {
     Approved,
     /// Disabled accounts.
     Disabled,
+    /// Rejected accounts.
+    Rejected,
 }
 
 impl Tab {
@@ -128,6 +131,7 @@ impl Tab {
         match value {
             Some("approved") => Self::Approved,
             Some("disabled") => Self::Disabled,
+            Some("rejected") => Self::Rejected,
             _ => Self::Waiting,
         }
     }
@@ -138,6 +142,7 @@ impl Tab {
             Self::Waiting => "waiting",
             Self::Approved => "approved",
             Self::Disabled => "disabled",
+            Self::Rejected => "rejected",
         }
     }
 
@@ -147,6 +152,7 @@ impl Tab {
             Self::Waiting => AccountStatus::Pending,
             Self::Approved => AccountStatus::Approved,
             Self::Disabled => AccountStatus::Disabled,
+            Self::Rejected => AccountStatus::Rejected,
         }
     }
 
@@ -155,6 +161,7 @@ impl Tab {
             Self::Waiting => "Waiting",
             Self::Approved => "Approved",
             Self::Disabled => "Disabled",
+            Self::Rejected => "Rejected",
         }
     }
 
@@ -163,8 +170,26 @@ impl Tab {
             Self::Waiting => "No one is waiting. New accounts appear here.",
             Self::Approved => "No approved accounts yet.",
             Self::Disabled => "No disabled accounts.",
+            Self::Rejected => "No rejected accounts.",
         }
     }
+}
+
+/// The right-hand side of the brand row: the domain, one navigation link, log out.
+/// `csrf` is already escaped.
+fn header_end(csrf: &str, domain: Option<&str>, nav: (&str, &str)) -> String {
+    let mut end = String::new();
+    if let Some(d) = domain {
+        let _ = writeln!(end, "<span class=\"domain\">{}</span>", esc(d));
+    }
+    let _ = writeln!(end, "<a href=\"{}\">{}</a>", nav.0, nav.1);
+    let _ = writeln!(
+        end,
+        "<form method=\"post\" action=\"/admin/logout\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <button type=\"submit\" class=\"link\">Log out</button></form>"
+    );
+    format!("<div class=\"hend\">{end}</div>\n")
 }
 
 /// The dashboard: `rows` are the accounts of `tab`; `domain` is the public domain, if
@@ -178,17 +203,11 @@ pub(super) fn dashboard(
     now: i64,
 ) -> String {
     let csrf = esc(csrf);
-    let mut end = String::new();
-    if let Some(d) = domain {
-        let _ = writeln!(end, "<span class=\"domain\">{}</span>", esc(d));
-    }
-    let _ = writeln!(
-        end,
-        "<form method=\"post\" action=\"/admin/logout\">\
-         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
-         <button type=\"submit\" class=\"link\">Log out</button></form>"
-    );
-    let mut b = header(Some(&format!("<div class=\"hend\">{end}</div>\n")));
+    let mut b = header(Some(&header_end(
+        &csrf,
+        domain,
+        ("/admin/transfers", "Transfers"),
+    )));
     b.push_str(DECO_SMALL);
     let mut stats = format!(
         "{} waiting · {} approved · {} disabled",
@@ -217,6 +236,7 @@ pub(super) fn dashboard(
         (Tab::Waiting, counts.pending),
         (Tab::Approved, counts.approved),
         (Tab::Disabled, counts.disabled),
+        (Tab::Rejected, counts.rejected),
     ] {
         let current = if t == tab {
             " aria-current=\"page\""
@@ -236,8 +256,8 @@ pub(super) fn dashboard(
         let _ = writeln!(b, "<p class=\"empty\">{}</p>", tab.empty());
     } else {
         b.push_str(
-            "<table>\n<thead><tr><th>Username</th><th>Registered</th>\
-             <th class=\"key\">Device key</th><th></th></tr></thead>\n<tbody>\n",
+            "<table class=\"cards\">\n<thead><tr><th>Username</th><th>Registered</th>\
+             <th class=\"key\">Device key</th><th class=\"key\">Reports</th><th></th></tr></thead>\n<tbody>\n",
         );
         for a in rows {
             let actions = match tab {
@@ -248,21 +268,40 @@ pub(super) fn dashboard(
                 ),
                 Tab::Approved => button(a.id, "disable", "Disable", "danger", &csrf),
                 Tab::Disabled => button(a.id, "enable", "Enable", "link", &csrf),
+                Tab::Rejected => String::new(),
             };
+            let actions = format!(
+                "{actions}<a class=\"danger\" href=\"/admin/accounts/{}/confirm-delete\">Delete</a>",
+                a.id
+            );
             let _ = writeln!(
                 b,
                 "<tr><td class=\"user\">@{}</td><td class=\"when\"><time title=\"{}\">{}</time></td>\
-                 <td class=\"key\">{}</td><td class=\"actions\">{actions}</td></tr>",
+                 <td class=\"key\">{}</td><td class=\"key\">{}</td>\
+                 <td class=\"actions\">{actions}</td></tr>",
                 esc(a.username.as_str()),
                 date(a.created_at),
                 ago(now, a.created_at),
                 fingerprint(&a.device_key),
+                reports_cell(a),
             );
         }
         b.push_str("</tbody>\n</table>\n");
     }
     b.push_str("</main>\n");
     shell(&b)
+}
+
+/// The account's report count, linking to its Transfers page when not zero.
+fn reports_cell(a: &AccountRow) -> String {
+    if a.reports == 0 {
+        return "0".to_owned();
+    }
+    format!(
+        "<a href=\"/admin/transfers?user={}\">{}</a>",
+        esc(a.username.as_str()),
+        a.reports
+    )
 }
 
 /// One action button in its own form. `csrf` is already escaped.
@@ -277,6 +316,237 @@ fn button(id: i64, action: &str, label: &str, class: &str, csrf: &str) -> String
          <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
          <button type=\"submit\"{class}>{label}</button></form>"
     )
+}
+
+/// The second step of deleting an account: says what goes and asks again.
+pub(super) fn confirm_delete(
+    csrf: &str,
+    id: i64,
+    username: &str,
+    status: AccountStatus,
+    domain: Option<&str>,
+) -> String {
+    let csrf = esc(csrf);
+    let mut b = header(Some(&header_end(&csrf, domain, ("/admin", "Accounts"))));
+    let _ = write!(
+        b,
+        "<main>\n<h1>Delete @{name}?</h1>\n\
+         <p class=\"muted\">This account is {status}. Deleting it cannot be undone. It ends the \
+         device's sessions, removes it from everyone's contacts, and deletes its invites, push \
+         token, held files (including the stored encrypted copies) and the transfer reports it \
+         sent. The username becomes free for anyone to register at once. The person has to \
+         create a new account to use Synk again.</p>\n\
+         <form class=\"confirm\" method=\"post\" action=\"/admin/accounts/{id}/delete\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <button type=\"submit\" class=\"primary danger-fill\">Delete @{name} for good</button> \
+         <a href=\"/admin\">Cancel</a></form>\n</main>\n",
+        name = esc(username),
+        status = status.as_str(),
+    );
+    shell(&b)
+}
+
+/// The Transfers page query: what to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TransferQuery {
+    /// Username filter, normalised (empty: everyone).
+    pub user: String,
+    /// Rows per page.
+    pub size: i64,
+    /// Zero-based page.
+    pub page: i64,
+}
+
+/// Page sizes offered.
+pub(super) const PAGE_SIZES: [i64; 4] = [25, 50, 100, 200];
+/// Default page size.
+pub(super) const DEFAULT_PAGE_SIZE: i64 = 50;
+
+impl TransferQuery {
+    /// Reads `user`, `size`, `page` from a query string; anything invalid falls back.
+    pub(super) fn parse(query: Option<&str>) -> Self {
+        let mut q = Self {
+            user: String::new(),
+            size: DEFAULT_PAGE_SIZE,
+            page: 0,
+        };
+        for kv in query.unwrap_or("").split('&') {
+            let Some((k, v)) = kv.split_once('=') else {
+                continue;
+            };
+            match k {
+                "user" => {
+                    let v = url_decode(v);
+                    q.user = v
+                        .trim()
+                        .trim_start_matches('@')
+                        .chars()
+                        .take(64)
+                        .collect::<String>()
+                        .to_lowercase();
+                }
+                "size" => {
+                    if let Some(n) = v.parse::<i64>().ok().filter(|n| PAGE_SIZES.contains(n)) {
+                        q.size = n;
+                    }
+                }
+                "page" => {
+                    q.page = v
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|n| (0..100_000).contains(n))
+                        .unwrap_or(0)
+                }
+                _ => {}
+            }
+        }
+        q
+    }
+
+    /// The query string for page `page` of this query.
+    fn link(&self, page: i64) -> String {
+        format!(
+            "/admin/transfers?user={}&amp;size={}&amp;page={page}",
+            url_encode(&self.user),
+            self.size
+        )
+    }
+}
+
+/// Percent-decodes a query value (`+` is a space). Invalid escapes stay as they are.
+fn url_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Percent-encodes a query value.
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// `450 ms`, `3.2 s`, `4 m 05 s`, `1 h 02 m`.
+pub(super) fn duration(ms: i64) -> String {
+    let ms = ms.max(0);
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    let secs = ms / 1000;
+    match secs {
+        0..10 => format!("{}.{} s", secs, (ms % 1000) / 100),
+        10..60 => format!("{secs} s"),
+        60..3600 => format!("{} m {:02} s", secs / 60, secs % 60),
+        _ => format!("{} h {:02} m", secs / 3600, (secs % 3600) / 60),
+    }
+}
+
+/// The Transfers page. `rows` has at most `q.size` rows; `more` says another page
+/// follows.
+pub(super) fn transfers(
+    csrf: &str,
+    q: &TransferQuery,
+    rows: &[ReportRow],
+    more: bool,
+    domain: Option<&str>,
+    now: i64,
+) -> String {
+    let csrf = esc(csrf);
+    let mut b = header(Some(&header_end(&csrf, domain, ("/admin", "Accounts"))));
+    b.push_str(DECO_SMALL);
+    let _ = write!(
+        b,
+        "<main>\n<h1>Transfers</h1>\n\
+         <p class=\"stats\">File name, type, size, route, speed and outcome, as the apps report \
+         them. Contents are never sent to the server. A transfer appears only if a device \
+         reported it, so this list can be incomplete. Reports are deleted after the retention \
+         period.</p>\n\
+         <form class=\"filter\" method=\"get\" action=\"/admin/transfers\">\
+         <label for=\"user\">Username</label>\
+         <input id=\"user\" name=\"user\" type=\"text\" maxlength=\"64\" value=\"{}\" \
+         autocomplete=\"off\">\
+         <label for=\"size\">Per page</label><select id=\"size\" name=\"size\">",
+        esc(&q.user)
+    );
+    for n in PAGE_SIZES {
+        let sel = if n == q.size { " selected" } else { "" };
+        let _ = write!(b, "<option value=\"{n}\"{sel}>{n}</option>");
+    }
+    b.push_str("</select><button type=\"submit\" class=\"primary\">Filter</button></form>\n");
+    if rows.is_empty() {
+        b.push_str("<p class=\"empty\">No reported transfers match.</p>\n");
+    } else {
+        b.push_str(
+            "<div class=\"scroll\"><table class=\"flat\">\n<thead><tr><th>Sender</th><th>Receiver</th>\
+             <th>File</th><th>Type</th><th>Size</th><th>Route</th><th>Time</th><th>Speed</th>\
+             <th>Outcome</th><th>Reported</th></tr></thead>\n<tbody>\n",
+        );
+        for r in rows {
+            let who = |n: &Option<String>| match n {
+                Some(n) => format!("@{}", esc(n)),
+                None => "unknown".to_owned(),
+            };
+            let ext = if r.file_ext.is_empty() {
+                "-"
+            } else {
+                r.file_ext.as_str()
+            };
+            let _ = writeln!(
+                b,
+                "<tr><td class=\"user\">{}</td><td class=\"user\">{}</td><td class=\"name\">{}</td>\
+                 <td class=\"key\">{}</td><td class=\"num\">{}</td><td>{}</td><td class=\"num\">{}</td>\
+                 <td class=\"num\">{}/s</td><td>{}</td><td class=\"when\"><time title=\"{}\">{}</time></td></tr>",
+                who(&r.sender),
+                who(&r.receiver),
+                esc(&r.file_name),
+                esc(ext),
+                bytes(r.size_bytes),
+                esc(&r.route),
+                duration(r.duration_ms),
+                bytes(r.avg_bytes_per_sec),
+                esc(&r.outcome),
+                date(r.reported_at),
+                ago(now, r.reported_at),
+            );
+        }
+        b.push_str("</tbody>\n</table></div>\n");
+    }
+    if q.page > 0 || more {
+        b.push_str("<p class=\"pager\">");
+        if q.page > 0 {
+            let _ = write!(b, "<a href=\"{}\">Newer</a> ", q.link(q.page - 1));
+        }
+        if more {
+            let _ = write!(b, "<a href=\"{}\">Older</a>", q.link(q.page + 1));
+        }
+        b.push_str("</p>\n");
+    }
+    b.push_str("</main>\n");
+    shell(&b)
 }
 
 /// HTML-escapes text for element content and quoted attributes.
@@ -395,6 +665,7 @@ mod tests {
             device_key: DeviceKey([4; 65]),
             status: AccountStatus::Pending,
             created_at: 1_000,
+            reports: 0,
         }
     }
 
@@ -416,7 +687,7 @@ mod tests {
         assert_eq!(Tab::parse(Some("waiting")), Tab::Waiting);
         assert_eq!(Tab::parse(Some("approved")), Tab::Approved);
         assert_eq!(Tab::parse(Some("disabled")), Tab::Disabled);
-        assert_eq!(Tab::parse(Some("rejected")), Tab::Waiting);
+        assert_eq!(Tab::parse(Some("rejected")), Tab::Rejected);
         assert_eq!(Tab::parse(Some("")), Tab::Waiting);
         assert_eq!(Tab::parse(Some("<script>")), Tab::Waiting);
     }

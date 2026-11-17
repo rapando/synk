@@ -10,6 +10,7 @@ import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/clock.dart';
 import '../theme/glyphs.dart';
+import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
@@ -50,10 +51,10 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SynkTopBar(
+            SynkScreenTitle(
               title: l10n.tabChats,
               actions: [
-                if (!empty)
+                if (!empty && !context.isIOS)
                   IconCircleButton(
                     glyph: SynkGlyph.search,
                     semanticLabel: l10n.search,
@@ -67,7 +68,22 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
                 ),
               ],
             ),
-            if (_searching && !empty)
+            if (context.isIOS && !empty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  SynkSpace.gutter,
+                  SynkSpace.s4,
+                  SynkSpace.gutter,
+                  SynkSpace.s4,
+                ),
+                child: SynkSearchField(
+                  controller: _search,
+                  hintText: l10n.search,
+                  semanticLabel: l10n.search,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+            if (_searching && !empty && !context.isIOS)
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   SynkSpace.gutter,
@@ -200,8 +216,9 @@ class ChatList extends ConsumerWidget {
         if (matches(c)) c,
     ]..sort((a, b) => activity(b).compareTo(activity(a)));
 
-    Widget row(Contact c) => ChatRow(
+    Widget row(Contact c, {required bool end}) => ChatRow(
       contact: c,
+      divider: !compact && !end,
       last: last[c.username],
       compact: compact,
       selected: c.username == selected,
@@ -217,11 +234,13 @@ class ChatList extends ConsumerWidget {
       children: [
         if (devices.isNotEmpty) ...[
           SectionLabel(l10n.myDevices, first: true, inset: compact),
-          for (final c in devices) row(c),
+          for (var i = 0; i < devices.length; i++)
+            row(devices[i], end: i == devices.length - 1),
         ],
         if (people.isNotEmpty) ...[
           SectionLabel(l10n.people, first: devices.isEmpty, inset: compact),
-          for (final c in people) row(c),
+          for (var i = 0; i < people.length; i++)
+            row(people[i], end: i == people.length - 1),
         ],
       ],
     );
@@ -237,10 +256,14 @@ class ChatRow extends ConsumerWidget {
     this.last,
     this.compact = false,
     this.selected = false,
+    this.divider = false,
     this.onTap,
   });
 
   final Contact contact;
+
+  /// A hairline under the row (phone rows; not the last of a section).
+  final bool divider;
 
   /// Instead of opening the chat (contact picker).
   final VoidCallback? onTap;
@@ -257,6 +280,7 @@ class ChatRow extends ConsumerWidget {
     final line = chatLine(l10n, contact, last);
     final size = compact ? SynkAvatarSize.compact : SynkAvatarSize.regular;
     final sent = last;
+    final open = onTap ?? () => openChat(context, ref, contact.username);
     return GestureDetector(
       onLongPress: onTap == null
           ? () => showChatMenu(context, ref, contact)
@@ -264,28 +288,152 @@ class ChatRow extends ConsumerWidget {
       onSecondaryTap: onTap == null
           ? () => showChatMenu(context, ref, contact)
           : null,
-      child: SynkListRow(
-        inset: compact,
-        selected: selected,
-        leading: contact.isMine
-            ? SynkAvatar.device(glyph: SynkGlyph.phone, size: size)
-            : SynkAvatar(name: contact.username, size: size),
-        title: '@${contact.username}',
-        titleMono: true,
-        subtitle: line.text,
-        subtitleTone: line.tone,
-        subtitlePresence: line.presence,
-        trailing: sent == null || compact
-            ? null
-            : SynkRowTime(rowTime(l10n, sent.updatedAt, now)),
-        onTap: onTap ?? () => openChat(context, ref, contact.username),
+      child: compact
+          ? SynkListRow(
+              inset: true,
+              selected: selected,
+              leading: contact.isMine
+                  ? SynkAvatar.device(glyph: SynkGlyph.phone, size: size)
+                  : SynkAvatar(name: contact.username, size: size),
+              title: '@${contact.username}',
+              titleMono: true,
+              subtitle: line.text,
+              subtitleTone: line.tone,
+              subtitlePresence: line.presence,
+              onTap: open,
+            )
+          : _PhoneChatRow(
+              contact: contact,
+              line: line,
+              time: sent == null ? null : rowTime(l10n, sent.updatedAt, now),
+              divider: divider,
+              onTap: open,
+            ),
+    );
+  }
+}
+
+/// A phone chat row (56 px): 48 px avatar, name, one muted line with a small
+/// coloured state word, time on the right, and a hairline that starts past
+/// the avatar.
+class _PhoneChatRow extends StatelessWidget {
+  const _PhoneChatRow({
+    required this.contact,
+    required this.line,
+    required this.time,
+    required this.divider,
+    required this.onTap,
+  });
+
+  final Contact contact;
+  final ChatLine line;
+  final String? time;
+  final bool divider;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = line.stateFrom;
+    final to = line.stateTo;
+    final text = line.text;
+    final sub = from == null || to == null
+        ? TextSpan(text: text)
+        : TextSpan(
+            children: [
+              TextSpan(text: text.substring(0, from)),
+              TextSpan(
+                text: text.substring(from, to),
+                style: TextStyle(color: line.tone.color),
+              ),
+              TextSpan(text: text.substring(to)),
+            ],
+          );
+    final presence = line.presence;
+    return SynkTappable(
+      onTap: onTap,
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: SynkSizes.chatRow),
+        decoration: divider
+            ? const BoxDecoration(
+                border: BorderDirectional(
+                  bottom: BorderSide(
+                    color: SynkColors.line,
+                    width: SynkSizes.hairline,
+                  ),
+                ),
+              )
+            : null,
+        child: Row(
+          children: [
+            contact.isMine
+                ? const SynkAvatar.device(
+                    glyph: SynkGlyph.phone,
+                    size: SynkAvatarSize.row,
+                  )
+                : SynkAvatar(name: contact.username, size: SynkAvatarSize.row),
+            const SizedBox(width: SynkSpace.s12),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: SynkSpace.s4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '@${contact.username}',
+                            style: SynkText.chatName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (time != null) ...[
+                          const SizedBox(width: SynkSpace.s8),
+                          SynkRowTime(time!),
+                        ],
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        if (presence != null) ...[
+                          StatusDot(presence),
+                          const SizedBox(width: SynkSpace.s6),
+                        ],
+                        Expanded(
+                          child: Text.rich(
+                            sub,
+                            style: SynkText.caption,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 /// A chat row's subtitle.
-typedef ChatLine = ({String text, SynkTone tone, Presence? presence});
+///
+/// [stateFrom]..[stateTo] is the part of [text] (the state word) that takes
+/// the [tone] colour; the rest of the line stays muted. Null: no part.
+typedef ChatLine = ({
+  String text,
+  SynkTone tone,
+  Presence? presence,
+  int? stateFrom,
+  int? stateTo,
+});
 
 /// Key change first; else the newest send ("name · state"); else presence.
 ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
@@ -294,6 +442,8 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
       text: l10n.keyChanged(contact.username),
       tone: SynkTone.failed,
       presence: null,
+      stateFrom: null,
+      stateTo: null,
     );
   }
   final presence = contact.online ? Presence.online : Presence.offline;
@@ -302,6 +452,8 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
       text: contact.online ? l10n.statusOnline : l10n.statusOffline,
       tone: SynkTone.muted,
       presence: presence,
+      stateFrom: null,
+      stateTo: null,
     );
   }
   final status = last.status;
@@ -329,10 +481,13 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
     if (moving && last.totalBytes > 0)
       l10n.percent((last.doneBytes * 100 / last.totalBytes).floor()),
   ];
+  final from = what.length + l10n.statusSeparator.length;
   return (
     text: parts.join(l10n.statusSeparator),
     tone: fileStateOf(status.phase).tone,
     presence: contact.isMine && contact.online ? Presence.online : null,
+    stateFrom: from,
+    stateTo: from + word.length,
   );
 }
 

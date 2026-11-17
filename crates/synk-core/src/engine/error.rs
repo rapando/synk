@@ -11,6 +11,34 @@ use crate::net::{CloseCode, NetError};
 use crate::store::StoreError;
 use crate::wire::WireError;
 
+/// Why a name chosen by the sender for a file is refused (`docs/PROTOCOL.md` §6
+/// "Sender"). The file on the sender's disk is never renamed; only the offered name
+/// changes.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FileNameError {
+    /// Nothing is left of the name after trimming.
+    #[error("the file name is empty")]
+    Empty,
+    /// The name contains `/` or `\\`.
+    #[error("the file name cannot contain / or \\")]
+    Separator,
+    /// The name contains a control character (including NUL, tab, newline).
+    #[error("the file name cannot contain control characters")]
+    Control,
+    /// The name is `.` or `..`.
+    #[error("the file name cannot be . or ..")]
+    Dots,
+    /// The name is over the wire limit.
+    #[error("the file name is over {max} bytes")]
+    TooLong {
+        /// The limit in UTF-8 bytes.
+        max: usize,
+    },
+    /// The part after the last dot differs from the file's own.
+    #[error("the file name must keep the extension of the file")]
+    Extension,
+}
+
 /// Errors returned by [`crate::Engine`] calls. These reject a request before any
 /// transfer exists, so they have no file state; transfer failures arrive as
 /// [`crate::TransferEvent::State`] instead.
@@ -42,6 +70,9 @@ pub enum EngineError {
     /// The note is over 500 characters.
     #[error(transparent)]
     Note(#[from] NoteTooLong),
+    /// The name chosen for a file to send is not allowed.
+    #[error(transparent)]
+    FileName(#[from] FileNameError),
     /// A file to send cannot be read.
     #[error("cannot read {path}: {source}")]
     Source {

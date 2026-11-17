@@ -54,42 +54,63 @@ class SynkSheet extends StatelessWidget {
   }
 }
 
-/// Label/value list for transfer details: muted labels on the left, mono
-/// tabular values on the right.
+/// Label/value rows for transfer details as an inset grouped list: muted
+/// labels on the left, mono tabular values on the right, hairlines between.
 class KeyValueGrid extends StatelessWidget {
   const KeyValueGrid({super.key, required this.entries});
 
   final List<(String, String)> entries;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (var i = 0; i < entries.length; i++) ...[
-        if (i > 0) const SizedBox(height: SynkSpace.s8),
-        MergeSemantics(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Expanded(
-                child: Text(
-                  entries[i].$1,
-                  style: SynkText.body.copyWith(color: SynkColors.textMuted),
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(SynkRadii.group),
+    child: ColoredBox(
+      color: SynkColors.surface2,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < entries.length; i++) ...[
+            if (i > 0)
+              const Padding(
+                padding: EdgeInsetsDirectional.only(start: SynkSpace.s14),
+                child: SizedBox(
+                  height: SynkSizes.hairline,
+                  child: ColoredBox(color: SynkColors.line),
                 ),
               ),
-              const SizedBox(width: SynkSpace.s12),
-              Text(
-                entries[i].$2,
-                textAlign: TextAlign.end,
-                style: SynkText.mono,
+            MergeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: SynkSpace.s12,
+                  horizontal: SynkSpace.s14,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      entries[i].$1,
+                      style: SynkText.body.copyWith(
+                        color: SynkColors.textMuted,
+                      ),
+                    ),
+                    const SizedBox(width: SynkSpace.s12),
+                    Expanded(
+                      child: Text(
+                        entries[i].$2,
+                        textAlign: TextAlign.end,
+                        style: SynkText.mono,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
-          ),
-        ),
-      ],
-    ],
+            ),
+          ],
+        ],
+      ),
+    ),
   );
 }
 

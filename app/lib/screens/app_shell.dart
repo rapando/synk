@@ -15,6 +15,7 @@ import '../theme/typography.dart';
 import 'add_person_screen.dart';
 import 'chats_screen.dart';
 import 'conversation_screen.dart';
+import 'mobile_data_prompt.dart';
 import 'navigation.dart';
 import 'transfers_screen.dart';
 import 'you_screen.dart';
@@ -33,31 +34,33 @@ class AppShell extends ConsumerWidget {
     // Sends waiting for Wi-Fi go out once off mobile data, whatever is open.
     ref.listen(pendingSendsProvider, (_, _) {});
     void closePane() => notifier.showPane(const EmptyPane());
-    return Scaffold(
-      backgroundColor: SynkColors.canvas,
-      body: SynkScaffold(
-        currentTab: shell.tab,
-        onTabSelected: notifier.selectTab,
-        chats: const ChatsScreen(),
-        transfers: const TransfersScreen(),
-        you: const YouScreen(),
-        sidebar: const _Sidebar(),
-        desktopContent: switch (shell.pane) {
-          EmptyPane() => const _EmptyPane(),
-          ChatPane(:final username) => ConversationScreen(
-            key: ValueKey(username),
-            username: username,
-          ),
-          TransfersPane() => const TransfersScreen(),
-          YouPane() => Align(
-            alignment: AlignmentDirectional.topStart,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: SynkSizes.youPane),
-              child: const YouScreen(),
+    return MobileDataPrompt(
+      child: Scaffold(
+        backgroundColor: SynkColors.canvas,
+        body: SynkScaffold(
+          currentTab: shell.tab,
+          onTabSelected: notifier.selectTab,
+          chats: const ChatsScreen(),
+          transfers: const TransfersScreen(),
+          you: const YouScreen(),
+          sidebar: const _Sidebar(),
+          desktopContent: switch (shell.pane) {
+            EmptyPane() => const _EmptyPane(),
+            ChatPane(:final username) => ConversationScreen(
+              key: ValueKey(username),
+              username: username,
             ),
-          ),
-          AddPersonPane() => AddPersonScreen(onBack: closePane),
-        },
+            TransfersPane() => const TransfersScreen(),
+            YouPane() => Align(
+              alignment: AlignmentDirectional.topStart,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: SynkSizes.youPane),
+                child: const YouScreen(),
+              ),
+            ),
+            AddPersonPane() => AddPersonScreen(onBack: closePane),
+          },
+        ),
       ),
     );
   }

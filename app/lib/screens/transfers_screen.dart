@@ -114,12 +114,13 @@ class _TransfersScreenState extends ConsumerState<TransfersScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SynkTopBar(
+                  SynkScreenTitle(
                     title: l10n.tabTransfers,
                     actions: [
                       if (control != null)
                         SynkRowAction(
                           label: control,
+                          tone: SynkTone.motion,
                           onTap: () => runTransferCall(
                             context,
                             groups.active.isNotEmpty
@@ -287,48 +288,55 @@ class _TransferRow extends ConsumerWidget {
 
     final List<String> parts;
     final SynkTone tone;
-    final SynkGlyph glyph;
-    var glyphColor = SynkColors.textMuted;
+    final Widget leading;
+    final first = t.files.isEmpty ? '' : t.files.first.name;
+    final value = t.totalBytes <= 0 ? 0.0 : t.doneBytes / t.totalBytes;
     if (moving) {
       parts = [
         l10n.percent(percent),
         if (timeLeft != null) l10n.timeLeft(formatDuration(l10n, timeLeft)),
       ];
       tone = SynkTone.muted;
-      glyph = SynkGlyph.file;
+      leading = SynkFileTile(name: first, progress: value);
     } else if (!status.isFinished) {
-      parts = [
-        word.text,
-        if (phase == TransferPhase.paused && !t.waitsForWifi)
-          l10n.percent(percent),
-      ];
+      final paused = phase == TransferPhase.paused && !t.waitsForWifi;
+      parts = [word.text, if (paused) l10n.percent(percent)];
       tone = SynkTone.waiting;
-      glyph = SynkGlyph.clock;
+      leading = paused
+          ? SynkFileTile(
+              name: first,
+              progress: value,
+              paused: true,
+              centre: const SynkIcon(SynkGlyph.pause, color: SynkColors.amber),
+            )
+          : SynkFileTile(
+              name: first,
+              glyph: SynkGlyph.clock,
+              glyphColor: SynkColors.amber,
+            );
     } else if (phase == TransferPhase.delivered ||
         phase == TransferPhase.saved) {
       parts = [formatBytes(l10n, t.totalBytes)];
       tone = SynkTone.muted;
-      glyph = SynkGlyph.check;
-      glyphColor = SynkColors.emerald;
+      leading = SynkFileTile(
+        name: first,
+        glyph: SynkGlyph.check,
+        glyphColor: SynkColors.emerald,
+      );
     } else {
       parts = [word.text];
       tone = word.tone;
-      glyph = SynkGlyph.file;
+      leading = SynkFileTile(name: first);
     }
 
     return GestureDetector(
       onLongPress: () => showTransferMenu(context, ref, t),
       onSecondaryTap: () => showTransferMenu(context, ref, t),
       child: SynkListRow(
-        leading: SynkIcon(glyph, color: glyphColor),
+        leading: leading,
         title: transferTitle(l10n, t),
         subtitle: [peerLabel(l10n, t), ...parts].join(l10n.statusSeparator),
         subtitleTone: tone,
-        bottom: moving
-            ? SynkProgressBar(
-                value: t.totalBytes <= 0 ? 0 : t.doneBytes / t.totalBytes,
-              )
-            : null,
         onTap: () => onTap(id),
       ),
     );
@@ -349,7 +357,11 @@ class _PendingRow extends StatelessWidget {
         ? send.names.first
         : l10n.fileCount(send.paths.length);
     return SynkListRow(
-      leading: const SynkIcon(SynkGlyph.clock, color: SynkColors.textMuted),
+      leading: const SynkFileTile(
+        name: '',
+        glyph: SynkGlyph.clock,
+        glyphColor: SynkColors.amber,
+      ),
       title: title,
       subtitle: [
         l10n.toUser(send.peer),

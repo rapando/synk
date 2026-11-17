@@ -58,6 +58,9 @@ pub struct RateLimits {
     pub me_device: Limit,
     /// Admin dashboard login attempts per IP (5/min).
     pub admin_login_ip: Limit,
+    /// `POST /v1/transfers/report` per device. PLACEHOLDER value (open product
+    /// question): enough for a burst of small files, small enough to bound the table.
+    pub transfer_report_device: Limit,
 }
 
 impl Default for RateLimits {
@@ -85,6 +88,7 @@ impl Default for RateLimits {
             push_token_device: Limit::per_hour(30),
             me_device: Limit::per_minute(60),
             admin_login_ip: Limit::per_minute(5),
+            transfer_report_device: Limit::per_minute(120),
         }
     }
 }
@@ -278,6 +282,10 @@ pub struct Config {
     pub session_ttl_secs: i64,
     /// A username is released after this many days without a login.
     pub release_after_days: i64,
+    /// Transfer reports older than this many days are deleted by the maintenance job
+    /// (`SYNK_TRANSFER_REPORT_RETENTION_DAYS`, default 30; PLACEHOLDER, open product
+    /// question).
+    pub transfer_report_retention_days: i64,
     /// Invite lifetime (SPEC §5: 7 days).
     pub invite_ttl_secs: i64,
     /// Public domain for `https://<domain>/i/<token>` invite links (`SYNK_PUBLIC_DOMAIN`);
@@ -323,6 +331,7 @@ impl Config {
             challenge_ttl_secs: 60,
             session_ttl_secs: 12 * 3600,
             release_after_days: 90,
+            transfer_report_retention_days: 30,
             invite_ttl_secs: 7 * 86_400,
             public_domain: None,
             job_interval_secs: 3600,
@@ -365,6 +374,11 @@ impl Config {
         set!(c.challenge_ttl_secs, "SYNK_CHALLENGE_TTL_SECS", positive);
         set!(c.session_ttl_secs, "SYNK_SESSION_TTL_SECS", positive);
         set!(c.release_after_days, "SYNK_RELEASE_AFTER_DAYS", positive);
+        set!(
+            c.transfer_report_retention_days,
+            "SYNK_TRANSFER_REPORT_RETENTION_DAYS",
+            positive
+        );
         set!(c.invite_ttl_secs, "SYNK_INVITE_TTL_SECS", positive);
         set!(c.public_domain, "SYNK_PUBLIC_DOMAIN", domain);
         set!(c.job_interval_secs, "SYNK_JOB_INTERVAL_SECS", positive_into);
@@ -458,6 +472,11 @@ impl Config {
         );
         set!(rl.me_device, "SYNK_RATE_ME_PER_DEVICE", limit);
         set!(rl.admin_login_ip, "SYNK_RATE_ADMIN_LOGIN_PER_IP", limit);
+        set!(
+            rl.transfer_report_device,
+            "SYNK_RATE_TRANSFER_REPORT_PER_DEVICE",
+            limit
+        );
         set!(c.require_approval, "SYNK_REQUIRE_APPROVAL", parse_bool);
         // The password itself is not kept: only its Argon2id hash (and never logged).
         if let Some(pw) = get("SYNK_ADMIN_PASSWORD").filter(|v| !v.is_empty()) {

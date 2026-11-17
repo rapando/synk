@@ -10,16 +10,21 @@
 //! 3. the header is sealed for the receiver's certified hold key — once: the sealed
 //!    bytes, `enc`, and the wrapped content key are stored before anything is uploaded
 //!    and used again after a restart;
-//! 4. header, then segments (a few at a time, each built from leaves that are checked
-//!    against the file's manifest before they are sealed), then `complete`.
+//! 4. header, then segments, then `complete`. Each segment is built from leaves that
+//!    are checked against the file's manifest before they are sealed; segments are
+//!    built a few ahead of the uploads, which run as many at a time as an adaptive
+//!    window allows ([`super::hold::Window`], [`upload_segments`]).
 //!
 //! The worker never writes state itself: it reports to the task, which records each
 //! step durably and confirms it before the worker goes on. Server trouble is waited
 //! out with backoff; only a refused quota, a changed source, or a receiver that is no
 //! longer a contact end the upload.
 
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
+use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use synk_proto::ByteBuf;
@@ -33,7 +38,7 @@ use synk_proto::peer::{ErrorCode, FileEntry, Note};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use super::hold::{HoldError, HoldOutcome, Runtime};
+use super::hold::{HoldError, HoldOutcome, Runtime, Sample, Window, is_slow};
 use super::hold_crypto::{self, ContentKey, ENC_LEN};
 use super::send::{self, OutMsg, OutgoingTransfer};
 use super::{Inner, TransferError};
@@ -245,7 +250,9 @@ impl Ctx<'_> {
     }
 
     /// Uploads one file. `Ok` when its hold is complete.
-    async fn upload_file(&self, job: &mut UploadJob) -> Result<(), Trouble> {
+    /// `window` carries the number of uploads at a time from one attempt (and file) to
+    /// the next.
+    async fn upload_file(&self, job: &mut UploadJob, window: &mut Window) -> Result<(), Trouble> {
         let service = &self.rt.service;
         let Some(cert) = service.peer_cert(&self.peer()) else {
             // Not known as a contact right now; the send's task ends it if that stays.
@@ -460,80 +467,75 @@ impl Ctx<'_> {
         } else {
             drop(sealed);
         }
-        // 4. Missing segments, a few at a time.
+        // 4. Missing segments: built (read, checked, sealed) ahead of the uploads, which
+        //    run as many at a time as the window allows.
         let cipher = Arc::new(key.cipher());
         drop(key);
-        let mut missing: Vec<u64> = server_segments
+        let missing: Vec<u64> = server_segments
             .missing(job.layout.segment_count())
             .into_iter()
             .flatten()
             .collect();
-        missing.reverse();
-        let mut running: JoinSet<Result<u64, SegmentError>> = JoinSet::new();
-        let limit = self.rt.tuning.upload_concurrency.max(1);
+        let build = |segment: u64| {
+            let (inner, t) = (self.inner.clone(), self.t.clone());
+            let (cipher, layout) = (cipher.clone(), job.layout);
+            let active = self.inner.active.enter();
+            async move {
+                let _active = active;
+                let body = inner
+                    .blocking(move || build_segment(&t, file, &layout, segment, &cipher))
+                    .await
+                    .map_err(|e| SegmentError::Source(TransferError::Io(e)))?
+                    .map_err(SegmentError::Source)?;
+                Ok(Bytes::from(body))
+            }
+        };
+        let put = |segment: u64, body: Bytes| {
+            let rt = self.rt.clone();
+            let active = self.inner.active.enter();
+            async move {
+                let _active = active;
+                rt.service.put_segment(hold_id, segment, body).await
+            }
+        };
+        // Reported only once the server stored the segment: the checkpoint never runs
+        // ahead of what is durably uploaded.
+        let stored = |segment: u64, bytes: u64| {
+            if let Some(observer) = &self.inner.cfg.observer {
+                observer.hold_segment_uploaded(self.t.id, file, segment, bytes);
+            }
+            self.tell(UploadMsg::Segment {
+                file,
+                hold_id,
+                segment,
+            });
+        };
         let mut trouble = None;
-        loop {
-            while trouble.is_none() && running.len() < limit {
-                let Some(segment) = missing.pop() else { break };
-                let (inner, rt, t) = (self.inner.clone(), self.rt.clone(), self.t.clone());
-                let (cipher, layout) = (cipher.clone(), job.layout);
-                let _active = self.inner.active.enter();
-                running.spawn(async move {
-                    let _active = _active;
-                    let body = inner
-                        .blocking({
-                            let t = t.clone();
-                            move || build_segment(&t, file, &layout, segment, &cipher)
-                        })
-                        .await
-                        .map_err(|e| SegmentError::Source(TransferError::Io(e)))?
-                        .map_err(SegmentError::Source)?;
-                    let bytes = body.len() as u64;
-                    rt.service
-                        .put_segment(hold_id, segment, Bytes::from(body))
-                        .await
-                        .map_err(SegmentError::Server)?;
-                    if let Some(observer) = &inner.cfg.observer {
-                        observer.hold_segment_uploaded(t.id, file, segment, bytes);
-                    }
-                    Ok(segment)
+        let failed = |e: SegmentError| match e {
+            SegmentError::Server(e) if e.is_transient() => {
+                trouble.get_or_insert(later(&e));
+            }
+            SegmentError::Server(HoldError::Expired) => {
+                trouble.get_or_insert(Trouble::Ended);
+                self.tell(UploadMsg::Ended {
+                    hold_id,
+                    outcome: HoldOutcome::Expired,
                 });
             }
-            let Some(joined) = running.join_next().await else {
-                break;
-            };
-            match joined {
-                Ok(Ok(segment)) => self.tell(UploadMsg::Segment {
-                    file,
-                    hold_id,
-                    segment,
-                }),
-                Ok(Err(SegmentError::Server(e))) if e.is_transient() => {
-                    trouble.get_or_insert(later(&e));
-                }
-                Ok(Err(SegmentError::Server(HoldError::Expired))) => {
-                    trouble.get_or_insert(Trouble::Ended);
-                    self.tell(UploadMsg::Ended {
-                        hold_id,
-                        outcome: HoldOutcome::Expired,
-                    });
-                }
-                Ok(Err(SegmentError::Server(_))) => {
-                    trouble.get_or_insert(Trouble::Again);
-                }
-                Ok(Err(SegmentError::Source(e))) => {
-                    let code = e.code().unwrap_or(ErrorCode::Internal);
-                    trouble.get_or_insert(if code == ErrorCode::SourceChanged {
-                        Trouble::Fatal(Some(file), code)
-                    } else {
-                        Trouble::Later
-                    });
-                }
-                Err(_) => {
-                    trouble.get_or_insert(Trouble::Later);
-                }
+            SegmentError::Server(_) => {
+                trouble.get_or_insert(Trouble::Again);
             }
-        }
+            SegmentError::Source(e) => {
+                let code = e.code().unwrap_or(ErrorCode::Internal);
+                trouble.get_or_insert(if code == ErrorCode::SourceChanged {
+                    Trouble::Fatal(Some(file), code)
+                } else {
+                    Trouble::Later
+                });
+            }
+        };
+        let prefetch = self.rt.tuning.upload_prefetch;
+        upload_segments(missing, window, prefetch, build, put, stored, failed).await;
         if let Some(trouble) = trouble {
             return Err(trouble);
         }
@@ -562,9 +564,127 @@ impl Ctx<'_> {
     }
 }
 
+#[derive(Debug)]
 enum SegmentError {
     Source(TransferError),
     Server(HoldError),
+}
+
+/// Segments in memory at once (being built, built, being uploaded), whatever the
+/// window and prefetch say: 16 × (4 MiB + 256 B) of segment bodies.
+const MAX_BUFFERED_SEGMENTS: usize = 16;
+
+/// Segments built at the same time (blocking reads of the source).
+const MAX_BUILDS: usize = 4;
+
+/// Uploads `missing` (ascending segment indices) as a bounded pipeline: segments are
+/// built `prefetch` ahead of the uploads, so the next one is read, checked, and sealed
+/// while the current ones are in flight; at most `window.limit()` uploads run at the
+/// same time, and at most [`MAX_BUFFERED_SEGMENTS`] segments are in memory.
+///
+/// `stored` is called for each segment the server confirmed, and only then. The first
+/// failure (a build or an upload) goes to `failed` and stops the pipeline: nothing new
+/// is built or uploaded, built segments are dropped, and the uploads in flight run to
+/// their end (their confirmations still count; later failures are reported too). What
+/// was not confirmed is sent again by the next attempt, which asks the server what it
+/// has, so no segment is ever skipped.
+async fn upload_segments<B, BF, P, PF>(
+    missing: Vec<u64>,
+    window: &mut Window,
+    prefetch: usize,
+    build: B,
+    put: P,
+    mut stored: impl FnMut(u64, u64),
+    mut failed: impl FnMut(SegmentError),
+) where
+    B: Fn(u64) -> BF,
+    BF: Future<Output = Result<Bytes, SegmentError>> + Send + 'static,
+    P: Fn(u64, Bytes) -> PF,
+    PF: Future<Output = Result<(), HoldError>> + Send + 'static,
+{
+    let joined = |e: tokio::task::JoinError| {
+        SegmentError::Source(TransferError::Io(std::io::Error::other(e.to_string())))
+    };
+    let mut queue: VecDeque<u64> = missing.into();
+    let mut builds: JoinSet<(u64, Result<Bytes, SegmentError>)> = JoinSet::new();
+    let mut puts: JoinSet<(u64, u64, Duration, Result<(), HoldError>)> = JoinSet::new();
+    let mut built: BTreeMap<u64, Bytes> = BTreeMap::new();
+    let mut stop = false;
+    let mut last = Instant::now();
+    loop {
+        if !stop {
+            while puts.len() < window.limit() {
+                let Some((segment, body)) = built.pop_first() else {
+                    break;
+                };
+                let bytes = body.len() as u64;
+                let request = put(segment, body);
+                puts.spawn(async move {
+                    let started = Instant::now();
+                    let result = request.await;
+                    (segment, bytes, started.elapsed(), result)
+                });
+            }
+            let cap = (window.limit() + prefetch).min(MAX_BUFFERED_SEGMENTS);
+            while builds.len() < MAX_BUILDS && puts.len() + builds.len() + built.len() < cap {
+                let Some(segment) = queue.pop_front() else {
+                    break;
+                };
+                let making = build(segment);
+                builds.spawn(async move { (segment, making.await) });
+            }
+        }
+        if puts.is_empty() && builds.is_empty() {
+            break;
+        }
+        tokio::select! {
+            Some(done) = puts.join_next(), if !puts.is_empty() => {
+                let now = Instant::now();
+                let elapsed = now.saturating_duration_since(last);
+                last = now;
+                match done {
+                    Ok((segment, bytes, took, Ok(()))) => {
+                        window.observe(Sample {
+                            completed: 1,
+                            bytes,
+                            elapsed,
+                            slow: usize::from(is_slow(bytes, took)),
+                            ..Sample::default()
+                        });
+                        stored(segment, bytes);
+                    }
+                    Ok((_, _, _, Err(e))) => {
+                        window.observe(Sample { errors: 1, elapsed, ..Sample::default() });
+                        stop = true;
+                        failed(SegmentError::Server(e));
+                    }
+                    Err(e) => {
+                        window.observe(Sample { errors: 1, elapsed, ..Sample::default() });
+                        stop = true;
+                        failed(joined(e));
+                    }
+                }
+            }
+            Some(done) = builds.join_next(), if !builds.is_empty() => match done {
+                Ok((segment, Ok(body))) => {
+                    if !stop {
+                        built.insert(segment, body);
+                    }
+                }
+                Ok((_, Err(e))) => {
+                    stop = true;
+                    failed(e);
+                }
+                Err(e) => {
+                    stop = true;
+                    failed(joined(e));
+                }
+            },
+        }
+        if stop {
+            built.clear();
+        }
+    }
 }
 
 /// Builds hold segment `segment` of file `file`: its leaves, each read from the source,
@@ -617,6 +737,12 @@ pub(crate) async fn run(
         generation,
     };
     let retry = inner.cfg.retry;
+    let tuning = rt.tuning;
+    let mut window = Window::new(
+        tuning.upload_concurrency,
+        1,
+        tuning.max_upload_concurrency.min(MAX_BUFFERED_SEGMENTS),
+    );
     for job in &plan.files {
         let mut job = job.clone();
         let mut delay = retry.error_min;
@@ -625,7 +751,7 @@ pub(crate) async fn run(
             if t.is_cancelled() {
                 return;
             }
-            match ctx.upload_file(&mut job).await {
+            match ctx.upload_file(&mut job, &mut window).await {
                 Ok(()) => break,
                 // The file needs no (further) upload; the task decides what follows.
                 Err(Trouble::Ended) => break,
@@ -687,5 +813,155 @@ mod tests {
         // Indices beyond the file count nothing.
         up.insert_range(2..9);
         assert_eq!(segment_bytes(&layout, &up), 20 * leaf + 5);
+    }
+
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::sync::Notify;
+
+    fn body(segment: u64) -> Bytes {
+        Bytes::from(vec![segment as u8; 64])
+    }
+
+    #[tokio::test]
+    async fn next_segment_is_built_while_one_uploads() {
+        // One upload at a time, one segment ahead. Upload `s` only finishes once
+        // segment `s + 1` was built: a pipeline that built only after an upload ended
+        // would time out here.
+        let built: Arc<Vec<Notify>> = Arc::new((0..4).map(|_| Notify::new()).collect());
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let alive = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let mut window = Window::new(1, 1, 1);
+        let build = |segment: u64| {
+            let (built, log) = (built.clone(), log.clone());
+            let now = alive.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            async move {
+                log.lock().expect("lock").push(format!("built {segment}"));
+                built[segment as usize].notify_one();
+                Ok(body(segment))
+            }
+        };
+        let put = |segment: u64, b: Bytes| {
+            let (built, log, alive) = (built.clone(), log.clone(), alive.clone());
+            async move {
+                assert_eq!(b, body(segment));
+                log.lock().expect("lock").push(format!("put {segment}"));
+                if segment < 3 {
+                    let next = built[segment as usize + 1].notified();
+                    tokio::time::timeout(Duration::from_secs(10), next)
+                        .await
+                        .map_err(|_| HoldError::Unavailable("not pipelined".into()))?;
+                }
+                log.lock().expect("lock").push(format!("stored {segment}"));
+                alive.fetch_sub(1, Ordering::SeqCst);
+                Ok::<(), HoldError>(())
+            }
+        };
+        let mut stored = Vec::new();
+        let mut errors = Vec::new();
+        upload_segments(
+            vec![0, 1, 2, 3],
+            &mut window,
+            1,
+            build,
+            put,
+            |s, _| stored.push(s),
+            |e| errors.push(e),
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(stored, vec![0, 1, 2, 3]);
+        // Built ahead: segment s + 1 was built before upload s ended.
+        let log = log.lock().expect("lock").clone();
+        let at = |what: &str| log.iter().position(|l| l == what).expect(what);
+        for s in 0..3 {
+            assert!(
+                at(&format!("built {}", s + 1)) < at(&format!("stored {s}")),
+                "{log:?}"
+            );
+        }
+        // Never more than window + prefetch segments in memory.
+        assert!(most.load(Ordering::SeqCst) <= 2, "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_upload_is_sent_again_and_nothing_is_skipped() {
+        let server = Arc::new(Mutex::new(BTreeSet::<u64>::new()));
+        let fail_once = Arc::new(Mutex::new(Some(3u64)));
+        let put = |segment: u64, _b: Bytes| {
+            let (server, fail_once) = (server.clone(), fail_once.clone());
+            async move {
+                tokio::task::yield_now().await;
+                if fail_once
+                    .lock()
+                    .expect("lock")
+                    .take_if(|s| *s == segment)
+                    .is_some()
+                {
+                    return Err(HoldError::Unavailable("connection reset".into()));
+                }
+                server.lock().expect("lock").insert(segment);
+                Ok(())
+            }
+        };
+        let build = |segment: u64| async move { Ok(body(segment)) };
+        let mut window = Window::new(2, 1, 2);
+        let mut stored = BTreeSet::new();
+        let mut errors = Vec::new();
+        upload_segments(
+            (0..8).collect(),
+            &mut window,
+            2,
+            build,
+            put,
+            |s, _| {
+                // Reported (and checkpointed) only once the server has it.
+                assert!(server.lock().expect("lock").contains(&s), "{s}");
+                stored.insert(s);
+            },
+            |e| errors.push(e),
+        )
+        .await;
+        assert!(
+            matches!(
+                errors.as_slice(),
+                [SegmentError::Server(HoldError::Unavailable(_))]
+            ),
+            "{errors:?}"
+        );
+        assert!(!stored.contains(&3));
+        assert!(stored.len() < 8);
+        // The failure shrank the window.
+        assert_eq!(window.limit(), 1);
+        // The next attempt uploads what the server does not have, as `upload_file`
+        // does after asking for the hold's status.
+        let missing: Vec<u64> = (0..8)
+            .filter(|s| !server.lock().expect("lock").contains(s))
+            .collect();
+        assert!(missing.contains(&3));
+        let mut errors = Vec::new();
+        upload_segments(
+            missing,
+            &mut window,
+            2,
+            build,
+            put,
+            |s, _| {
+                assert!(server.lock().expect("lock").contains(&s), "{s}");
+                stored.insert(s);
+            },
+            |e| errors.push(e),
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(stored, (0..8).collect::<BTreeSet<u64>>());
+        assert_eq!(
+            *server.lock().expect("lock"),
+            (0..8).collect::<BTreeSet<u64>>()
+        );
     }
 }

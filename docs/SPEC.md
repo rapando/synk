@@ -13,7 +13,7 @@ Primary use: the owner's Mac (arm64) ↔ the owner's Android phone, plus a few i
 
 ## 2. Non-goals (v1)
 
-- iOS, Windows, Linux (iOS waits for an Apple Developer account).
+- Windows, Linux. iOS: only local builds to the owner's own iPhone with a free Apple ID; store distribution, push and https invite links wait for a paid Apple Developer account.
 - Store distribution. Builds are installed directly on the owner's devices.
 - Group sharing (Swarms), free-standing text chat, multi-device accounts, account recovery.
 - Light theme. Lossy compression or re-encoding of any kind.
@@ -89,10 +89,12 @@ Each side pins the other's public key at connection time. A username presenting 
 
 **Saved devices ("my devices"):** a contact marked as mine on both sides. Shown pinned in Chats; transfers between them are accepted automatically. Other contacts' incoming files are also accepted automatically (they are already trusted by the mutual-add rule), subject to the mobile-data rule.
 
+**Linking your own devices (phones):** each device keeps its own username; nothing merges accounts. On one device, You > Show code displays a QR code of a fresh single-use, expiring invite link (the same `synk://i/<token>` / `https://<domain>/i/<token>` form; the protocol has no separate "my device" intent, so no new wire field). On a phone, You > Scan a code opens the camera, reads that QR, and opens the normal Invite confirmation with "This is my device" already on; nothing is connected until the person taps Connect. Scanning alone never trusts anything. The code's owner is asked "Is @name your device?" when someone connects through the open code, and only "Yes, it's mine" marks it as mine on that side; "No" leaves a normal contact. A code that is not a Synk link is refused ("That isn't a Synk code."). Scan is offered on iOS and Android only; macOS shows the code with "Scan this code from your phone." The camera is used for nothing else (iOS `NSCameraUsageDescription`, Android `CAMERA`), and a denied permission shows a sentence with Open Settings.
+
 ### Encryption
 
 - Peer traffic: QUIC/TLS bound to pinned device keys.
-- Held files: encrypted by the sender for the receiver's certified hold key before upload; server stores ciphertext and minimal metadata (sender key, receiver key, size, chunk count, timestamps). Filenames and notes are inside the ciphertext.
+- Held files: encrypted by the sender for the receiver's certified hold key before upload; server stores ciphertext and minimal metadata (sender key, receiver key, size, chunk count, timestamps). Filenames and notes are inside the ciphertext. Separately, by the owner's decision, apps report finished transfers to the server for the administrator: file name, type (extension), size, route (Direct, Relayed, Held), duration, average speed, outcome and the other side's username. Reports are sent by the device, are kept for a limited time (default 30 days, placeholder), appear only for transfers a device reported, and never contain file contents or notes. The server still never sees plaintext file contents or private keys.
 - Only reviewed crates and platform APIs; no hand-written primitives.
 
 ## 6. Server
@@ -112,12 +114,13 @@ Data model (PostgreSQL): `devices(username, public_key, created_at, last_login_a
 
 Visual style from `designs/synk_protocol/DESIGN.md`; structure and wording from the approved review artifact (https://claude.ai/artifact/Kp78MfbpAdc6YCoP67wFc2) and the `synk-ui` skill, which override the Stitch screens.
 
-Screens: Set up · Chats (My devices pinned, People) · Add a person (username, invite link, Waiting list) · Invite confirmation · Conversation · Transfer details (sheet; side panel on desktop) · Transfers (Active, Waiting, Done today) · You (username + code, saved devices, settings) · macOS two-column layout.
+Screens: Set up (one muted notice above Continue: the server operator can see the name, type, size and speed of files sent or received, never their contents; shown only here) · Chats (My devices pinned, People) · Add a person (username, invite link, Waiting list) · Invite confirmation · Conversation · Transfer details (sheet; side panel on desktop) · Transfers (Active, Waiting, Done today) · You (username + code, saved devices, Scan a code on phones, settings) · macOS two-column layout.
 
 Rules: three tabs (Chats, Transfers, You); one status line per file; telemetry only in Transfer details; file states are Sending, Receiving, Paused, Held · N h left, Delivered, Saved, Expired, Failed, Cancelled (muted; the sender's bubble offers Send again); cyan = motion or primary action, emerald = done, amber = waiting, rose = failed; dark only.
 
 Behaviour:
 - A send is one or more files plus an optional note (≤ 500 characters). No text-only messages.
+- Phones (Android, iOS): the attach button offers "Photos and videos" (system photo picker, several at once, no photo-library permission) and "Files". Originals are sent untouched (HEIC stays HEIC, MOV stays MOV) under their own names; the extension stays locked in the rename field. A picked item is staged as a plain file in app storage until its send ends (iOS: renamed from the picker's temporary file, no extra copy; Android: copied after a free-space check, refused with "Not enough free space to prepare these files" when short). A "Preparing" sheet with Cancel shows while the picker's copy runs. Desktop offers Files only. No thumbnails in the tray yet (extension labels). Share target: Android lists "Send with Synk" for any file; iOS lists Synk as "Copy to Synk" for files (document types `public.item`/`public.data`, rank Alternate, so never the default opener; no extension and no App Group, which a free Apple ID cannot sign). Either way the person picks a contact, then the files wait in that chat's tray. On iOS a file opened in place from Files is read where it is (security-scoped); a copy iOS made into the app is renamed into the staging folder. The Photos share sheet does not list Synk on iOS until a paid account allows a Share extension.
 - Mobile data: files over 100 MB ask once per send ("Send now" / "Wait for Wi-Fi"); smaller files just go.
 - History is local (SQLite), kept until the user deletes it. Received files are saved to Downloads/Synk by default.
 - Android: foreground service with progress notification during transfers; "Send with Synk" share target.

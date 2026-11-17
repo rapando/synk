@@ -19,16 +19,17 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use synk_proto::chunking::HOLD_AEAD_TAG_LEN;
 use synk_proto::ids::HoldId;
 use synk_proto::peer::LeafRange;
 
-use super::hold::{HoldBody, HoldError, Runtime};
+use super::hold::{HoldBody, HoldError, Runtime, Sample, is_slow};
 use super::hold_crypto::LeafCipher;
 use super::receive::{Next, Shared};
-use super::{Inner, TransferError};
+use super::{Inner, TransferError, lock};
 use crate::net::NetError;
 
 /// A hold one file can be fetched from.
@@ -178,12 +179,14 @@ async fn fetch_run(
 
 /// One download worker, number `index` of the pull: takes leaf ranges from the
 /// schedule and fetches them. Ends when nothing is left to ask for; returns its index.
+/// Every request that succeeded is added to `stats` (for the pull's adaptive window).
 pub(crate) async fn worker(
     inner: Arc<Inner>,
     rt: Arc<Runtime>,
     sh: Arc<Shared>,
     sources: Arc<HashMap<u32, Arc<Source>>>,
     index: usize,
+    stats: Arc<Mutex<Sample>>,
 ) -> Result<usize, TransferError> {
     // Counted as active until the worker is gone, so shutdown waits for its last write.
     let _active = inner.active.enter();
@@ -213,6 +216,7 @@ pub(crate) async fn worker(
                 start = end;
             }
         }
+        let started = Instant::now();
         let mut failed = None;
         for (n, (fi, segment, leaves)) in runs.iter().enumerate() {
             let result = match sources.get(fi) {
@@ -255,5 +259,23 @@ pub(crate) async fn worker(
         if let Some(e) = failed {
             return Err(e);
         }
+        let bytes: u64 = runs
+            .iter()
+            .filter_map(|(fi, _, leaves)| {
+                let layout = sh.files.get(*fi as usize)?.layout;
+                Some(
+                    leaves
+                        .clone()
+                        .filter_map(|leaf| layout.leaf_len(leaf))
+                        .sum::<u64>(),
+                )
+            })
+            .sum();
+        lock(&stats).add(Sample {
+            completed: 1,
+            bytes,
+            slow: usize::from(is_slow(bytes, started.elapsed())),
+            ..Sample::default()
+        });
     }
 }

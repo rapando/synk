@@ -84,7 +84,7 @@ fn a_second_init_reattaches_and_a_different_config_is_refused() {
         let e = a.create_invite().await.expect_err("not registered");
         assert_eq!(e.code, C::NotRegistered);
         let e = a
-            .send("bob".into(), vec![], None)
+            .send("bob".into(), vec![], vec![], None)
             .await
             .expect_err("no send");
         assert_eq!(e.code, C::NotRegistered);
@@ -289,6 +289,45 @@ fn platform_keys_reattach_and_an_invalidated_key_resets_the_identity() {
         );
         assert!(!dir.join("data/keys-wrapped/identity").exists());
         app.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn reports_wait_in_a_durable_outbox_while_the_device_is_not_registered() {
+    runtime().block_on(async {
+        let dir = temp_dir();
+        let (a, _) = init(config(&dir), KeyMode::Software).await.expect("init");
+        assert!(dir.join("data/reports").is_dir());
+        let report = synk_proto::api::TransferReportRequest {
+            transfer_id: TransferId([9; 16]),
+            direction: synk_proto::api::ReportDirection::Received,
+            peer: None,
+            file_name: "a.txt".into(),
+            size_bytes: 1,
+            route: synk_proto::api::ReportRoute::Direct,
+            started_at: 10,
+            finished_at: 11,
+            duration_ms: 1000,
+            avg_bytes_per_sec: Some(1),
+            outcome: synk_proto::api::ReportOutcome::Saved,
+        };
+        // No registered link: the send is postponed, not lost, and nothing fails.
+        let sink = reports::AppSink::new(Arc::downgrade(&a));
+        let r = synk_core::report::ReportSink::send(&sink, &report).await;
+        assert!(matches!(
+            r,
+            Err(synk_core::report::ReportFailure::Transient { .. })
+        ));
+        a.reports.enqueue(vec![report]);
+        a.shutdown().await.expect("shutdown");
+        // The shutdown flush put it on disk.
+        let q = synk_core::report::ReportQueue::open(
+            &dir.join("data/reports"),
+            reports::AppSink::new(std::sync::Weak::new()),
+        )
+        .expect("reopen");
+        assert_eq!(q.pending(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     });
 }

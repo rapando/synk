@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:synk/engine/fake_engine.dart';
 import 'package:synk/engine/models.dart';
 import 'package:synk/platform/entry_points.dart';
 import 'package:synk/platform/file_picker.dart';
+import 'package:synk/platform/ios_app.dart';
 import 'package:synk/platform/synk_platform.dart';
 import 'package:synk/screens/conversation_screen.dart';
 import 'package:synk/screens/invite_confirmation_screen.dart';
@@ -167,4 +170,104 @@ void main() {
       );
     });
   });
+
+  group('iOS Copy to Synk', () {
+    const opened = [
+      PickedFile(
+        path: '/private/var/outgoing/u1/Tax.pdf',
+        name: 'Tax.pdf',
+        size: 90,
+      ),
+    ];
+
+    testWidgets('a cold-start open waits, then asks who to send to', (
+      tester,
+    ) async {
+      final ios = FakeIosApp(initial: const [SharedFilesEntry(opened)]);
+      await pumpApp(
+        tester,
+        registeredEngine(contacts: [FakeEngine.contact('elena.lens')]),
+        overrides: [iosAppProvider.overrideWithValue(ios)],
+      );
+      expect(find.text('Send to'), findsOneWidget);
+      expect(find.text('Tax.pdf'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ShareTargetSheet),
+          matching: find.text('@elena.lens'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ConversationScreen), findsOneWidget);
+      expect(
+        containerOf(tester).read(draftProvider('elena.lens')).files,
+        opened,
+      );
+    });
+
+    testWidgets('a file opened while running joins that chat tray', (
+      tester,
+    ) async {
+      final ios = FakeIosApp();
+      final harness = await pumpApp(
+        tester,
+        registeredEngine(contacts: [FakeEngine.contact('elena.lens')]),
+        overrides: [iosAppProvider.overrideWithValue(ios)],
+      );
+      expect(find.text('Send to'), findsNothing);
+      ios.emit(const SharedFilesEntry(opened));
+      await tester.pumpAndSettle();
+      expect(find.text('Send to'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ShareTargetSheet),
+          matching: find.text('@elena.lens'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        containerOf(tester).read(draftProvider('elena.lens')).files,
+        opened,
+      );
+      expect(harness.engine.calls.where((c) => c.startsWith('send')), isEmpty);
+    });
+
+    testWidgets('links still go to invites, not the chooser', (tester) async {
+      final ios = FakeIosApp(initial: const [InviteLinkEntry('synk://i/tok9')]);
+      await pumpApp(
+        tester,
+        registeredEngine(contacts: [FakeEngine.contact('elena.lens')]),
+        overrides: [iosAppProvider.overrideWithValue(ios)],
+      );
+      expect(find.byType(InviteConfirmationScreen), findsOneWidget);
+      expect(find.text('Send to'), findsNothing);
+    });
+  });
+}
+
+class FakeIosApp implements IosApp {
+  FakeIosApp({this.initial = const []});
+
+  final List<PlatformEntry> initial;
+  final _entries = StreamController<PlatformEntry>.broadcast();
+
+  void emit(PlatformEntry e) => _entries.add(e);
+
+  @override
+  Future<List<PlatformEntry>> takeEntries() async => initial;
+
+  @override
+  Stream<PlatformEntry> get entries => _entries.stream;
+
+  @override
+  Stream<void> get backgroundExpiring => const Stream.empty();
+
+  @override
+  Future<void> setKeepAwake(bool on) async {}
+
+  @override
+  Future<Duration?> beginBackgroundTask() async => null;
+
+  @override
+  Future<void> endBackgroundTask() async {}
 }

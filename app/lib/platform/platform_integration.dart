@@ -11,6 +11,7 @@ import '../state/pending_sends.dart';
 import '../state/platform_info.dart';
 import 'background.dart';
 import 'connectivity.dart';
+import 'ios_app.dart';
 import 'saved_files.dart';
 import 'send_sources.dart';
 import 'synk_platform.dart';
@@ -27,7 +28,11 @@ import 'synk_platform.dart';
 /// - held-file wake-up (task 18): the Android push token →
 ///   `EngineLifecycle.setPushToken` (at start and on rotation), and
 ///   [PlatformCommand.wake] (macOS wake from sleep, an Android push while the
-///   app runs) → `networkChanged`, whose reconnect lists held files again.
+///   app runs) → `networkChanged`, whose reconnect lists held files again;
+/// - iOS ([IosTransferGuard]): the screen stays on while a transfer is
+///   active; moving transfers pause cleanly before iOS suspends the app and
+///   resume when it returns (also after iOS ended it), and the return to the
+///   foreground reconnects (`networkChanged`, which lists held files).
 final platformIntegrationProvider = Provider<void>((ref) {
   final platform = ref.watch(synkPlatformProvider);
   final macOS = ref.watch(isMacOSProvider);
@@ -68,9 +73,21 @@ final platformIntegrationProvider = Provider<void>((ref) {
   );
   ref.onDispose(bridge.dispose);
 
+  final ios = ref.watch(iosAppProvider);
+  final guard = ios == null
+      ? null
+      : IosTransferGuard(
+          app: ios,
+          pause: transfers.pause,
+          resume: transfers.resume,
+          reconnect: lifecycle.networkChanged,
+        );
+  if (guard != null) ref.onDispose(guard.dispose);
+
   String? lastShape;
   void onTransfers(List<Transfer> list) {
     bridge.update(list);
+    guard?.update(list);
     unawaited(ref.read(publishedFilesProvider.notifier).sync(list));
     // Prune only when a send started, ended, or left the history.
     final shape = [

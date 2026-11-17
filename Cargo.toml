@@ -30,6 +30,10 @@ iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "
 # the congestion controllers iroh does not re-export (TransportTuning::congestion).
 # Import only inside crates/synk-core/src/net/, like iroh.
 noq-proto = { version = "=1.4.0", default-features = false }
+# Not used directly: an exact pin so iroh builds for iOS. libc 0.2.190 dropped
+# `in6_ifreq` on iOS, and netdev 0.46/0.47 (iroh -> netwatch) still uses it on every
+# Apple target. Lift the pin once a netdev release fixes that.
+libc = "=0.2.189"
 # Relay server, same release train as iroh. Only the server (task 8) uses it.
 iroh-relay = { version = "=1.4.1", default-features = false, features = ["server"] }
 # The relay's endpoint id type, and a self-signed relay certificate for development

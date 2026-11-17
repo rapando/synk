@@ -69,7 +69,7 @@ class _PillButton extends StatelessWidget {
       enabled: onPressed != null,
       child: Container(
         width: double.infinity,
-        constraints: const BoxConstraints(minHeight: SynkSizes.tapTarget),
+        constraints: const BoxConstraints(minHeight: SynkSizes.buttonHeight),
         alignment: Alignment.center,
         padding: const EdgeInsets.all(SynkSpace.s12),
         decoration: BoxDecoration(
@@ -95,12 +95,20 @@ class IconCircleButton extends StatelessWidget {
     required this.semanticLabel,
     required this.onPressed,
     this.filled = false,
+    this.diameter = SynkSizes.circleButton,
+    this.ghost = SynkColors.surface1,
   });
 
   final SynkGlyph glyph;
   final String semanticLabel;
   final VoidCallback? onPressed;
   final bool filled;
+
+  /// Side of the circle; the hit area stays at least 44 px.
+  final double diameter;
+
+  /// Fill of the unfilled (ghost) form.
+  final Color ghost;
 
   @override
   Widget build(BuildContext context) => SynkTappable(
@@ -109,12 +117,12 @@ class IconCircleButton extends StatelessWidget {
     child: _Dimmed(
       enabled: onPressed != null,
       child: Container(
-        width: SynkSizes.circleButton,
-        height: SynkSizes.circleButton,
+        width: diameter,
+        height: diameter,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: filled ? SynkColors.cyanSolid : SynkColors.surface1,
+          color: filled ? SynkColors.cyanSolid : ghost,
         ),
         child: SynkIcon(
           glyph,

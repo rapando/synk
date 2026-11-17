@@ -389,7 +389,9 @@ pub struct TransferDetails {
     pub transfer: TransferView,
     /// Smoothed verified bytes per second while moving.
     pub speed_bytes_per_sec: Option<f64>,
-    /// Seconds left at that speed.
+    /// Seconds left: hidden for the first seconds of a moving stretch, then the
+    /// smoothed recent speed blended with the average since start (or since the last
+    /// route change). Shown beside `route`.
     pub eta_secs: Option<i64>,
     /// Current route.
     pub route: RouteKind,
@@ -414,6 +416,15 @@ pub struct TransferDetails {
     pub verified_parts: i64,
     /// Parts in total.
     pub total_parts: i64,
+    /// Milliseconds from the start of this run to the first verified bytes (hashing,
+    /// offer, connecting). Seen in this run only; the engine reports no stage timings.
+    pub preparing_ms: Option<i64>,
+    /// Milliseconds from the first to the last verified byte (this run).
+    pub sending_ms: Option<i64>,
+    /// Milliseconds from the last verified byte to Delivered/Saved: final checks, save
+    /// and the receiver's confirmation (this run). Verification itself happens per
+    /// part while sending.
+    pub finishing_ms: Option<i64>,
 }
 
 /// What an [`AppEvent`] is about.
@@ -544,6 +555,9 @@ pub enum SynkErrorCode {
     TooManyFiles,
     /// The note is over 500 characters.
     NoteTooLong,
+    /// A name chosen for a file to send is not allowed (empty, a path separator or
+    /// control character, too long, or a changed extension).
+    InvalidFileName,
     /// A file to send cannot be read.
     FileUnreadable,
     /// No such transfer.

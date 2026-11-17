@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:synk/engine/fake_engine.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:synk/engine/models.dart';
 import 'package:synk/screens/transfers_screen.dart';
@@ -19,6 +20,34 @@ Future<void> openTransfers(WidgetTester tester, {bool desktop = false}) async {
 
 void main() {
   group('Transfer details', () {
+    testWidgets('finished: how long it took and the average speed', (
+      tester,
+    ) async {
+      final engine = registeredEngine(
+        contacts: [FakeEngine.contact('elena.lens')],
+        transfers: [
+          send16(
+            's1',
+            'elena.lens',
+            direction: TransferDirection.outgoing,
+            phase: TransferPhase.delivered,
+            files: [('big.mp4', 1500 * mb)],
+            at: DateTime(2026, 11, 10, 10),
+            took: const Duration(minutes: 2, seconds: 30),
+          ),
+        ],
+      );
+      await pumpApp(tester, engine);
+      await openChatWith(tester, 'elena.lens');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('big.mp4'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Took'), findsOneWidget);
+      // 1500 MB in 150 s.
+      expect(find.text('2 min 30 s · 10 MB/s average'), findsOneWidget);
+    });
+
     testWidgets('moving: percent, bytes, telemetry, Cancel and Pause', (
       tester,
     ) async {
@@ -33,7 +62,7 @@ void main() {
       expect(find.text('115 of 180 MB'), findsWidgets);
       for (final (label, value) in [
         ('Speed', '43 MB/s'),
-        ('Time left', '2 s'),
+        ('Time left', 'Direct · 2 s'),
         ('Route', 'Direct'),
         ('Compression', '34% smaller'),
         ('Verified', '438 of 687 parts'),

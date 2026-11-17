@@ -13,10 +13,13 @@ import 'invite_confirmation_screen.dart';
 /// The app's navigator (`MaterialApp.navigatorKey`).
 final synkNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'synk');
 
-/// The Invite confirmation for [link] as a full-screen route.
-Route<void> inviteRoute(String link) => MaterialPageRoute<void>(
-  builder: (_) => InviteConfirmationScreen(link: link),
-);
+/// The Invite confirmation for [link] as a full-screen route. [mine] starts
+/// with "This is my device" on (a code scanned from the person's other
+/// device); they still confirm.
+Route<void> inviteRoute(String link, {bool mine = false}) =>
+    MaterialPageRoute<void>(
+      builder: (_) => InviteConfirmationScreen(link: link, initialMine: mine),
+    );
 
 /// A provider reader: `ref.read` (widgets) or `container.read` (outside the
 /// tree, e.g. task 17's deep-link handler).

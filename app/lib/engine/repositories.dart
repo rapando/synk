@@ -98,8 +98,17 @@ class TransfersRepository {
 
   /// Sends [paths] (and an optional note, ≤ 500 characters) to [peer].
   /// Returns the transfer id; progress arrives through [watch].
-  Future<String> send(String peer, List<String> paths, {String? note}) async {
-    final id = await _backend.send(peer, paths, note: note);
+  ///
+  /// [names] is the name the receiver sees for each path, in order (null: the
+  /// file's own name); it must keep the file's extension. The file on disk is
+  /// never renamed, and the name survives a restart and "Send again".
+  Future<String> send(
+    String peer,
+    List<String> paths, {
+    List<String?> names = const [],
+    String? note,
+  }) async {
+    final id = await _backend.send(peer, paths, names: names, note: note);
     await observer?.sent(id, paths);
     return id;
   }

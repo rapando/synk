@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:synk/engine/fake_engine.dart';
@@ -32,6 +33,17 @@ void main() {
     expect(find.text('Compress when it helps'), findsOneWidget);
     expect(find.text('Use mobile data'), findsNothing);
   });
+
+  testWidgets('iOS: Use mobile data shown, files saved to the app folder', (
+    tester,
+  ) async {
+    await pumpApp(tester, registeredEngine(), deviceName: 'iPhone');
+    await _openYou(tester);
+    expect(find.text('Use mobile data'), findsOneWidget);
+    // The app's Documents folder: "On My iPhone › Synk" in Files.
+    expect(find.text('Download / Synk'), findsNothing);
+    expect(find.text('Synk'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('toggles persist', (tester) async {
     await pumpApp(tester, registeredEngine());

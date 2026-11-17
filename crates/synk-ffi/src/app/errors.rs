@@ -107,6 +107,7 @@ pub(crate) fn engine(e: &EngineError) -> SynkError {
         EngineError::NoFiles => C::NoFiles,
         EngineError::TooManyFiles { .. } => C::TooManyFiles,
         EngineError::Note(_) => C::NoteTooLong,
+        EngineError::FileName(_) => C::InvalidFileName,
         EngineError::Source { .. } => C::FileUnreadable,
         EngineError::UnknownTransfer => C::UnknownTransfer,
         EngineError::ShutDown => C::ShutDown,

@@ -128,4 +128,22 @@ void main() {
     expect(find.byType(LockScreen), findsNothing);
     expect(find.text('chats'), findsOneWidget);
   });
+
+  testWidgets(
+    'iOS without a passcode: the screen-lock line, no Android detail',
+    (tester) async {
+      await tester.pumpWidget(
+        themed(LockScreen(onUnlock: () {}, noScreenLock: true)),
+      );
+      expect(find.text('Set a screen lock to use Synk.'), findsOneWidget);
+      expect(
+        find.text(
+          'Synk uses your PIN, pattern or fingerprint to protect your key.',
+        ),
+        findsNothing,
+      );
+      expect(find.text('Try again'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
 }

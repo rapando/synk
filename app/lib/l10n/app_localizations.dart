@@ -316,6 +316,36 @@ abstract class AppLocalizations {
   /// **'Attach files'**
   String get attachFiles;
 
+  /// No description provided for @attachPhotosAndVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Photos and videos'**
+  String get attachPhotosAndVideos;
+
+  /// No description provided for @attachFilesChoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get attachFilesChoice;
+
+  /// No description provided for @preparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Preparing'**
+  String get preparing;
+
+  /// No description provided for @preparingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Getting your originals ready. Large videos take a moment.'**
+  String get preparingBody;
+
+  /// No description provided for @notEnoughSpaceForMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough free space to prepare these files. Free up some space and try again.'**
+  String get notEnoughSpaceForMedia;
+
   /// No description provided for @send.
   ///
   /// In en, this message translates to:
@@ -723,6 +753,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Continue'**
   String get continuePlain;
+
+  /// No description provided for @setUpServerNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'The server operator can see the name, type, size and speed of files you send or receive. File contents are never sent.'**
+  String get setUpServerNotice;
+
+  /// No description provided for @scanCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan a code'**
+  String get scanCode;
+
+  /// No description provided for @scanHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at the code on your other device.'**
+  String get scanHint;
+
+  /// No description provided for @scanNotSynk.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t a Synk code.'**
+  String get scanNotSynk;
+
+  /// No description provided for @scanCameraDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Synk needs the camera to scan a code. You can allow it in Settings.'**
+  String get scanCameraDenied;
+
+  /// No description provided for @scanCameraUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The camera isn\'t available.'**
+  String get scanCameraUnavailable;
+
+  /// No description provided for @openSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Settings'**
+  String get openSettings;
+
+  /// No description provided for @scanFromPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan this code from your phone.'**
+  String get scanFromPhone;
+
+  /// No description provided for @isYourDeviceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Is @{name} your device?'**
+  String isYourDeviceTitle(String name);
+
+  /// No description provided for @isYourDeviceBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Only say yes if it is a device you own.'**
+  String get isYourDeviceBody;
+
+  /// No description provided for @yesMyDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes, it\'s mine'**
+  String get yesMyDevice;
+
+  /// No description provided for @noNotMine.
+  ///
+  /// In en, this message translates to:
+  /// **'No, it isn\'t'**
+  String get noNotMine;
 
   /// No description provided for @setUpFootnote.
   ///
@@ -1180,6 +1282,42 @@ abstract class AppLocalizations {
   /// **'Remove {name}'**
   String removeFile(String name);
 
+  /// No description provided for @renameFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename {name}'**
+  String renameFile(String name);
+
+  /// No description provided for @fileNameField.
+  ///
+  /// In en, this message translates to:
+  /// **'New name for {name}, without the extension'**
+  String fileNameField(String name);
+
+  /// No description provided for @fileExtensionFixed.
+  ///
+  /// In en, this message translates to:
+  /// **'Extension {extension}, cannot be changed'**
+  String fileExtensionFixed(String extension);
+
+  /// No description provided for @fileNameEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Give the file a name.'**
+  String get fileNameEmpty;
+
+  /// No description provided for @fileNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'That name can\'t be used. Leave out slashes and control characters.'**
+  String get fileNameInvalid;
+
+  /// No description provided for @fileNameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'That name is too long.'**
+  String get fileNameTooLong;
+
   /// No description provided for @dayToday.
   ///
   /// In en, this message translates to:
@@ -1197,6 +1335,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Send {size} on mobile data?'**
   String mobileDataTitle(String size);
+
+  /// No description provided for @mobileDataReceiveTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Download {size} on mobile data?'**
+  String mobileDataReceiveTitle(String size);
+
+  /// No description provided for @mobileDataWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This will use your mobile data.'**
+  String get mobileDataWarning;
 
   /// No description provided for @sendNow.
   ///
@@ -1299,6 +1449,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Time left'**
   String get detailsTimeLeft;
+
+  /// No description provided for @detailsTook.
+  ///
+  /// In en, this message translates to:
+  /// **'Took'**
+  String get detailsTook;
+
+  /// No description provided for @averageSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'{size}/s average'**
+  String averageSpeed(String size);
 
   /// No description provided for @detailsRoute.
   ///

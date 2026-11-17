@@ -503,6 +503,9 @@ struct Task {
     early_holds: Vec<HoldAttach>,
     /// Confirmations of saved files to the hold store are under way.
     confirming: bool,
+    /// Ranged downloads at a time from the hold store, kept from one pull to the next
+    /// (a pull that failed starts the next one with fewer).
+    hold_window: Option<hold::Window>,
 }
 
 impl Task {
@@ -527,6 +530,7 @@ impl Task {
             holds: HashMap::new(),
             early_holds: Vec::new(),
             confirming: false,
+            hold_window: None,
         }
     }
 
@@ -1518,14 +1522,26 @@ impl Task {
             }
             return PullEnd::Again;
         }
-        let plan = Plan {
-            lanes: rt.tuning.download_concurrency.max(1),
-            leaves_per_request: rt.tuning.download_leaves.clamp(1, 16) as u64,
+        // Lanes adapt to what the downloads achieve (`hold::Window`), between 1 and
+        // `max_download_concurrency`; each lane holds one leaf in memory.
+        let tuning = rt.tuning;
+        let mut window = self.hold_window.take().unwrap_or_else(|| {
+            hold::Window::new(
+                tuning.download_concurrency,
+                1,
+                tuning.max_download_concurrency,
+            )
+        });
+        let mut plan = Plan {
+            lanes: window.limit(),
+            leaves_per_request: tuning.download_leaves.clamp(1, 16) as u64,
             depth: 1,
         };
         let only: HashSet<u32> = sources.keys().copied().collect();
         sh.start_pull(plan, Some(&only));
         let sources = Arc::new(sources);
+        let stats = Arc::new(Mutex::new(hold::Sample::default()));
+        let mut measured = Instant::now();
         let mut workers = JoinSet::new();
         let mut running: HashSet<usize> = HashSet::new();
         let mut ticker = tokio::time::interval(sh.cfg.interval);
@@ -1540,6 +1556,7 @@ impl Task {
                         sh.clone(),
                         sources.clone(),
                         i,
+                        stats.clone(),
                     ));
                 }
             }
@@ -1563,6 +1580,15 @@ impl Task {
                     Err(e) => break PullEnd::Error(join_error(e)),
                 },
                 _ = ticker.tick() => {
+                    let now = Instant::now();
+                    let mut sample = std::mem::take(&mut *lock(&stats));
+                    sample.elapsed = now.saturating_duration_since(measured);
+                    measured = now;
+                    let lanes = window.observe(sample);
+                    if lanes != plan.lanes {
+                        plan.lanes = lanes;
+                        sh.set_plan(plan);
+                    }
                     if let Err(e) = persist(&inner, &t, sh, false).await {
                         break PullEnd::Error(e);
                     }
@@ -1593,6 +1619,13 @@ impl Task {
         };
         workers.shutdown().await;
         sh.end_pull();
+        if matches!(end, PullEnd::Error(_)) {
+            window.observe(hold::Sample {
+                errors: 1,
+                ..hold::Sample::default()
+            });
+        }
+        self.hold_window = Some(window);
         let last = persist(&inner, &t, sh, true).await;
         match (end, last) {
             (PullEnd::Complete, Err(e)) => PullEnd::Error(e),

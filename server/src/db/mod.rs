@@ -12,6 +12,7 @@ pub mod holds;
 pub mod invites;
 pub mod push_tokens;
 pub mod sessions;
+pub mod transfer_reports;
 
 use std::time::Duration;
 

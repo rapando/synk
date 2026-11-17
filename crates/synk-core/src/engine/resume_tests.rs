@@ -1013,6 +1013,127 @@ async fn sender_killed_while_hashing_sends_after_restart() {
     b.store_drains().await;
 }
 
+/// A refused name rejects the whole send before anything is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_name_rejects_the_send() {
+    let (a, b) = pair().await;
+    let src = TempDir::new("src");
+    let f = write_file(src.path(), "data.bin", 100, "n");
+    let err = a
+        .engine()
+        .send_named(b.device, vec![(f, Some("data.txt".into()))], None)
+        .await
+        .expect_err("extension changed");
+    assert!(matches!(
+        err,
+        EngineError::FileName(FileNameError::Extension)
+    ));
+}
+
+/// A name chosen by the sender survives a kill while hashing (the intent) and a kill
+/// after the offer (the record), and the receiver saves the file under it; the file on
+/// the sender's disk keeps its own name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chosen_name_survives_sender_kill_before_and_after_the_offer() {
+    // Before the offer: killed while the second file is hashed.
+    let mut a = Peer::new("a");
+    let mut b = Peer::new("b");
+    let tripped = Arc::new(AtomicBool::new(false));
+    let (flag, released) = (tripped.clone(), a.released.clone());
+    let hook: FaultHook = Arc::new(move |path: &Path, _: WriteStep| {
+        if flag.load(Ordering::SeqCst) || path.file_name().is_some_and(|n| n == "m0.cvs") {
+            flag.store(true, Ordering::SeqCst);
+            while !released.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            return Err(std::io::Error::other("injected kill"));
+        }
+        Ok(())
+    });
+    a.start_with(Some(hook)).await;
+    b.start().await;
+    a.knows(&b);
+    b.knows(&a);
+    let src = TempDir::new("src");
+    let one = write_file(src.path(), "one.bin", 3 * LEAF + 5, "first");
+    let two = write_file(src.path(), "two.bin", 2 * LEAF + 7, "second");
+    let id = a
+        .engine()
+        .send_named(
+            b.device,
+            vec![
+                (one.clone(), Some("Holiday.bin".into())),
+                (two.clone(), None),
+            ],
+            None,
+        )
+        .await
+        .expect("send accepted");
+    until_tripped(&tripped).await;
+    a.kill().await;
+    match a.stored().as_slice() {
+        [StoredTransfer::Preparing { intent, .. }] => {
+            assert_eq!(intent.sources[0].name.as_deref(), Some("Holiday.bin"));
+            assert_eq!(intent.sources[1].name, None);
+        }
+        other => panic!("the send's intent expected: {other:?}"),
+    }
+    restart(&mut a, &b).await;
+    let (sent, events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "{events:#?}");
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            TransferEvent::Added { files, .. }
+                if files[0].name == "Holiday.bin" && files[1].name == "two.bin"
+        )),
+        "announced again under the chosen name: {events:#?}"
+    );
+    assert_eq!(b.until_terminal(id).await.0, TransferState::Saved);
+    assert_eq!(
+        b.saved_names(),
+        vec!["Holiday.bin".to_string(), "two.bin".to_string()]
+    );
+    assert_eq!(
+        file_hash(&one),
+        file_hash(&b.save.path().join("Holiday.bin"))
+    );
+    assert!(one.exists(), "the source keeps its own name");
+    a.store_drains().await;
+    b.store_drains().await;
+
+    // After the offer: killed mid-transfer, resumed from the record.
+    let (mut a, mut b) = pair().await;
+    let src = TempDir::new("src2");
+    let f = write_file(src.path(), "data.bin", 24 * LEAF + 4321, "resume");
+    a.hold_after(8);
+    let id = a
+        .engine()
+        .send_named(
+            b.device,
+            vec![(f.clone(), Some("Renamed.bin".into()))],
+            None,
+        )
+        .await
+        .expect("send accepted");
+    a.until_served(8).await;
+    b.until_progress(id, LEAF).await;
+    a.kill().await;
+    b.until_state(id, TransferState::Paused(PauseReason::Offline))
+        .await;
+    a.release();
+    restart(&mut a, &b).await;
+    let (sent, events) = a.until_terminal(id).await;
+    assert_eq!(sent, TransferState::Delivered, "{events:#?}");
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        TransferEvent::Added { files, .. } if files[0].name == "Renamed.bin"
+    )));
+    assert_eq!(b.until_terminal(id).await.0, TransferState::Saved);
+    assert_eq!(b.saved_names(), vec!["Renamed.bin".to_string()]);
+    assert_eq!(file_hash(&f), file_hash(&b.save.path().join("Renamed.bin")));
+}
+
 /// A receiver whose files are saved waits for the sender's `DeliveredAck` only so
 /// long (counted from the save, across restarts); then it drops the transfer's state
 /// (PROTOCOL §6 "Receiver"). The saved files stay.

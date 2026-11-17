@@ -101,6 +101,7 @@ class FileItem {
     this.doneBytes = 0,
     this.timeLeft,
     this.note,
+    this.at,
   });
 
   final String name;
@@ -115,6 +116,9 @@ class FileItem {
   /// The optional short note sent with the file.
   final String? note;
 
+  /// When the file was sent (shown small in the bubble).
+  final DateTime? at;
+
   double get progress =>
       totalBytes <= 0 ? 0 : (doneBytes / totalBytes).clamp(0, 1).toDouble();
 
@@ -127,7 +131,8 @@ class FileItem {
       other.totalBytes == totalBytes &&
       other.doneBytes == doneBytes &&
       other.timeLeft == timeLeft &&
-      other.note == note;
+      other.note == note &&
+      other.at == at;
 
   @override
   int get hashCode => Object.hash(
@@ -138,5 +143,6 @@ class FileItem {
     doneBytes,
     timeLeft,
     note,
+    at,
   );
 }

@@ -44,7 +44,7 @@ use super::compress::{FileCodec, LeafEncoder};
 use super::hold::{self, HoldOutcome, PeerPresence};
 use super::hold_send::{self, UploadJob, UploadMsg, UploadPlan, segment_bytes};
 use super::session::{self, Session};
-use super::{Inner, TransferError, lock};
+use super::{FileNameError, Inner, TransferError, lock};
 use crate::events::{Direction, FileSummary, PauseReason, Route, TransferEvent, TransferState};
 use crate::files::{self, Mtime};
 use crate::net::{RecvHalf, SendHalf};
@@ -188,6 +188,54 @@ pub(crate) fn offered_name(path: &Path) -> String {
     name[..end].to_string()
 }
 
+/// The part of `name` after its last dot, if it has a dot.
+fn extension_of(name: &str) -> Option<&str> {
+    name.rsplit_once('.').map(|(_, e)| e)
+}
+
+/// The name offered for `path` when the sender chose `custom` (PROTOCOL §6 "Sender"):
+/// the trimmed name, which must be non-empty, free of `/`, `\\` and control
+/// characters, not `.` or `..`, at most 255 bytes (refused, never truncated), and carry
+/// the same extension as the file's own name (case-sensitive; no extension stays no
+/// extension).
+pub fn checked_offered_name(path: &Path, custom: &str) -> Result<String, FileNameError> {
+    let name = custom.trim();
+    if name.is_empty() {
+        return Err(FileNameError::Empty);
+    }
+    if name.contains(['/', '\\']) {
+        return Err(FileNameError::Separator);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(FileNameError::Control);
+    }
+    if name == "." || name == ".." {
+        return Err(FileNameError::Dots);
+    }
+    if name.len() > FILE_NAME_MAX_BYTES {
+        return Err(FileNameError::TooLong {
+            max: FILE_NAME_MAX_BYTES,
+        });
+    }
+    let original = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if extension_of(name) != extension_of(&original) {
+        return Err(FileNameError::Extension);
+    }
+    Ok(name.to_string())
+}
+
+/// The name offered for a source: the sender's choice when there is one (checked), else
+/// the file's own name.
+pub(crate) fn offered_name_for(path: &Path, custom: Option<&str>) -> Result<String, FileNameError> {
+    match custom {
+        Some(c) => checked_offered_name(path, c),
+        None => Ok(offered_name(path)),
+    }
+}
+
 /// Bytes covered by `verified` leaves of `layout`.
 pub(crate) fn verified_bytes(layout: &LeafLayout, verified: &IndexSet) -> u64 {
     let n = layout.leaf_count();
@@ -327,16 +375,23 @@ pub(crate) fn restore_intent(inner: &Arc<Inner>, id: TransferId, intent: SendInt
             .iter()
             .map(|s| s.path.clone().unwrap_or_default())
             .collect();
+        // The name chosen at send time; a stored name that no longer checks (cannot
+        // happen for one this version wrote) falls back to the file's own.
+        let names: Vec<String> = intent
+            .sources
+            .iter()
+            .zip(&paths)
+            .map(|(s, p)| {
+                offered_name_for(p, s.name.as_deref()).unwrap_or_else(|_| offered_name(p))
+            })
+            .collect();
         let mut summaries = Vec::with_capacity(paths.len());
-        for path in &paths {
+        for (path, name) in paths.iter().zip(names) {
             let size = tokio::fs::metadata(path)
                 .await
                 .map(|m| m.len())
                 .unwrap_or(0);
-            summaries.push(FileSummary {
-                name: offered_name(path),
-                size,
-            });
+            summaries.push(FileSummary { name, size });
         }
         inner2.emit(TransferEvent::Added {
             id,
@@ -561,6 +616,10 @@ async fn prepare(
         sources.push(SourceFile {
             reference: SourceRef {
                 path: Some(path.clone()),
+                // The chosen name is kept beside the path, so "Send again" and a
+                // reader of `source.cbor` see it; the offer's `FileEntry.name` is
+                // what resumes.
+                name: (summary.name != offered_name(&path)).then(|| summary.name.clone()),
                 ..SourceRef::default()
             },
             size: h.layout.size(),
@@ -2259,6 +2318,46 @@ mod tests {
         let mut beyond = IndexSet::new();
         beyond.insert_range(2..100);
         assert_eq!(verified_bytes(&layout, &beyond), 1024 + 10);
+    }
+
+    #[test]
+    fn chosen_names_are_checked() {
+        use FileNameError as E;
+        let jpg = Path::new("/a/IMG_1.jpg");
+        assert_eq!(
+            checked_offered_name(jpg, "  Holiday.jpg "),
+            Ok("Holiday.jpg".into())
+        );
+        assert_eq!(checked_offered_name(jpg, "a.b.jpg"), Ok("a.b.jpg".into()));
+        assert_eq!(checked_offered_name(jpg, "   "), Err(E::Empty));
+        assert_eq!(checked_offered_name(jpg, ""), Err(E::Empty));
+        assert_eq!(checked_offered_name(jpg, "a/b.jpg"), Err(E::Separator));
+        assert_eq!(checked_offered_name(jpg, "a\\b.jpg"), Err(E::Separator));
+        assert_eq!(checked_offered_name(jpg, "a\nb.jpg"), Err(E::Control));
+        assert_eq!(checked_offered_name(jpg, "a\0.jpg"), Err(E::Control));
+        assert_eq!(checked_offered_name(jpg, "Holiday.JPG"), Err(E::Extension));
+        assert_eq!(checked_offered_name(jpg, "Holiday.png"), Err(E::Extension));
+        assert_eq!(checked_offered_name(jpg, "Holiday"), Err(E::Extension));
+        assert_eq!(checked_offered_name(jpg, ".."), Err(E::Dots));
+        assert_eq!(checked_offered_name(jpg, "."), Err(E::Dots));
+        let long = format!("{}.jpg", "a".repeat(FILE_NAME_MAX_BYTES));
+        assert_eq!(
+            checked_offered_name(jpg, &long),
+            Err(E::TooLong {
+                max: FILE_NAME_MAX_BYTES
+            })
+        );
+        let edge = format!("{}.jpg", "a".repeat(FILE_NAME_MAX_BYTES - 4));
+        assert_eq!(checked_offered_name(jpg, &edge), Ok(edge.clone()));
+        // No extension stays none.
+        let bare = Path::new("/a/Makefile");
+        assert_eq!(checked_offered_name(bare, "Notes"), Ok("Notes".into()));
+        assert_eq!(checked_offered_name(bare, "Notes.txt"), Err(E::Extension));
+        // Case-sensitive, last dot only.
+        let tar = Path::new("/a/x.tar.gz");
+        assert_eq!(checked_offered_name(tar, "y.tar.gz"), Ok("y.tar.gz".into()));
+        assert_eq!(checked_offered_name(tar, "y.gz"), Ok("y.gz".into()));
+        assert_eq!(checked_offered_name(tar, "y.tar"), Err(E::Extension));
     }
 
     #[test]

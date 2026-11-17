@@ -11,6 +11,7 @@ mod me;
 mod presence;
 mod push;
 mod register;
+mod transfers;
 
 use std::time::Instant;
 
@@ -62,6 +63,8 @@ pub fn router(state: AppState) -> Router {
         .route(paths::PUSH_TOKEN, put(push::put).delete(push::delete))
         // Account approval: the caller's status, for every status.
         .route(paths::ME, get(me::get))
+        // Transfer reports for the admin dashboard.
+        .route(paths::TRANSFER_REPORT, post(transfers::report))
         .route_layer(from_fn(require_protocol_header))
         .route_layer(from_fn(log_request));
     let ops = Router::new()

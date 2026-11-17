@@ -29,39 +29,70 @@ void main() {
     final desktop = size == desktopSize;
 
     testWidgets('Conversation online, $label', (tester) async {
-      await pumpApp(tester, onlineConversation(), size: size);
+      await pumpApp(
+        tester,
+        onlineConversation(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await openChatWith(tester, 'elena.lens');
       await golden(tester, 'conversation_online_$label');
     });
 
     testWidgets('Conversation offline, $label', (tester) async {
-      await pumpApp(tester, offlineConversation(), size: size);
+      await pumpApp(
+        tester,
+        offlineConversation(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await openChatWith(tester, 'amina.k');
       await golden(tester, 'conversation_offline_$label');
     });
 
     testWidgets('Transfer details active, $label', (tester) async {
-      await pumpApp(tester, onlineConversation(), size: size);
+      await pumpApp(
+        tester,
+        onlineConversation(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await openChatWith(tester, 'elena.lens');
       await tester.tap(find.text('Design_System_v3.fig'));
       await golden(tester, 'details_active_$label');
     });
 
     testWidgets('Transfer details finished, $label', (tester) async {
-      await pumpApp(tester, onlineConversation(), size: size, macOS: desktop);
+      await pumpApp(
+        tester,
+        onlineConversation(),
+        size: size,
+        platform: iosOnPhone(size),
+        macOS: desktop,
+      );
       await openChatWith(tester, 'elena.lens');
       await tester.tap(find.text('Cinematic_Roll_04.mov'));
       await golden(tester, 'details_finished_$label');
     });
 
     testWidgets('Transfers, $label', (tester) async {
-      await pumpApp(tester, transfersEngine(), size: size);
+      await pumpApp(
+        tester,
+        transfersEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await tester.tap(find.textContaining(desktop ? 'active' : 'Transfers'));
       await golden(tester, 'transfers_$label');
     });
 
     testWidgets('Composer tray, $label', (tester) async {
-      final harness = await pumpApp(tester, onlineConversation(), size: size);
+      final harness = await pumpApp(
+        tester,
+        onlineConversation(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await openChatWith(tester, 'elena.lens');
       harness.nextPick = const [
         PickedFileFixture.photo,

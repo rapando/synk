@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +11,8 @@ import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../platform/file_actions.dart';
 import '../platform/file_picker.dart';
+import '../platform/synk_platform.dart';
+import '../state/platform_info.dart';
 import '../state/drafts.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
@@ -34,6 +38,99 @@ Future<void> pickFilesInto(WidgetRef ref, String username) async {
   final files = await ref.read(filePickerProvider)();
   if (files.isEmpty) return;
   ref.read(draftProvider(username).notifier).addFiles(files);
+}
+
+/// The attach button: on a phone a choice between "Photos and videos" and
+/// "Files"; elsewhere the file picker at once.
+Future<void> attachInto(
+  BuildContext context,
+  WidgetRef ref,
+  String username,
+) async {
+  if (!ref.read(photoPickerEnabledProvider)) {
+    return pickFilesInto(ref, username);
+  }
+  final choice = await showSynkSheet<bool>(context, (sheet) {
+    final l10n = AppLocalizations.of(sheet);
+    Widget row(String label, bool photos) => SynkTappable(
+      onTap: () => Navigator.of(sheet).pop(photos),
+      alignment: AlignmentDirectional.centerStart,
+      child: SizedBox(
+        height: SynkSizes.tapTarget,
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(label, style: SynkText.body),
+        ),
+      ),
+    );
+    return SynkSheet(
+      children: [
+        row(l10n.attachPhotosAndVideos, true),
+        row(l10n.attachFilesChoice, false),
+      ],
+    );
+  });
+  if (choice == null) return;
+  if (!context.mounted) return;
+  if (choice) {
+    await pickMediaInto(context, ref, username);
+  } else {
+    await pickFilesInto(ref, username);
+  }
+}
+
+/// The system photo picker. While the picked originals are staged (a large
+/// video takes a while) a "Preparing" sheet with Cancel stays up.
+Future<void> pickMediaInto(
+  BuildContext context,
+  WidgetRef ref,
+  String username,
+) async {
+  final platform = ref.read(synkPlatformProvider);
+  final l10n = AppLocalizations.of(context);
+  final navigator = Navigator.of(context, rootNavigator: true);
+  var open = false;
+  var closedByUs = false;
+  final sub = platform.mediaPreparing.listen((on) {
+    if (on && !open && context.mounted) {
+      open = true;
+      showSynkSheet<void>(context, (sheet) {
+        final l = AppLocalizations.of(sheet);
+        return SynkSheet(
+          children: [
+            Text(l.preparing, style: SynkText.titleSmall),
+            Text(l.preparingBody, style: SynkText.caption),
+            SynkTappable(
+              onTap: () => Navigator.of(sheet).pop(),
+              child: Text(
+                l.cancel,
+                style: SynkText.body.copyWith(color: SynkColors.textMuted),
+              ),
+            ),
+          ],
+        );
+      }).whenComplete(() {
+        // Cancel, swipe down or back: the same as Cancel.
+        if (!closedByUs) unawaited(platform.cancelPick());
+        open = false;
+      });
+    } else if (!on && open) {
+      closedByUs = true;
+      navigator.pop();
+    }
+  });
+  final MediaPick pick;
+  try {
+    pick = await platform.pickMedia();
+  } finally {
+    await sub.cancel();
+    if (open && !closedByUs) navigator.pop();
+  }
+  if (pick.problem == MediaProblem.lowSpace && context.mounted) {
+    showSynkToast(context, l10n.notEnoughSpaceForMedia);
+  }
+  if (pick.files.isEmpty) return;
+  ref.read(draftProvider(username).notifier).addFiles(pick.files);
 }
 
 /// "Send again": a new send with the same files when the engine still knows

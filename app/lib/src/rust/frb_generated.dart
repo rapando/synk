@@ -190,6 +190,7 @@ abstract class RustLibApi extends BaseApi {
     required SynkEngine that,
     required String peer,
     required List<String> paths,
+    required List<String?> names,
     String? note,
   });
 
@@ -1216,6 +1217,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required SynkEngine that,
     required String peer,
     required List<String> paths,
+    required List<String?> names,
     String? note,
   }) {
     return handler.executeNormal(
@@ -1228,6 +1230,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(peer, serializer);
           sse_encode_list_String(paths, serializer);
+          sse_encode_list_opt_String(names, serializer);
           sse_encode_opt_String(note, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1241,7 +1244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_synk_error,
         ),
         constMeta: kCrateApiSynkSynkEngineSendConstMeta,
-        argValues: [that, peer, paths, note],
+        argValues: [that, peer, paths, names, note],
         apiImpl: this,
       ),
     );
@@ -1249,7 +1252,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiSynkSynkEngineSendConstMeta => const TaskConstMeta(
     debugName: "SynkEngine_send",
-    argNames: ["that", "peer", "paths", "note"],
+    argNames: ["that", "peer", "paths", "names", "note"],
   );
 
   @override
@@ -2309,6 +2312,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<String?> dco_decode_list_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_opt_String).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -2519,8 +2528,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransferDetails dco_decode_transfer_details(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return TransferDetails(
       transfer: dco_decode_transfer_view(arr[0]),
       speedBytesPerSec: dco_decode_opt_box_autoadd_f_64(arr[1]),
@@ -2536,6 +2545,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       verifiedBytes: dco_decode_i_64(arr[11]),
       verifiedParts: dco_decode_i_64(arr[12]),
       totalParts: dco_decode_i_64(arr[13]),
+      preparingMs: dco_decode_opt_box_autoadd_i_64(arr[14]),
+      sendingMs: dco_decode_opt_box_autoadd_i_64(arr[15]),
+      finishingMs: dco_decode_opt_box_autoadd_i_64(arr[16]),
     );
   }
 
@@ -3125,6 +3137,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<String?> sse_decode_list_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String?>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_opt_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -3448,6 +3472,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_verifiedBytes = sse_decode_i_64(deserializer);
     var var_verifiedParts = sse_decode_i_64(deserializer);
     var var_totalParts = sse_decode_i_64(deserializer);
+    var var_preparingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_sendingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_finishingMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     return TransferDetails(
       transfer: var_transfer,
       speedBytesPerSec: var_speedBytesPerSec,
@@ -3463,6 +3490,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       verifiedBytes: var_verifiedBytes,
       verifiedParts: var_verifiedParts,
       totalParts: var_totalParts,
+      preparingMs: var_preparingMs,
+      sendingMs: var_sendingMs,
+      finishingMs: var_finishingMs,
     );
   }
 
@@ -4076,6 +4106,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_opt_String(
+    List<String?> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_opt_String(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -4377,6 +4419,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.verifiedBytes, serializer);
     sse_encode_i_64(self.verifiedParts, serializer);
     sse_encode_i_64(self.totalParts, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.preparingMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.sendingMs, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.finishingMs, serializer);
   }
 
   @protected
@@ -4606,15 +4651,21 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
       RustLib.instance.api.crateApiSynkSynkEngineRetry(that: this, id: id);
 
   /// Sends files (paths) and an optional note (≤ 500 characters) to a contact.
+  /// `names` is the name the receiver sees for each path, in order: `None` (or a
+  /// list shorter than `paths`) keeps the file's own name. A name must keep the
+  /// file's extension and have no `/`, `\\` or control characters, at most 255
+  /// bytes, else `InvalidFileName`. The file on disk is never renamed.
   /// Returns the transfer id at once; the rest arrives as events.
   Future<String> send({
     required String peer,
     required List<String> paths,
+    required List<String?> names,
     String? note,
   }) => RustLib.instance.api.crateApiSynkSynkEngineSend(
     that: this,
     peer: peer,
     paths: paths,
+    names: names,
     note: note,
   );
 

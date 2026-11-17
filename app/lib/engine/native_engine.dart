@@ -180,8 +180,14 @@ class NativeEngine implements EngineBackend {
       _guard(() async => _contact(await _engine.acceptInvite(link: link)));
 
   @override
-  Future<String> send(String peer, List<String> paths, {String? note}) =>
-      _guard(() => _engine.send(peer: peer, paths: paths, note: note));
+  Future<String> send(
+    String peer,
+    List<String> paths, {
+    List<String?> names = const [],
+    String? note,
+  }) => _guard(
+    () => _engine.send(peer: peer, paths: paths, names: names, note: note),
+  );
 
   @override
   Future<void> accept(String id) => _guard(() => _engine.accept(id: id));
@@ -229,6 +235,9 @@ class NativeEngine implements EngineBackend {
       verifiedBytes: d.verifiedBytes,
       verifiedParts: d.verifiedParts,
       totalParts: d.totalParts,
+      preparing: _msOrNull(d.preparingMs),
+      sending: _msOrNull(d.sendingMs),
+      finishing: _msOrNull(d.finishingMs),
     );
   });
 
@@ -291,6 +300,8 @@ rt.SynkConfig _config(EngineConfig c) => rt.SynkConfig(
 DateTime _time(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
 
 DateTime? _timeOrNull(int? ms) => ms == null ? null : _time(ms);
+
+Duration? _msOrNull(int? ms) => ms == null ? null : Duration(milliseconds: ms);
 
 Identity _identity(rt.IdentityStatus s) => Identity(
   kind: IdentityKind.values.byName(s.kind.name),

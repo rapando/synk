@@ -52,7 +52,7 @@ use synk_proto::api::{
     AccountStatus, AddContactRequest, ApiErrorCode, ContactState, CreateInviteResponse,
     InvitePreview, InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, PushPlatform,
     PushTokenRequest, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
-    RotateCertRequest, ServerEvent, SessionResponse, WaitingAdd,
+    RotateCertRequest, ServerEvent, SessionResponse, TransferReportRequest, WaitingAdd,
 };
 use synk_proto::identity::{DeviceCert, DeviceKey, registration_proof_bytes, rotation_proof_bytes};
 use synk_proto::ids::{InviteId, InviteToken, SessionToken};
@@ -1262,6 +1262,14 @@ impl ServerLink {
         let req = &req;
         self.shared
             .authed(|t| async move { client.put_push_token(&t, req).await })
+            .await
+    }
+
+    /// Sends one transfer report (PROTOCOL §8.2). Repeats are ignored by the server.
+    pub async fn report_transfer(&self, report: &TransferReportRequest) -> Result<(), LinkError> {
+        let client = &self.shared.client;
+        self.shared
+            .authed(|t| async move { client.post_transfer_report(&t, report).await })
             .await
     }
 

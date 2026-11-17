@@ -27,13 +27,23 @@ void main() {
 
   for (final MapEntry(key: label, value: size) in sizes.entries) {
     testWidgets('Set up, $label', (tester) async {
-      await pumpApp(tester, unregisteredEngine(), size: size);
+      await pumpApp(
+        tester,
+        unregisteredEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await tester.enterText(find.byType(TextField), 'sam.pixel');
       await golden(tester, 'set_up_$label');
     });
 
     testWidgets('Set up, invalid username, $label', (tester) async {
-      await pumpApp(tester, unregisteredEngine(), size: size);
+      await pumpApp(
+        tester,
+        unregisteredEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await tester.enterText(find.byType(TextField), 'Sam Pixel');
       await golden(tester, 'set_up_invalid_$label');
     });
@@ -44,23 +54,43 @@ void main() {
       AccountStatus.disabled,
     ]) {
       testWidgets('Account ${status.name}, $label', (tester) async {
-        await pumpApp(tester, registeredEngine(account: status), size: size);
+        await pumpApp(
+          tester,
+          registeredEngine(account: status),
+          size: size,
+          platform: iosOnPhone(size),
+        );
         await golden(tester, 'account_${status.name}_$label');
       });
     }
 
     testWidgets('Chats, $label', (tester) async {
-      await pumpApp(tester, sampleEngine(), size: size);
+      await pumpApp(
+        tester,
+        sampleEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await golden(tester, 'chats_$label');
     });
 
     testWidgets('Chats empty, $label', (tester) async {
-      await pumpApp(tester, registeredEngine(), size: size);
+      await pumpApp(
+        tester,
+        registeredEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await golden(tester, 'chats_empty_$label');
     });
 
     testWidgets('Add a person, $label', (tester) async {
-      await pumpApp(tester, sampleEngine(), size: size);
+      await pumpApp(
+        tester,
+        sampleEngine(),
+        size: size,
+        platform: iosOnPhone(size),
+      );
       await tester.tap(find.bySemanticsLabel('Add a person'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'juma.w');
@@ -71,14 +101,14 @@ void main() {
     testWidgets('Invite confirmation, $label', (tester) async {
       final engine = registeredEngine();
       engine.invitesFromOthers['synk://i/abc'] = 'sam.mac';
-      await pumpApp(tester, engine, size: size);
+      await pumpApp(tester, engine, size: size, platform: iosOnPhone(size));
       openInviteLink(tester, 'synk://i/abc');
       await golden(tester, 'invite_$label');
     });
 
     testWidgets('Invite confirmation, used link, $label', (tester) async {
       final engine = registeredEngine();
-      await pumpApp(tester, engine, size: size);
+      await pumpApp(tester, engine, size: size, platform: iosOnPhone(size));
       engine.failNext = const EngineError(
         EngineErrorCode.inviteUnavailable,
         'server answered 409 Conflict: invite already used',
@@ -98,6 +128,7 @@ void main() {
           ],
         ),
         size: size,
+        platform: iosOnPhone(size),
         prefs: {'synk.use_mobile_data': false},
       );
       await tester.tap(find.text(desktop(size) ? '@sam.pixel' : 'You'));

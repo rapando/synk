@@ -159,10 +159,22 @@ pub struct HeldTuning {
     /// "no reconnect within 30 s"). A receiver known to be offline is uploaded to at
     /// once.
     pub offline_grace: Duration,
-    /// Segments (4 MiB each) uploaded at the same time; bounds the upload's memory.
+    /// Segments (4 MiB each) uploaded at the same time when an upload starts; then
+    /// adapted by the engine's window (`hold::Window`) between 1 and
+    /// `max_upload_concurrency`.
     pub upload_concurrency: usize,
-    /// Ranged downloads at the same time.
+    /// Most segments uploaded at the same time (at most 16).
+    pub max_upload_concurrency: usize,
+    /// Segments read, checked, and sealed ahead of the uploads, so the next one is
+    /// ready when a request ends. Segments in memory (uploading, built, being built)
+    /// never exceed 16 (64 MiB of bodies), whatever the window.
+    pub upload_prefetch: usize,
+    /// Ranged downloads at the same time when a pull from the hold store starts; then
+    /// adapted by the engine's window (`hold::Window`) between 1 and
+    /// `max_download_concurrency`.
     pub download_concurrency: usize,
+    /// Most ranged downloads at the same time (at most 16; each holds one leaf).
+    pub max_download_concurrency: usize,
     /// Leaves asked for per ranged download (at most one segment, 16).
     pub download_leaves: usize,
     /// How often holds are re-read from the server while the link stays up (events
@@ -175,10 +187,146 @@ impl Default for HeldTuning {
         Self {
             offline_grace: Duration::from_secs(30),
             upload_concurrency: 3,
+            max_upload_concurrency: MAX_WINDOW,
+            upload_prefetch: 2,
             download_concurrency: 4,
+            max_download_concurrency: MAX_WINDOW,
             download_leaves: 16,
             resync: Duration::from_secs(300),
         }
+    }
+}
+
+/// Upper bound of every [`Window`]: 16 requests (16 × 4 MiB segment bodies on upload).
+pub(crate) const MAX_WINDOW: usize = 16;
+
+/// Share of the proportional gain a step up must bring to be kept: going from `n` to
+/// `n + 1` requests can at best add `1 / n` to the rate; at least half of that is
+/// required (a window of 3 → 4 needs +17 %, 15 → 16 needs +3.3 %).
+const WINDOW_GAIN_SHARE: f64 = 0.5;
+
+/// Rounds without a step up after a step down.
+const WINDOW_HOLD_ROUNDS: u32 = 2;
+
+/// What happened to the requests of a [`Window`] since the last observation.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Sample {
+    /// Requests that succeeded.
+    pub completed: usize,
+    /// Bytes they moved.
+    pub bytes: u64,
+    /// Time the observation covers.
+    pub elapsed: Duration,
+    /// Requests that failed.
+    pub errors: usize,
+    /// Requests that succeeded but took longer than [`is_slow`] allows.
+    pub slow: usize,
+}
+
+impl Sample {
+    /// Adds another observation to this one.
+    pub(crate) fn add(&mut self, other: Sample) {
+        self.completed += other.completed;
+        self.bytes += other.bytes;
+        self.elapsed += other.elapsed;
+        self.errors += other.errors;
+        self.slow += other.slow;
+    }
+}
+
+/// True when one request of `bytes` that took `took` is too slow to add more beside
+/// it: longer than 5 s plus 1 s per 64 KiB (a 4 MiB segment after 69 s, under about
+/// 60 KiB/s for that request).
+pub(crate) fn is_slow(bytes: u64, took: Duration) -> bool {
+    took > Duration::from_secs(5) + Duration::from_secs(bytes >> 16)
+}
+
+/// The number of hold-store requests (segment uploads or ranged downloads) run at the
+/// same time, adapted to what the link achieves. A pure state machine: no I/O, no
+/// clock; the caller reports [`Sample`]s.
+///
+/// - A **round** ends once as many requests completed as the window allows.
+/// - **Grow:** after a clean round the window grows by one, and keeps growing while
+///   each step pays: the round after it is faster than the one before it by at least
+///   half of what one more request could add ([`WINDOW_GAIN_SHARE`]).
+/// - **Shrink:** a step that did not pay is taken back; a round with a slow
+///   request ([`is_slow`]) steps down by one; a failed request halves the window at
+///   once. After a step down the window holds for two rounds before it probes again.
+/// - Always between `min` and `max` (at most [`MAX_WINDOW`], at least 1).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Window {
+    min: usize,
+    max: usize,
+    limit: usize,
+    round: Sample,
+    /// Rate (bytes/s) of the round before the latest step up.
+    before_step: Option<f64>,
+    hold: u32,
+}
+
+impl Window {
+    /// A window starting at `start`, kept within `min..=max`.
+    pub(crate) fn new(start: usize, min: usize, max: usize) -> Self {
+        let max = max.clamp(1, MAX_WINDOW);
+        let min = min.clamp(1, max);
+        Self {
+            min,
+            max,
+            limit: start.clamp(min, max),
+            round: Sample::default(),
+            before_step: None,
+            hold: 0,
+        }
+    }
+
+    /// Requests allowed at the same time now.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Takes in what happened since the last call; returns the new limit.
+    pub(crate) fn observe(&mut self, sample: Sample) -> usize {
+        if sample.errors > 0 {
+            self.limit = (self.limit / 2).max(self.min);
+            self.step_down();
+            return self.limit;
+        }
+        self.round.add(sample);
+        if self.round.completed < self.limit {
+            return self.limit;
+        }
+        let secs = self.round.elapsed.as_secs_f64().max(0.001);
+        let rate = self.round.bytes as f64 / secs;
+        if self.round.slow > 0 {
+            self.limit = (self.limit - 1).max(self.min);
+            self.step_down();
+        } else if self.before_step.is_some_and(|before| {
+            // The step was from `limit - 1` (any other change clears `before_step`).
+            let from = self.limit.saturating_sub(1).max(1) as f64;
+            rate < before * (1.0 + WINDOW_GAIN_SHARE / from)
+        }) {
+            // The last step bought (almost) nothing: the link, not the window, limits.
+            self.limit = (self.limit - 1).max(self.min);
+            self.step_down();
+        } else if self.hold > 0 {
+            self.hold -= 1;
+            self.before_step = None;
+            self.round = Sample::default();
+        } else if self.limit < self.max {
+            self.limit += 1;
+            self.before_step = Some(rate);
+            self.round = Sample::default();
+        } else {
+            self.before_step = None;
+            self.round = Sample::default();
+        }
+        self.limit
+    }
+
+    fn step_down(&mut self) {
+        self.before_step = None;
+        self.hold = WINDOW_HOLD_ROUNDS;
+        self.round = Sample::default();
     }
 }
 
@@ -807,6 +955,122 @@ mod tests {
         assert!(validate_header(&header(10, vec![0; 32], 0, 1, 18)).is_none());
         assert!(validate_header(&header(2 * leaf, vec![0; 32], 0, 1, 18)).is_none());
         assert!(validate_header(&header(2 * leaf, vec![0; 64], 0, 1, 18)).is_none());
+    }
+
+    const SEGMENT: u64 = 4 << 20;
+
+    /// One full round of `w` on a link where each request moves a segment and the
+    /// whole window together achieves `rate` bytes/s.
+    fn round(w: &mut Window, rate: impl Fn(usize) -> u64) -> usize {
+        let n = w.limit();
+        let bytes = n as u64 * SEGMENT;
+        let secs = bytes as f64 / rate(n) as f64;
+        w.observe(Sample {
+            completed: n,
+            bytes,
+            elapsed: Duration::from_secs_f64(secs),
+            ..Sample::default()
+        })
+    }
+
+    #[test]
+    fn window_starts_where_told_within_its_bounds() {
+        assert_eq!(Window::new(3, 1, 16).limit(), 3);
+        assert_eq!(Window::new(0, 1, 16).limit(), 1);
+        assert_eq!(Window::new(40, 1, 40).limit(), MAX_WINDOW);
+        assert_eq!(Window::new(5, 8, 4).limit(), 4);
+        // Today's fixed values are the defaults' starting points.
+        let t = HeldTuning::default();
+        assert_eq!((t.upload_concurrency, t.download_concurrency), (3, 4));
+        assert_eq!(
+            (t.max_upload_concurrency, t.max_download_concurrency),
+            (16, 16)
+        );
+    }
+
+    #[test]
+    fn window_grows_while_the_rate_grows_and_stops_at_max() {
+        // Bound by the time per request, not the link: each request 1 MiB/s.
+        let mut w = Window::new(3, 1, 16);
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            seen.push(round(&mut w, |n| n as u64 * (1 << 20)));
+        }
+        assert_eq!(w.limit(), 16, "{seen:?}");
+        assert!(seen.iter().all(|&n| (3..=16).contains(&n)), "{seen:?}");
+        // Grew one step at a time.
+        assert!(seen.windows(2).all(|p| p[1] <= p[0] + 1), "{seen:?}");
+    }
+
+    #[test]
+    fn window_settles_where_more_requests_buy_nothing() {
+        // The link carries 8 MiB/s whatever the window.
+        let mut w = Window::new(3, 1, 16);
+        for _ in 0..50 {
+            let n = round(&mut w, |_| 8 << 20);
+            assert!((3..=4).contains(&n), "{n}");
+        }
+        // The link gets faster: the window follows.
+        for _ in 0..50 {
+            round(&mut w, |n| (n as u64 * (2 << 20)).min(24 << 20));
+        }
+        assert!((12..=13).contains(&w.limit()), "{}", w.limit());
+    }
+
+    #[test]
+    fn window_halves_on_errors_down_to_min() {
+        let mut w = Window::new(12, 1, 16);
+        let err = Sample {
+            errors: 1,
+            ..Sample::default()
+        };
+        assert_eq!(w.observe(err), 6);
+        assert_eq!(w.observe(err), 3);
+        assert_eq!(w.observe(err), 1);
+        assert_eq!(w.observe(err), 1);
+        let mut w = Window::new(8, 2, 16);
+        for _ in 0..5 {
+            w.observe(err);
+        }
+        assert_eq!(w.limit(), 2);
+    }
+
+    #[test]
+    fn window_steps_down_on_slow_requests_and_holds_after() {
+        let mut w = Window::new(3, 1, 16);
+        // A partial round decides nothing.
+        let one = Sample {
+            completed: 1,
+            bytes: SEGMENT,
+            elapsed: Duration::from_secs(1),
+            ..Sample::default()
+        };
+        assert_eq!(w.observe(one), 3);
+        assert_eq!(w.observe(one), 3);
+        // The round ends with a slow request: one step down.
+        assert_eq!(w.observe(Sample { slow: 1, ..one }), 2);
+        // Held for two clean rounds, then probing up again.
+        let fast = |n: usize| n as u64 * (4 << 20);
+        assert_eq!(round(&mut w, fast), 2);
+        assert_eq!(round(&mut w, fast), 2);
+        assert_eq!(round(&mut w, fast), 3);
+        // An error at any point of a round acts at once.
+        assert_eq!(w.observe(one), 3);
+        assert_eq!(
+            w.observe(Sample {
+                errors: 1,
+                ..Sample::default()
+            }),
+            1
+        );
+    }
+
+    #[test]
+    fn slow_request_threshold() {
+        assert!(!is_slow(SEGMENT, Duration::from_secs(60)));
+        assert!(is_slow(SEGMENT, Duration::from_secs(70)));
+        assert!(!is_slow(1000, Duration::from_secs(5)));
+        assert!(is_slow(1000, Duration::from_secs(6)));
     }
 
     #[test]

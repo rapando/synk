@@ -1,5 +1,5 @@
 name: synk_platform_keys
-description: "Synk's native device key, key wrapping, and unlock (Android Keystore, macOS Secure Enclave / Keychain)."
+description: "Synk's native device key, key wrapping, and unlock (Android Keystore, iOS and macOS Secure Enclave / Keychain)."
 publish_to: 'none'
 version: 0.1.0
 
@@ -16,6 +16,8 @@ flutter:
     platforms:
       android:
         package: dev.synk.platform_keys
+        pluginClass: SynkPlatformKeysPlugin
+      ios:
         pluginClass: SynkPlatformKeysPlugin
       macos:
         pluginClass: SynkPlatformKeysPlugin

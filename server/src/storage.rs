@@ -9,9 +9,13 @@
 //! - [`FsStorage`]: a local directory, for development and tests.
 //!
 //! Keys are `<prefix>/<hold id, 32 hex digits>/header` and `…/s<segment index>`: nothing
-//! identifying (no names, no device keys, no transfer ids). Segment and header bodies
-//! (at most 4 MiB + tags and 8 MiB) are passed as one buffer; downloads are streamed
-//! (a ranged read never loads more than the range, in small pieces).
+//! identifying (no names, no device keys, no transfer ids). Uploads arrive as a stream
+//! of exactly the declared length ([`HoldStorage::put_stream`], checked by
+//! [`exact_len`]): the filesystem backend writes it through a small buffer to a
+//! temporary file, the S3 backend keeps the received pieces as they are (no
+//! concatenated copy) for one atomic `PUT`. A failed, short, long, or dropped upload
+//! leaves no object. Downloads are streamed (a ranged read never loads more than the
+//! range, in small pieces).
 
 use std::fmt;
 use std::future::Future;
@@ -112,6 +116,56 @@ pub enum StorageError {
     /// The backend failed.
     #[error("storage backend: {0}")]
     Backend(String),
+    /// The upload body failed to arrive or had the wrong length (`InvalidData`);
+    /// nothing was stored.
+    #[error("upload body: {0}")]
+    Body(io::Error),
+}
+
+impl StorageError {
+    /// A [`StorageError::Body`] for a body of the wrong length.
+    fn wrong_length(expected: u64) -> io::Error {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("body must be exactly {expected} bytes"),
+        )
+    }
+}
+
+/// Passes `body` through, failing it with `InvalidData` as soon as it has carried more
+/// than `len` bytes (the excess is never yielded and nothing more is read), or at its
+/// end when it carried fewer. Once it has failed it ends.
+pub fn exact_len(body: ByteStream, len: u64) -> ByteStream {
+    Box::pin(futures_util::stream::try_unfold(
+        (Some(body), 0u64),
+        move |(body, seen)| async move {
+            let Some(mut body) = body else {
+                return Ok(None);
+            };
+            match body.next().await {
+                Some(Ok(piece)) => {
+                    let seen = seen.saturating_add(piece.len() as u64);
+                    if seen > len {
+                        return Err(StorageError::wrong_length(len));
+                    }
+                    Ok(Some((piece, (Some(body), seen))))
+                }
+                Some(Err(e)) => Err(e),
+                None if seen == len => Ok(None),
+                None => Err(StorageError::wrong_length(len)),
+            }
+        },
+    ))
+}
+
+/// Reads all of `body` (through [`exact_len`]) and drops it, for a repeat upload of an
+/// object that is already stored.
+pub async fn drain_exact(body: ByteStream, len: u64) -> Result<(), StorageError> {
+    let mut body = exact_len(body, len);
+    while let Some(piece) = body.next().await {
+        piece.map_err(StorageError::Body)?;
+    }
+    Ok(())
 }
 
 impl From<io::Error> for StorageError {
@@ -140,6 +194,33 @@ pub trait HoldStorage: Send + Sync + fmt::Debug + 'static {
     /// the object is durable and readable.
     fn put(&self, key: ObjectKey, data: Bytes) -> BoxFuture<'_, Result<(), StorageError>>;
 
+    /// Stores `body`, which must carry exactly `len` bytes, under `key`, replacing any
+    /// previous object. A body error or a wrong length fails with
+    /// [`StorageError::Body`]; on any failure, or if the future is dropped, the previous
+    /// object (if any) is unchanged and no partial object is ever readable.
+    ///
+    /// The default collects the body (one buffer of `len` bytes) and calls [`put`];
+    /// the built-in backends override it.
+    ///
+    /// [`put`]: HoldStorage::put
+    fn put_stream(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        body: ByteStream,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(async move {
+            let cap = usize::try_from(len)
+                .map_err(|_| StorageError::Body(StorageError::wrong_length(len)))?;
+            let mut buf = bytes::BytesMut::with_capacity(cap);
+            let mut body = exact_len(body, len);
+            while let Some(piece) = body.next().await {
+                buf.extend_from_slice(&piece.map_err(StorageError::Body)?);
+            }
+            self.put(key, buf.freeze()).await
+        })
+    }
+
     /// Streams the object, or `range` of it (which the caller has checked lies inside the
     /// object).
     fn get(
@@ -162,6 +243,14 @@ pub struct Unconfigured;
 
 impl HoldStorage for Unconfigured {
     fn put(&self, _: ObjectKey, _: Bytes) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(async { Err(StorageError::Unconfigured) })
+    }
+    fn put_stream(
+        &self,
+        _: ObjectKey,
+        _: u64,
+        _: ByteStream,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
         Box::pin(async { Err(StorageError::Unconfigured) })
     }
     fn get(
@@ -244,6 +333,31 @@ pub struct FsStorage {
 /// Read size for streamed downloads.
 const READ_CHUNK: usize = 64 * 1024;
 
+/// Write buffer for streamed uploads (batches the body's small pieces into fewer
+/// writes; the most an upload holds in memory on the filesystem backend).
+const WRITE_BUFFER: usize = 256 * 1024;
+
+/// A temporary upload file, removed when dropped unless [`TempFile::keep`] was called
+/// (covers errors and a cancelled upload future alike).
+struct TempFile {
+    path: Option<PathBuf>,
+}
+
+impl TempFile {
+    fn keep(mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            // Synchronous: this may run while the runtime is dropping the future.
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl FsStorage {
     /// A store rooted at `root` (created on first write).
     pub fn new(root: impl AsRef<Path>) -> Self {
@@ -261,27 +375,45 @@ impl FsStorage {
     }
 
     async fn put_file(&self, key: ObjectKey, data: Bytes) -> Result<(), StorageError> {
+        let len = data.len() as u64;
+        let body: ByteStream = Box::pin(futures_util::stream::once(async move { Ok(data) }));
+        self.put_file_stream(key, len, body).await
+    }
+
+    /// Writes `body` to a temporary file in the hold's directory (never a valid object
+    /// name, see [`ObjectName::parse`]), syncs it, and renames it into place only once
+    /// exactly `len` bytes have arrived.
+    async fn put_file_stream(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        body: ByteStream,
+    ) -> Result<(), StorageError> {
         let dir = self.dir(&key.hold);
         tokio::fs::create_dir_all(&dir).await?;
         let suffix = crate::crypto::random::<8>()
             .map_err(|e| StorageError::Backend(e.to_string()))?
             .iter()
             .fold(String::new(), |s, b| s + &format!("{b:02x}"));
-        let tmp = dir.join(format!(".{}.{suffix}.tmp", key.name.file_name()));
-        let result = async {
-            let mut f = tokio::fs::File::create(&tmp).await?;
-            f.write_all(&data).await?;
-            f.sync_all().await?;
-            drop(f);
-            tokio::fs::rename(&tmp, self.path(&key)).await?;
-            // Make the rename durable.
-            tokio::fs::File::open(&dir).await?.sync_all().await
+        let tmp_path = dir.join(format!(".{}.{suffix}.tmp", key.name.file_name()));
+        let file = tokio::fs::File::create(&tmp_path).await?;
+        let tmp = TempFile {
+            path: Some(tmp_path.clone()),
+        };
+        let mut out = tokio::io::BufWriter::with_capacity(WRITE_BUFFER, file);
+        let mut body = exact_len(body, len);
+        while let Some(piece) = body.next().await {
+            out.write_all(&piece.map_err(StorageError::Body)?).await?;
         }
-        .await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&tmp).await;
-        }
-        Ok(result?)
+        out.flush().await?;
+        let file = out.into_inner();
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&tmp_path, self.path(&key)).await?;
+        tmp.keep();
+        // Make the rename durable.
+        tokio::fs::File::open(&dir).await?.sync_all().await?;
+        Ok(())
     }
 
     async fn get_file(
@@ -345,6 +477,14 @@ impl FsStorage {
 impl HoldStorage for FsStorage {
     fn put(&self, key: ObjectKey, data: Bytes) -> BoxFuture<'_, Result<(), StorageError>> {
         Box::pin(self.put_file(key, data))
+    }
+    fn put_stream(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        body: ByteStream,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(self.put_file_stream(key, len, body))
     }
     fn get(
         &self,
@@ -414,6 +554,26 @@ impl S3Storage {
         Ok(())
     }
 
+    /// A single `PUT` needs the whole signed body up front (multipart parts are at
+    /// least 5 MiB, larger than a segment), so the pieces are kept as received, without
+    /// concatenating them, and sent once exactly `len` bytes have arrived. The `PUT` is
+    /// atomic: a failed or dropped upload stores nothing.
+    async fn put_object_stream(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        body: ByteStream,
+    ) -> Result<(), StorageError> {
+        let pieces: Vec<Bytes> = exact_len(body, len)
+            .try_collect()
+            .await
+            .map_err(StorageError::Body)?;
+        self.store
+            .put(&self.path(&key), pieces.into_iter().collect::<PutPayload>())
+            .await?;
+        Ok(())
+    }
+
     async fn get_object(
         &self,
         key: ObjectKey,
@@ -465,6 +625,14 @@ impl S3Storage {
 impl HoldStorage for S3Storage {
     fn put(&self, key: ObjectKey, data: Bytes) -> BoxFuture<'_, Result<(), StorageError>> {
         Box::pin(self.put_object(key, data))
+    }
+    fn put_stream(
+        &self,
+        key: ObjectKey,
+        len: u64,
+        body: ByteStream,
+    ) -> BoxFuture<'_, Result<(), StorageError>> {
+        Box::pin(self.put_object_stream(key, len, body))
     }
     fn get(
         &self,
@@ -518,6 +686,214 @@ mod tests {
             s3.path(&ObjectKey::segment(id, 7)).as_ref(),
             format!("holds/{}/s7", "ab".repeat(16))
         );
+    }
+
+    fn pieces(parts: Vec<&'static [u8]>) -> ByteStream {
+        Box::pin(futures_util::stream::iter(
+            parts.into_iter().map(|p| Ok(Bytes::from_static(p))),
+        ))
+    }
+
+    /// A fresh filesystem store and its root (removed by the caller).
+    fn temp_store() -> (FsStorage, PathBuf) {
+        let suffix = crate::crypto::random::<8>()
+            .expect("rng")
+            .iter()
+            .fold(String::new(), |s, b| s + &format!("{b:02x}"));
+        let root = std::env::temp_dir().join(format!("synk-storage-test-{suffix}"));
+        (FsStorage::new(&root), root)
+    }
+
+    /// Every entry in the hold's directory, temporary files included.
+    fn dir_entries(store: &FsStorage, hold: &HoldId) -> Vec<String> {
+        match std::fs::read_dir(store.dir(hold)) {
+            Ok(rd) => {
+                let mut v: Vec<String> = rd
+                    .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+                    .collect();
+                v.sort();
+                v
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
+    async fn read(store: &FsStorage, key: ObjectKey) -> Vec<u8> {
+        let s = store.get(key, None).await.expect("get");
+        let v: Vec<Bytes> = s.try_collect().await.expect("read");
+        v.concat()
+    }
+
+    #[tokio::test]
+    async fn exact_len_passes_the_exact_size_and_fails_short_or_long_bodies() {
+        let ok: Vec<Bytes> = exact_len(pieces(vec![b"ab", b"cd"]), 4)
+            .try_collect()
+            .await
+            .expect("exact");
+        assert_eq!(ok.concat(), b"abcd");
+
+        let short: io::Result<Vec<Bytes>> =
+            exact_len(pieces(vec![b"ab", b"c"]), 4).try_collect().await;
+        assert_eq!(short.expect_err("short").kind(), io::ErrorKind::InvalidData);
+
+        // Fails on the piece that crosses the limit; later pieces are never read.
+        let read_after = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = read_after.clone();
+        let body: ByteStream = Box::pin(
+            futures_util::stream::iter(vec![
+                Ok(Bytes::from_static(b"abc")),
+                Ok(Bytes::from_static(b"de")),
+            ])
+            .chain(futures_util::stream::once(async move {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Bytes::from_static(b"f"))
+            })),
+        );
+        let mut s = exact_len(body, 4);
+        assert_eq!(s.next().await.expect("item").expect("ok"), &b"abc"[..]);
+        let e = s.next().await.expect("item").expect_err("fails");
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(s.next().await.is_none(), "ends after failing");
+        assert!(!read_after.load(std::sync::atomic::Ordering::SeqCst));
+
+        // A body error passes through as is.
+        let broken: ByteStream = Box::pin(futures_util::stream::iter(vec![
+            Ok(Bytes::from_static(b"ab")),
+            Err(io::Error::other("reset")),
+        ]));
+        let e = drain_exact(broken, 4).await.expect_err("fails");
+        assert!(matches!(e, StorageError::Body(ref e) if e.kind() == io::ErrorKind::Other));
+    }
+
+    #[tokio::test]
+    async fn fs_put_stream_stores_exact_bodies_and_nothing_on_failure() {
+        let (store, root) = temp_store();
+        let hold = HoldId([7; 16]);
+        let key = ObjectKey::segment(hold, 0);
+
+        // Exact size: stored and readable.
+        store
+            .put_stream(key, 5, pieces(vec![b"he", b"llo"]))
+            .await
+            .expect("exact");
+        assert_eq!(read(&store, key).await, b"hello");
+
+        // Short and long bodies fail with Body(InvalidData), leave the stored object as
+        // it was, and leave no temporary file.
+        for body in [pieces(vec![b"wor"]), pieces(vec![b"wor", b"ld!"])] {
+            let e = store.put_stream(key, 5, body).await.expect_err("fails");
+            assert!(
+                matches!(e, StorageError::Body(ref e) if e.kind() == io::ErrorKind::InvalidData),
+                "{e}"
+            );
+            assert_eq!(read(&store, key).await, b"hello");
+            assert_eq!(dir_entries(&store, &hold), vec!["s0".to_owned()]);
+        }
+
+        // A short body for a new object stores nothing at all.
+        let other = ObjectKey::segment(hold, 1);
+        assert!(
+            store
+                .put_stream(other, 5, pieces(vec![b"ab"]))
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            store.get(other, None).await,
+            Err(StorageError::NotFound)
+        ));
+        assert_eq!(
+            store.list(hold).await.expect("list"),
+            vec![ObjectName::Segment(0)]
+        );
+        assert_eq!(dir_entries(&store, &hold), vec!["s0".to_owned()]);
+
+        assert!(matches!(
+            Unconfigured.put_stream(other, 1, pieces(vec![b"a"])).await,
+            Err(StorageError::Unconfigured)
+        ));
+
+        // The trait's default (collecting) `put_stream` applies the same checks.
+        #[derive(Debug)]
+        struct PutOnly(FsStorage);
+        impl HoldStorage for PutOnly {
+            fn put(&self, key: ObjectKey, data: Bytes) -> BoxFuture<'_, Result<(), StorageError>> {
+                self.0.put(key, data)
+            }
+            fn get(
+                &self,
+                key: ObjectKey,
+                range: Option<Range<u64>>,
+            ) -> BoxFuture<'_, Result<ByteStream, StorageError>> {
+                self.0.get(key, range)
+            }
+            fn list(&self, hold: HoldId) -> BoxFuture<'_, Result<Vec<ObjectName>, StorageError>> {
+                self.0.list(hold)
+            }
+            fn delete_hold(&self, hold: HoldId) -> BoxFuture<'_, Result<u64, StorageError>> {
+                self.0.delete_hold(hold)
+            }
+        }
+        let wrapped = PutOnly(store.clone());
+        assert!(matches!(
+            wrapped.put_stream(other, 5, pieces(vec![b"ab"])).await,
+            Err(StorageError::Body(_))
+        ));
+        assert!(matches!(
+            wrapped
+                .put_stream(other, 2, pieces(vec![b"ab", b"c"]))
+                .await,
+            Err(StorageError::Body(_))
+        ));
+        assert!(matches!(
+            store.get(other, None).await,
+            Err(StorageError::NotFound)
+        ));
+        wrapped
+            .put_stream(other, 3, pieces(vec![b"ab", b"c"]))
+            .await
+            .expect("default exact");
+        assert_eq!(read(&store, other).await, b"abc");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn fs_aborted_upload_leaves_nothing() {
+        let (store, root) = temp_store();
+        let store = Arc::new(store);
+        let hold = HoldId([9; 16]);
+        let key = ObjectKey::segment(hold, 3);
+        // Half the body arrives, then the client goes silent; the upload is dropped
+        // (as when the connection closes and the handler future is cancelled).
+        let (got_first, first) = tokio::sync::oneshot::channel::<()>();
+        let mut got_first = Some(got_first);
+        let body: ByteStream = Box::pin(
+            futures_util::stream::iter(vec![Ok(Bytes::from(vec![1u8; 300 * 1024]))]).chain(
+                futures_util::stream::poll_fn(move |_| {
+                    if let Some(tx) = got_first.take() {
+                        let _ = tx.send(());
+                    }
+                    std::task::Poll::Pending
+                }),
+            ),
+        );
+        let task = {
+            let store = store.clone();
+            tokio::spawn(async move { store.put_stream(key, 600 * 1024, body).await })
+        };
+        first.await.expect("first half written");
+        // The temporary file exists while the upload is in flight...
+        assert_eq!(dir_entries(&store, &hold).len(), 1);
+        assert!(store.list(hold).await.expect("list").is_empty());
+        task.abort();
+        assert!(task.await.expect_err("fails").is_cancelled());
+        // ...and is gone once it is dropped; no object was stored.
+        assert!(dir_entries(&store, &hold).is_empty());
+        assert!(matches!(
+            store.get(key, None).await,
+            Err(StorageError::NotFound)
+        ));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

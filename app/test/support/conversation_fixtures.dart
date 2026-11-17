@@ -23,6 +23,7 @@ Transfer send16(
   bool canSendAgain = false,
   String? errorMessage,
   TransferRoute route = TransferRoute.direct,
+  Duration took = Duration.zero,
 }) {
   final total = files.fold<int>(0, (sum, f) => sum + f.$2);
   final done = doneBytes ?? (phase.isFinished ? total : 0);
@@ -59,7 +60,7 @@ Transfer send16(
     totalBytes: total,
     createdAt: at,
     updatedAt: at,
-    finishedAt: phase.isFinished ? at : null,
+    finishedAt: phase.isFinished ? at.add(took) : null,
     live: !phase.isFinished,
     canSendAgain: canSendAgain,
   );

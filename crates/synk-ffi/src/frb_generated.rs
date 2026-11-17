@@ -1548,6 +1548,7 @@ fn wire__crate__api__synk__SynkEngine_send_impl(
             >>::sse_decode(&mut deserializer);
             let api_peer = <String>::sse_decode(&mut deserializer);
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_names = <Vec<Option<String>>>::sse_decode(&mut deserializer);
             let api_note = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -1574,6 +1575,7 @@ fn wire__crate__api__synk__SynkEngine_send_impl(
                             &*api_that_guard,
                             api_peer,
                             api_paths,
+                            api_names,
                             api_note,
                         )
                         .await?;
@@ -2913,6 +2915,18 @@ impl SseDecode for Vec<Vec<u8>> {
     }
 }
 
+impl SseDecode for Vec<Option<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<Option<String>>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3297,17 +3311,18 @@ impl SseDecode for crate::api::types::SynkErrorCode {
             20 => crate::api::types::SynkErrorCode::NoFiles,
             21 => crate::api::types::SynkErrorCode::TooManyFiles,
             22 => crate::api::types::SynkErrorCode::NoteTooLong,
-            23 => crate::api::types::SynkErrorCode::FileUnreadable,
-            24 => crate::api::types::SynkErrorCode::UnknownTransfer,
-            25 => crate::api::types::SynkErrorCode::NotAllowed,
-            26 => crate::api::types::SynkErrorCode::EngineNotRunning,
-            27 => crate::api::types::SynkErrorCode::NetworkUnavailable,
-            28 => crate::api::types::SynkErrorCode::Storage,
-            29 => crate::api::types::SynkErrorCode::InvalidArgument,
-            30 => crate::api::types::SynkErrorCode::ConfigMismatch,
-            31 => crate::api::types::SynkErrorCode::InsecureKeysDisabled,
-            32 => crate::api::types::SynkErrorCode::ShutDown,
-            33 => crate::api::types::SynkErrorCode::Internal,
+            23 => crate::api::types::SynkErrorCode::InvalidFileName,
+            24 => crate::api::types::SynkErrorCode::FileUnreadable,
+            25 => crate::api::types::SynkErrorCode::UnknownTransfer,
+            26 => crate::api::types::SynkErrorCode::NotAllowed,
+            27 => crate::api::types::SynkErrorCode::EngineNotRunning,
+            28 => crate::api::types::SynkErrorCode::NetworkUnavailable,
+            29 => crate::api::types::SynkErrorCode::Storage,
+            30 => crate::api::types::SynkErrorCode::InvalidArgument,
+            31 => crate::api::types::SynkErrorCode::ConfigMismatch,
+            32 => crate::api::types::SynkErrorCode::InsecureKeysDisabled,
+            33 => crate::api::types::SynkErrorCode::ShutDown,
+            34 => crate::api::types::SynkErrorCode::Internal,
             _ => unreachable!("Invalid variant for SynkErrorCode: {}", inner),
         };
     }
@@ -3330,6 +3345,9 @@ impl SseDecode for crate::api::types::TransferDetails {
         let mut var_verifiedBytes = <i64>::sse_decode(deserializer);
         let mut var_verifiedParts = <i64>::sse_decode(deserializer);
         let mut var_totalParts = <i64>::sse_decode(deserializer);
+        let mut var_preparingMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_sendingMs = <Option<i64>>::sse_decode(deserializer);
+        let mut var_finishingMs = <Option<i64>>::sse_decode(deserializer);
         return crate::api::types::TransferDetails {
             transfer: var_transfer,
             speed_bytes_per_sec: var_speedBytesPerSec,
@@ -3345,6 +3363,9 @@ impl SseDecode for crate::api::types::TransferDetails {
             verified_bytes: var_verifiedBytes,
             verified_parts: var_verifiedParts,
             total_parts: var_totalParts,
+            preparing_ms: var_preparingMs,
+            sending_ms: var_sendingMs,
+            finishing_ms: var_finishingMs,
         };
     }
 }
@@ -4367,17 +4388,18 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::SynkErrorCode {
             Self::NoFiles => 20.into_dart(),
             Self::TooManyFiles => 21.into_dart(),
             Self::NoteTooLong => 22.into_dart(),
-            Self::FileUnreadable => 23.into_dart(),
-            Self::UnknownTransfer => 24.into_dart(),
-            Self::NotAllowed => 25.into_dart(),
-            Self::EngineNotRunning => 26.into_dart(),
-            Self::NetworkUnavailable => 27.into_dart(),
-            Self::Storage => 28.into_dart(),
-            Self::InvalidArgument => 29.into_dart(),
-            Self::ConfigMismatch => 30.into_dart(),
-            Self::InsecureKeysDisabled => 31.into_dart(),
-            Self::ShutDown => 32.into_dart(),
-            Self::Internal => 33.into_dart(),
+            Self::InvalidFileName => 23.into_dart(),
+            Self::FileUnreadable => 24.into_dart(),
+            Self::UnknownTransfer => 25.into_dart(),
+            Self::NotAllowed => 26.into_dart(),
+            Self::EngineNotRunning => 27.into_dart(),
+            Self::NetworkUnavailable => 28.into_dart(),
+            Self::Storage => 29.into_dart(),
+            Self::InvalidArgument => 30.into_dart(),
+            Self::ConfigMismatch => 31.into_dart(),
+            Self::InsecureKeysDisabled => 32.into_dart(),
+            Self::ShutDown => 33.into_dart(),
+            Self::Internal => 34.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4411,6 +4433,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TransferDetails {
             self.verified_bytes.into_into_dart().into_dart(),
             self.verified_parts.into_into_dart().into_dart(),
             self.total_parts.into_into_dart().into_dart(),
+            self.preparing_ms.into_into_dart().into_dart(),
+            self.sending_ms.into_into_dart().into_dart(),
+            self.finishing_ms.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4959,6 +4984,16 @@ impl SseEncode for Vec<Vec<u8>> {
     }
 }
 
+impl SseEncode for Vec<Option<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <Option<String>>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5320,17 +5355,18 @@ impl SseEncode for crate::api::types::SynkErrorCode {
                 crate::api::types::SynkErrorCode::NoFiles => 20,
                 crate::api::types::SynkErrorCode::TooManyFiles => 21,
                 crate::api::types::SynkErrorCode::NoteTooLong => 22,
-                crate::api::types::SynkErrorCode::FileUnreadable => 23,
-                crate::api::types::SynkErrorCode::UnknownTransfer => 24,
-                crate::api::types::SynkErrorCode::NotAllowed => 25,
-                crate::api::types::SynkErrorCode::EngineNotRunning => 26,
-                crate::api::types::SynkErrorCode::NetworkUnavailable => 27,
-                crate::api::types::SynkErrorCode::Storage => 28,
-                crate::api::types::SynkErrorCode::InvalidArgument => 29,
-                crate::api::types::SynkErrorCode::ConfigMismatch => 30,
-                crate::api::types::SynkErrorCode::InsecureKeysDisabled => 31,
-                crate::api::types::SynkErrorCode::ShutDown => 32,
-                crate::api::types::SynkErrorCode::Internal => 33,
+                crate::api::types::SynkErrorCode::InvalidFileName => 23,
+                crate::api::types::SynkErrorCode::FileUnreadable => 24,
+                crate::api::types::SynkErrorCode::UnknownTransfer => 25,
+                crate::api::types::SynkErrorCode::NotAllowed => 26,
+                crate::api::types::SynkErrorCode::EngineNotRunning => 27,
+                crate::api::types::SynkErrorCode::NetworkUnavailable => 28,
+                crate::api::types::SynkErrorCode::Storage => 29,
+                crate::api::types::SynkErrorCode::InvalidArgument => 30,
+                crate::api::types::SynkErrorCode::ConfigMismatch => 31,
+                crate::api::types::SynkErrorCode::InsecureKeysDisabled => 32,
+                crate::api::types::SynkErrorCode::ShutDown => 33,
+                crate::api::types::SynkErrorCode::Internal => 34,
                 _ => {
                     unimplemented!("");
                 }
@@ -5357,6 +5393,9 @@ impl SseEncode for crate::api::types::TransferDetails {
         <i64>::sse_encode(self.verified_bytes, serializer);
         <i64>::sse_encode(self.verified_parts, serializer);
         <i64>::sse_encode(self.total_parts, serializer);
+        <Option<i64>>::sse_encode(self.preparing_ms, serializer);
+        <Option<i64>>::sse_encode(self.sending_ms, serializer);
+        <Option<i64>>::sse_encode(self.finishing_ms, serializer);
     }
 }
 

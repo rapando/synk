@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -9,7 +10,7 @@ import '../theme/typography.dart';
 import 'file_item.dart';
 import 'format.dart';
 import 'middle_ellipsis.dart';
-import 'progress_bar.dart';
+import 'file_tile.dart';
 import 'synk_icon.dart';
 import 'tappable.dart';
 
@@ -35,7 +36,7 @@ class FileBubble extends StatelessWidget {
 
   final FileItem item;
 
-  /// Media preview slot; rendered 96 px tall with rounded corners.
+  /// Media preview slot; shown in the file tile in place of the extension.
   final Widget? thumbnail;
 
   /// Opens transfer details.
@@ -92,11 +93,20 @@ class FileBubble extends StatelessWidget {
     final thumb = thumbnail;
     final note = item.note;
 
-    Widget? control;
+    final progress = state.showsProgress ? item.progress : null;
+    final paused = state is FilePaused;
+    // Pause or play sits in the middle of the ring.
+    Widget? centre;
+    String? controlLabel;
+    VoidCallback? controlTap;
     if ((state is FileSending || state is FileReceiving) && onPause != null) {
-      control = _control(SynkGlyph.pause, l10n.pause, onPause);
+      centre = const SynkIcon(SynkGlyph.pause, color: SynkColors.textHigh);
+      controlLabel = l10n.pause;
+      controlTap = onPause;
     } else if (state is FilePaused && onResume != null) {
-      control = _control(SynkGlyph.play, l10n.resume, onResume);
+      centre = const SynkIcon(SynkGlyph.play, color: SynkColors.textHigh);
+      controlLabel = l10n.resume;
+      controlTap = onResume;
     }
 
     Widget? action;
@@ -113,12 +123,9 @@ class FileBubble extends StatelessWidget {
       action = _action(l10n.downloadNow, onDownloadNow);
     }
 
-    // Fixed widths around the name and the status line: padding, the file
-    // icon, and the pause/resume control.
-    final chrome =
-        2 * SynkSpace.s12 +
-        (thumb == null ? SynkSizes.icon + SynkSpace.s10 : 0) +
-        (control != null ? SynkSpace.s10 + SynkSizes.tapTarget : 0);
+    // Fixed widths around the name and the status line: padding and the file
+    // tile (with its ring).
+    const chrome = 2 * SynkSpace.s12 + SynkSizes.ring + SynkSpace.s10;
     final size = '${sizeLabel(l10n, item)}${l10n.statusSeparator}';
     final stateText = stateLabel(l10n, item);
 
@@ -170,12 +177,27 @@ class FileBubble extends StatelessWidget {
               ],
             );
 
+      Widget tile = SynkFileTile(
+        name: item.name,
+        thumbnail: thumb,
+        progress: progress,
+        paused: paused,
+        centre: centre,
+      );
+      if (controlTap != null) {
+        tile = SynkTappable(
+          onTap: controlTap,
+          semanticLabel: controlLabel,
+          child: tile,
+        );
+      } else if (progress != null) {
+        tile = Semantics(value: ringPercent(context, progress), child: tile);
+      }
+
       final fileRow = Row(
         children: [
-          if (thumb == null) ...[
-            const SynkIcon(SynkGlyph.file),
-            const SizedBox(width: SynkSpace.s10),
-          ],
+          tile,
+          const SizedBox(width: SynkSpace.s10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,34 +218,34 @@ class FileBubble extends StatelessWidget {
               ],
             ),
           ),
-          if (control != null) ...[
-            const SizedBox(width: SynkSpace.s10),
-            control,
-          ],
         ],
       );
 
+      final stamp = _stamp(l10n, state, outgoing);
       final content = Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: _gapped([
-          if (thumb != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(SynkRadii.small),
-              child: SizedBox(height: SynkSizes.thumbnailHeight, child: thumb),
-            ),
           fileRow,
-          if (state.showsProgress)
-            SynkProgressBar(value: item.progress, paused: state is FilePaused),
           if (note != null && note.isNotEmpty) Text(note, style: SynkText.body),
           ?action,
+          ?stamp,
         ]),
       );
 
       Widget bubble = DecoratedBox(
         decoration: BoxDecoration(
-          color: outgoing ? SynkColors.surface2 : SynkColors.surface1,
-          borderRadius: BorderRadius.circular(SynkRadii.bubble),
+          color: outgoing ? SynkColors.bubbleOutgoing : SynkColors.surface2,
+          borderRadius: BorderRadiusDirectional.only(
+            topStart: const Radius.circular(SynkRadii.message),
+            topEnd: const Radius.circular(SynkRadii.message),
+            bottomStart: Radius.circular(
+              outgoing ? SynkRadii.message : SynkRadii.messageTail,
+            ),
+            bottomEnd: Radius.circular(
+              outgoing ? SynkRadii.messageTail : SynkRadii.message,
+            ),
+          ),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(
@@ -307,12 +329,32 @@ class FileBubble extends StatelessWidget {
     );
   }
 
-  static Widget _control(SynkGlyph glyph, String label, VoidCallback? onTap) =>
-      SynkTappable(
-        onTap: onTap,
-        semanticLabel: label,
-        child: SynkIcon(glyph, color: SynkColors.textMuted),
-      );
+  /// Time bottom-right, with the delivery ticks on outgoing files: one
+  /// check for Delivered, two for Saved.
+  Widget? _stamp(AppLocalizations l10n, FileState state, bool outgoing) {
+    final at = item.at;
+    final ticks = outgoing
+        ? switch (state) {
+            FileDelivered() => SynkGlyph.check,
+            FileSaved() => SynkGlyph.checkDouble,
+            _ => null,
+          }
+        : null;
+    if (at == null && ticks == null) return null;
+    return ExcludeSemantics(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (at != null)
+            Text(DateFormat.Hm().format(at), style: SynkText.micro),
+          if (ticks != null) ...[
+            const SizedBox(width: SynkSpace.s4),
+            SynkIcon(ticks, size: SynkSizes.tick, color: SynkColors.emerald),
+          ],
+        ],
+      ),
+    );
+  }
 
   static Widget _action(String label, VoidCallback? onTap) => SynkTappable(
     onTap: onTap,
@@ -322,7 +364,7 @@ class FileBubble extends StatelessWidget {
 
   static List<Widget> _gapped(List<Widget> children) => [
     for (var i = 0; i < children.length; i++) ...[
-      if (i > 0) const SizedBox(height: SynkSpace.s8),
+      if (i > 0) const SizedBox(height: SynkSpace.s6),
       children[i],
     ],
   ];

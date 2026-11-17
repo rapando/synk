@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../theme/glyphs.dart';
+import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'synk_icon.dart';
@@ -105,40 +106,71 @@ class _TabBar extends StatelessWidget {
   final SynkTab current;
   final ValueChanged<SynkTab> onSelected;
 
+  static SynkGlyph _glyph(SynkTab tab) => switch (tab) {
+    SynkTab.chats => SynkGlyph.chat,
+    SynkTab.transfers => SynkGlyph.swap,
+    SynkTab.you => SynkGlyph.user,
+  };
+
+  static String _label(AppLocalizations l10n, SynkTab tab) => switch (tab) {
+    SynkTab.chats => l10n.tabChats,
+    SynkTab.transfers => l10n.tabTransfers,
+    SynkTab.you => l10n.tabYou,
+  };
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Container(
+    if (!context.isIOS) {
+      // Android: Material 3 navigation bar with the pill indicator.
+      return NavigationBar(
+        selectedIndex: current.index,
+        onDestinationSelected: (i) => onSelected(SynkTab.values[i]),
+        destinations: [
+          for (final tab in SynkTab.values)
+            NavigationDestination(
+              icon: SynkIcon(
+                _glyph(tab),
+                size: SynkSizes.tabIcon,
+                color: SynkColors.textMuted,
+              ),
+              selectedIcon: SynkIcon(
+                _glyph(tab),
+                size: SynkSizes.tabIcon,
+                color: SynkColors.textHigh,
+                filled: true,
+              ),
+              label: _label(l10n, tab),
+            ),
+        ],
+      );
+    }
+    // iOS: 49 px bar on surface-1 with a top hairline; the selected tab's
+    // icon is filled.
+    return DecoratedBox(
       decoration: const BoxDecoration(
+        color: SynkColors.surface1,
         border: Border(
           top: BorderSide(color: SynkColors.line, width: SynkSizes.hairline),
         ),
       ),
-      // Mockup padding is 10/14; each item's 44 px hit area adds about 4 px
-      // above and below the icon and label, so the padding gives that back.
-      padding: const EdgeInsets.only(top: SynkSpace.s6, bottom: SynkSpace.s10),
       child: SafeArea(
         top: false,
-        child: Row(
-          children: [
-            for (final tab in SynkTab.values)
-              Expanded(
-                child: _TabItem(
-                  glyph: switch (tab) {
-                    SynkTab.chats => SynkGlyph.chat,
-                    SynkTab.transfers => SynkGlyph.swap,
-                    SynkTab.you => SynkGlyph.user,
-                  },
-                  label: switch (tab) {
-                    SynkTab.chats => l10n.tabChats,
-                    SynkTab.transfers => l10n.tabTransfers,
-                    SynkTab.you => l10n.tabYou,
-                  },
-                  selected: tab == current,
-                  onTap: () => onSelected(tab),
+        child: SizedBox(
+          height: SynkSizes.tabBar,
+          child: Row(
+            children: [
+              for (final tab in SynkTab.values)
+                Expanded(
+                  child: _TabItem(
+                    glyph: _glyph(tab),
+                    label: _label(l10n, tab),
+                    selected: tab == current,
+                    onTap: () => onSelected(tab),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -167,8 +199,13 @@ class _TabItem extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SynkIcon(glyph, color: color),
-          const SizedBox(height: SynkSpace.s3),
+          SynkIcon(
+            glyph,
+            color: color,
+            size: SynkSizes.tabIcon,
+            filled: selected,
+          ),
+          const SizedBox(height: SynkSpace.s2),
           Text(label, style: SynkText.micro.copyWith(color: color)),
         ],
       ),

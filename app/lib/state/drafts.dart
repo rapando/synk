@@ -16,6 +16,9 @@ class Draft {
 
   int get totalBytes => files.fold(0, (sum, f) => sum + f.size);
 
+  /// Some file has a name that cannot be sent: Send stays off.
+  bool get hasInvalidName => files.any((f) => f.problem != null);
+
   @override
   bool operator ==(Object other) =>
       other is Draft && listEquals(other.files, files) && other.note == note;
@@ -46,6 +49,16 @@ class DraftNotifier extends Notifier<Draft> {
   void removeAt(int index) {
     final files = [...state.files]..removeAt(index);
     state = Draft(files: files, note: files.isEmpty ? '' : state.note);
+  }
+
+  /// Sends the file at [index] under [stem] plus its own extension (null
+  /// restores the file's own name). Any text is kept so it can be corrected;
+  /// [Draft.hasInvalidName] says whether it can be sent.
+  void rename(int index, String? stem) {
+    if (index < 0 || index >= state.files.length) return;
+    final files = [...state.files];
+    files[index] = files[index].renamed(stem);
+    state = Draft(files: files, note: state.note);
   }
 
   void setNote(String note) => state = Draft(files: state.files, note: note);

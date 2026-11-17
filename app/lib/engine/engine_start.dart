@@ -7,6 +7,7 @@ import '../platform/save_location.dart';
 import '../platform/send_sources.dart';
 import '../platform/synk_platform.dart';
 import '../src/rust/frb_generated.dart';
+import '../state/platform_info.dart';
 import 'engine_backend.dart';
 import 'models.dart';
 import 'native_engine.dart';
@@ -50,9 +51,12 @@ EngineStartFailure? missingServerAddress(
 /// Save folder: Android, the app's own external `Download/Synk` (the
 /// verified files are then published to the public `Download/Synk`,
 /// `platform/saved_files.dart`); macOS, the real `~/Downloads/Synk` or the
-/// folder chosen on You. On macOS the stored bookmarks of files being sent
-/// are resolved first, so the engine can re-open them when it resumes those
-/// sends (PROTOCOL §11 R4).
+/// folder chosen on You; iOS, the hidden `Application Support/incoming`
+/// (`.synkpart` files stay out of the Files app), from which each Saved file
+/// is moved into Documents, shown in the Files app (`platform/saved_files.dart`,
+/// `ios/Runner/SynkFiles.swift`). On macOS and iOS the stored bookmarks of
+/// files being sent are resolved first, so the engine can re-open them when it
+/// resumes those sends (PROTOCOL §11 R4).
 ///
 /// Throws [EngineStartFailure] with a detail that is safe to show (an engine
 /// error's message, or the error's type; never keys or tokens).
@@ -74,6 +78,14 @@ Future<StartedEngine> startEngine({
     if (Platform.isMacOS) {
       await SendSources(platform: platform, macOS: true).restoreAccess();
       savePath = await resolveMacSaveDir(platform);
+    } else if (platformIsIOS) {
+      await SendSources(
+        platform: platform,
+        macOS: false,
+        iOS: true,
+      ).restoreAccess();
+      // `SynkFiles.incomingFolder` on the native side.
+      savePath = '${support.path}${sep}incoming';
     }
     if (savePath == null) {
       final downloads = await getDownloadsDirectory();

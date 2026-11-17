@@ -3,6 +3,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../engine/file_names.dart';
+import '../state/platform_info.dart';
 import 'synk_platform.dart';
 
 /// A file chosen to send: its path for the engine, name and size for the
@@ -13,21 +15,57 @@ class PickedFile {
     required this.path,
     required this.name,
     required this.size,
+    this.sendAsStem,
   });
 
   final String path;
   final String name;
   final int size;
 
+  /// The name the receiver sees, without the extension, when the person
+  /// renamed the file for this send (null: the file's own name). The file on
+  /// disk is never renamed. May be invalid while it is being typed
+  /// ([problem]).
+  final String? sendAsStem;
+
+  NameParts get _parts => splitFileName(name);
+
+  /// The file's extension with its dot (empty for none); fixed.
+  String get extension => _parts.extension;
+
+  /// The name without the extension as the receiver will see it.
+  String get stem => sendAsStem ?? _parts.stem;
+
+  /// The name the receiver sees.
+  String get sendName =>
+      sendAsStem == null ? name : '${sendAsStem!.trim()}$extension';
+
+  /// Why [sendName] cannot be sent, or null.
+  FileNameProblem? get problem =>
+      sendAsStem == null ? null : checkFileNameStem(sendAsStem!, extension);
+
+  /// The name to hand the engine, or null to keep the file's own.
+  String? get sendNameOrNull =>
+      sendAsStem == null || sendName == name ? null : sendName;
+
+  /// The same file to be sent as [stem] (null or the original stem: unchanged).
+  PickedFile renamed(String? stem) => PickedFile(
+    path: path,
+    name: name,
+    size: size,
+    sendAsStem: stem == _parts.stem ? null : stem,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is PickedFile &&
       other.path == path &&
       other.name == name &&
-      other.size == size;
+      other.size == size &&
+      other.sendAsStem == sendAsStem;
 
   @override
-  int get hashCode => Object.hash(path, name, size);
+  int get hashCode => Object.hash(path, name, size, sendAsStem);
 }
 
 /// Reads name and size of a picked or dropped file.
@@ -45,10 +83,18 @@ Future<PickedFile> pickedFileOf(XFile file) async =>
 ///   paths and re-opens them after a restart; a content URI cannot be
 ///   re-opened by path). The copy is deleted once the send no longer needs
 ///   it. See `pending.md` (task 17) for the space cost.
+/// - iOS: the document picker through `synk/platform` in open mode
+///   (`ios/Runner/SynkFiles.swift`), not `file_selector` (which picks a copy
+///   into the app's tmp folder: twice the space for a large video, and gone
+///   after a restart). The file is read where it is, through a
+///   security-scoped URL whose access lasts for this run; `SendSources`
+///   keeps a bookmark of every sent file, resolved before the engine starts,
+///   so a send resumes after a kill.
 typedef FilePicker = Future<List<PickedFile>> Function();
 
 final filePickerProvider = Provider<FilePicker>((ref) {
-  if (defaultTargetPlatform == TargetPlatform.android) {
+  if (defaultTargetPlatform == TargetPlatform.android ||
+      ref.watch(isIOSProvider)) {
     final platform = ref.watch(synkPlatformProvider);
     return platform.pickFiles;
   }

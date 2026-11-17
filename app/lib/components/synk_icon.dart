@@ -13,6 +13,7 @@ class SynkIcon extends StatelessWidget {
     this.color,
     this.size = SynkSizes.icon,
     this.semanticLabel,
+    this.filled = false,
   });
 
   final SynkGlyph glyph;
@@ -21,6 +22,9 @@ class SynkIcon extends StatelessWidget {
   final Color? color;
   final double size;
   final String? semanticLabel;
+
+  /// The filled form (selected tab): the outline is filled and bolder.
+  final bool filled;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +35,7 @@ class SynkIcon extends StatelessWidget {
         color ??
             DefaultTextStyle.of(context).style.color ??
             SynkColors.textHigh,
+        filled,
       ),
     );
     final label = semanticLabel;
@@ -40,21 +45,33 @@ class SynkIcon extends StatelessWidget {
 }
 
 class _GlyphPainter extends CustomPainter {
-  const _GlyphPainter(this.glyph, this.color);
+  const _GlyphPainter(this.glyph, this.color, this.filled);
 
   final SynkGlyph glyph;
   final Color color;
+  final bool filled;
 
   @override
   void paint(Canvas canvas, Size size) {
     final scale = size.shortestSide / SynkSizes.iconGrid;
     canvas.scale(scale);
+    if (filled) {
+      canvas.drawPath(
+        glyph.path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill
+          ..isAntiAlias = true,
+      );
+    }
     canvas.drawPath(
       glyph.path,
       Paint()
         ..color = color
         ..style = PaintingStyle.stroke
-        ..strokeWidth = SynkSizes.iconStroke
+        ..strokeWidth = filled
+            ? SynkSizes.iconStrokeFilled
+            : SynkSizes.iconStroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..isAntiAlias = true,
@@ -63,5 +80,5 @@ class _GlyphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GlyphPainter old) =>
-      old.glyph != glyph || old.color != color;
+      old.glyph != glyph || old.color != color || old.filled != filled;
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../screens/navigation.dart';
 import 'file_picker.dart';
+import 'ios_app.dart';
 import 'synk_platform.dart';
 
 /// True for the two invite link forms (SPEC §5): `synk://i/<token>` and
@@ -62,17 +63,27 @@ void routeEntry(ProviderReader read, PlatformEntry entry) {
 }
 
 /// Listens for links and shares from the OS for the app's lifetime (watched
-/// by the root from the first frame, before the engine is up).
+/// by the root from the first frame, before the engine is up). On iOS the
+/// `synk://` links come through [iosAppProvider] and take the same route.
 final platformEntriesProvider = Provider<void>((ref) {
   final platform = ref.watch(synkPlatformProvider);
+  final ios = ref.watch(iosAppProvider);
   void route(PlatformEntry e) => routeEntry(ref.read, e);
-  final sub = platform.entries.listen(route);
-  ref.onDispose(sub.cancel);
-  unawaited(
-    platform.takeEntries().then((list) {
-      for (final e in list) {
-        route(e);
-      }
-    }),
-  );
+  void follow(
+    Stream<PlatformEntry> entries,
+    Future<List<PlatformEntry>> Function() take,
+  ) {
+    final sub = entries.listen(route);
+    ref.onDispose(sub.cancel);
+    unawaited(
+      take().then((list) {
+        for (final e in list) {
+          route(e);
+        }
+      }),
+    );
+  }
+
+  follow(platform.entries, platform.takeEntries);
+  if (ios != null) follow(ios.entries, ios.takeEntries);
 });

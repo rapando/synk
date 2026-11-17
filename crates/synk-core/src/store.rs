@@ -116,6 +116,10 @@ pub struct SourceRef {
     /// Android persisted content URI (task 17).
     #[serde(default)]
     pub content_uri: Option<String>,
+    /// The name the sender chose for the receiver to see; `None` is the file's own
+    /// name. The file on disk is never renamed.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// One source file as it was when it was hashed for the offer.
