@@ -8,10 +8,13 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use synk_proto::api::AccountStatus;
 use synk_proto::identity::DeviceKey;
+use synk_proto::ids::DeviceFingerprint;
 
 use crate::crypto;
 use crate::db::admin::{AccountRow, Counts};
+use crate::db::recovery::{Party, RequestRow};
 use crate::db::transfer_reports::ReportRow;
+use synk_proto::api::RecoveryStatus;
 
 /// An HTML response.
 pub(super) fn html(status: StatusCode, body: String) -> Response {
@@ -123,6 +126,8 @@ pub(super) enum Tab {
     Disabled,
     /// Rejected accounts.
     Rejected,
+    /// Username-recovery requests.
+    Recoveries,
 }
 
 impl Tab {
@@ -132,6 +137,7 @@ impl Tab {
             Some("approved") => Self::Approved,
             Some("disabled") => Self::Disabled,
             Some("rejected") => Self::Rejected,
+            Some("recoveries") => Self::Recoveries,
             _ => Self::Waiting,
         }
     }
@@ -143,16 +149,18 @@ impl Tab {
             Self::Approved => "approved",
             Self::Disabled => "disabled",
             Self::Rejected => "rejected",
+            Self::Recoveries => "recoveries",
         }
     }
 
-    /// The account status listed under this tab.
+    /// The account status listed under this tab (the Recoveries tab lists no accounts;
+    /// the value is not used for it).
     pub(super) fn status(self) -> AccountStatus {
         match self {
             Self::Waiting => AccountStatus::Pending,
             Self::Approved => AccountStatus::Approved,
             Self::Disabled => AccountStatus::Disabled,
-            Self::Rejected => AccountStatus::Rejected,
+            Self::Rejected | Self::Recoveries => AccountStatus::Rejected,
         }
     }
 
@@ -162,6 +170,7 @@ impl Tab {
             Self::Approved => "Approved",
             Self::Disabled => "Disabled",
             Self::Rejected => "Rejected",
+            Self::Recoveries => "Recoveries",
         }
     }
 
@@ -171,6 +180,7 @@ impl Tab {
             Self::Approved => "No approved accounts yet.",
             Self::Disabled => "No disabled accounts.",
             Self::Rejected => "No rejected accounts.",
+            Self::Recoveries => "No recovery requests are open.",
         }
     }
 }
@@ -192,13 +202,25 @@ fn header_end(csrf: &str, domain: Option<&str>, nav: (&str, &str)) -> String {
     format!("<div class=\"hend\">{end}</div>\n")
 }
 
-/// The dashboard: `rows` are the accounts of `tab`; `domain` is the public domain, if
-/// configured; `now` is Unix seconds (for "2 h ago").
+/// What the Recoveries tab shows.
+pub(super) struct Recoveries<'a> {
+    /// Open requests (also the tab's count).
+    pub open: &'a [RequestRow],
+    /// The last decided requests.
+    pub history: &'a [RequestRow],
+}
+
+/// The dashboard: `rows` are the accounts of `tab` (empty for the Recoveries tab, which
+/// shows `recoveries` instead); `open_recoveries` is the Recoveries tab's count; `domain`
+/// is the public domain, if configured; `now` is Unix seconds (for "2 h ago").
+#[allow(clippy::too_many_arguments)]
 pub(super) fn dashboard(
     csrf: &str,
     counts: &Counts,
     tab: Tab,
     rows: &[AccountRow],
+    open_recoveries: i64,
+    recoveries: Option<&Recoveries<'_>>,
     domain: Option<&str>,
     now: i64,
 ) -> String {
@@ -237,6 +259,7 @@ pub(super) fn dashboard(
         (Tab::Approved, counts.approved),
         (Tab::Disabled, counts.disabled),
         (Tab::Rejected, counts.rejected),
+        (Tab::Recoveries, open_recoveries),
     ] {
         let current = if t == tab {
             " aria-current=\"page\""
@@ -252,7 +275,9 @@ pub(super) fn dashboard(
     }
     b.push_str("</nav>\n");
 
-    if rows.is_empty() {
+    if tab == Tab::Recoveries {
+        recoveries_section(&mut b, &csrf, recoveries, now);
+    } else if rows.is_empty() {
         let _ = writeln!(b, "<p class=\"empty\">{}</p>", tab.empty());
     } else {
         b.push_str(
@@ -268,7 +293,7 @@ pub(super) fn dashboard(
                 ),
                 Tab::Approved => button(a.id, "disable", "Disable", "danger", &csrf),
                 Tab::Disabled => button(a.id, "enable", "Enable", "link", &csrf),
-                Tab::Rejected => String::new(),
+                Tab::Rejected | Tab::Recoveries => String::new(),
             };
             let actions = format!(
                 "{actions}<a class=\"danger\" href=\"/admin/accounts/{}/confirm-delete\">Delete</a>",
@@ -289,6 +314,220 @@ pub(super) fn dashboard(
         b.push_str("</tbody>\n</table>\n");
     }
     b.push_str("</main>\n");
+    shell(&b)
+}
+
+/// The comparison of a recovery request's device with the username's current owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// Both fingerprints are on record and equal.
+    Same,
+    /// Both are on record and differ.
+    Different,
+    /// The owner (or the request) has no fingerprint on record.
+    NoRecord,
+    /// The username has no active owner any more.
+    NoOwner,
+}
+
+/// Compares the requesting device with the current owner.
+pub(super) fn verdict(r: &RequestRow) -> Verdict {
+    let Some(owner) = &r.owner else {
+        return Verdict::NoOwner;
+    };
+    match (&owner.party.fingerprint, &r.requester.fingerprint) {
+        (Some(a), Some(b)) if a == b => Verdict::Same,
+        (Some(_), Some(_)) => Verdict::Different,
+        _ => Verdict::NoRecord,
+    }
+}
+
+/// The first 8 hex characters of a device fingerprint.
+fn short_fp(f: &DeviceFingerprint) -> String {
+    data_encoding::HEXLOWER.encode(&f.as_bytes()[..4])
+}
+
+fn dd(value: &Option<String>) -> String {
+    match value.as_deref().filter(|v| !v.is_empty()) {
+        Some(v) => format!("<dd>{}</dd>", esc(v)),
+        None => "<dd class=\"none\">unknown</dd>".to_owned(),
+    }
+}
+
+/// One device's fields. `extra` is already-escaped `<dt>/<dd>` rows.
+fn device_block(title: &str, p: &Party, extra: &str) -> String {
+    let fp = match &p.fingerprint {
+        Some(f) => format!("<dd class=\"mono\">{}</dd>", short_fp(f)),
+        None => "<dd class=\"none\">none on record</dd>".to_owned(),
+    };
+    format!(
+        "<section class=\"dev\"><h3>{}</h3><dl>\
+         <dt>Platform</dt>{}<dt>Model</dt>{}<dt>OS</dt>{}<dt>Name</dt>{}\
+         <dt>Fingerprint</dt>{fp}{extra}</dl></section>",
+        esc(title),
+        dd(&p.platform),
+        dd(&p.model),
+        dd(&p.os),
+        dd(&p.name),
+    )
+}
+
+fn owner_block(r: &RequestRow) -> String {
+    match &r.owner {
+        Some(o) => device_block(
+            "Current owner",
+            &o.party,
+            &format!(
+                "<dt>Registered</dt><dd><time title=\"{}\">{}</time></dd>\
+                 <dt>Last login</dt><dd><time title=\"{}\">{}</time></dd>",
+                date(o.registered_at),
+                date(o.registered_at),
+                date(o.last_login_at),
+                date(o.last_login_at),
+            ),
+        ),
+        None => "<section class=\"dev\"><h3>Current owner</h3>\
+                 <p class=\"muted\">Nobody owns this username now.</p></section>"
+            .to_owned(),
+    }
+}
+
+/// The verdict line of a request (`name` is the unescaped username).
+fn verdict_html(v: Verdict, name: &str) -> String {
+    let name = esc(name);
+    match v {
+        Verdict::Same => "<p class=\"verdict same\">Same device: the fingerprint matches the \
+                          one stored when the username registered.</p>"
+            .to_owned(),
+        Verdict::Different => format!(
+            "<p class=\"verdict different\" role=\"alert\">Different device \u{2014} the \
+             fingerprint does not match the one stored when @{name} registered. Approve only \
+             if you know this is the same person.</p>"
+        ),
+        Verdict::NoRecord => format!(
+            "<p class=\"verdict unknown\" role=\"alert\">No fingerprint on record, cannot \
+             compare. @{name} registered before fingerprints were stored, or with an older \
+             app. Approve only if you know this is the same person.</p>"
+        ),
+        Verdict::NoOwner => "<p class=\"verdict unknown\" role=\"alert\">This username has no \
+                             owner any more (the account was deleted or released). It cannot be \
+                             recovered; reject this request or let it expire.</p>"
+            .to_owned(),
+    }
+}
+
+fn recovery_id_hex(id: &synk_proto::ids::RecoveryId) -> String {
+    data_encoding::HEXLOWER.encode(id.as_bytes())
+}
+
+/// The Recoveries tab: open requests with both devices side by side, then the history.
+fn recoveries_section(b: &mut String, csrf: &str, rec: Option<&Recoveries<'_>>, now: i64) {
+    let Some(rec) = rec else { return };
+    if rec.open.is_empty() {
+        b.push_str("<p class=\"empty\">No recovery requests are open.</p>\n");
+    }
+    for r in rec.open {
+        let id = recovery_id_hex(&r.id);
+        let v = verdict(r);
+        let approve = if v == Verdict::NoOwner {
+            String::new()
+        } else {
+            format!("<a class=\"btn\" href=\"/admin/recoveries/{id}/confirm-approve\">Approve</a>")
+        };
+        let _ = write!(
+            b,
+            "<article class=\"rec\">\n<h2>@{name}</h2>\n\
+             <p class=\"when\">Requested <time title=\"{abs}\">{rel}</time> ({abs})</p>\n\
+             <div class=\"pair\">{owner}{asker}</div>\n{verdict}\n\
+             <div class=\"actions\">{approve}\
+             <form method=\"post\" action=\"/admin/recoveries/{id}/reject\">\
+             <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+             <button type=\"submit\" class=\"danger\">Reject</button></form></div>\n</article>\n",
+            name = esc(r.username.as_str()),
+            abs = date(r.created_at),
+            rel = ago(now, r.created_at),
+            owner = owner_block(r),
+            asker = device_block("Requesting device", &r.requester, ""),
+            verdict = verdict_html(v, r.username.as_str()),
+        );
+    }
+    b.push_str("<h2 class=\"sub\">History</h2>\n");
+    if rec.history.is_empty() {
+        b.push_str("<p class=\"empty\">No decided requests yet.</p>\n");
+        return;
+    }
+    b.push_str(
+        "<table class=\"cards\">\n<thead><tr><th>Username</th><th>Decision</th><th>When</th>\
+         <th>Requesting device</th><th class=\"key\">Fingerprint</th></tr></thead>\n<tbody>\n",
+    );
+    for r in rec.history {
+        let outcome = if r.status == RecoveryStatus::Approved {
+            "Approved"
+        } else {
+            "Rejected"
+        };
+        let when = r.decided_at.unwrap_or(r.created_at);
+        let device = [&r.requester.name, &r.requester.model]
+            .into_iter()
+            .filter_map(|v| v.as_deref().filter(|v| !v.is_empty()))
+            .map(esc)
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ");
+        let fp = r.requester.fingerprint.as_ref().map(short_fp);
+        let _ = writeln!(
+            b,
+            "<tr><td class=\"user\">@{}</td><td>{outcome}</td>\
+             <td class=\"when\"><time title=\"{}\">{}</time></td><td>{}</td>\
+             <td class=\"key\">{}</td></tr>",
+            esc(r.username.as_str()),
+            date(when),
+            ago(now, when),
+            if device.is_empty() {
+                "unknown".to_owned()
+            } else {
+                device
+            },
+            fp.unwrap_or_default(),
+        );
+    }
+    b.push_str("</tbody>\n</table>\n");
+}
+
+/// The second step of approving a recovery: repeats both devices and the verdict.
+pub(super) fn confirm_approve(csrf: &str, r: &RequestRow, domain: Option<&str>) -> String {
+    let csrf = esc(csrf);
+    let mut b = header(Some(&header_end(
+        &csrf,
+        domain,
+        ("/admin?tab=recoveries", "Recoveries"),
+    )));
+    let id = recovery_id_hex(&r.id);
+    let v = verdict(r);
+    let name = esc(r.username.as_str());
+    let _ = write!(
+        b,
+        "<main>\n<h1>Give @{name} to the requesting device?</h1>\n\
+         <p class=\"muted\">The username stays the same, but it will belong to the device that \
+         asked. The current owner can no longer log in: its sessions and push token are \
+         deleted, and so are held files waiting for it (they were sealed for its old key). \
+         Contacts keep @{name} in their lists but see a key change: they must remove and add \
+         @{name} again before sending files.</p>\n\
+         <div class=\"pair\">{}{}</div>\n{}\n",
+        owner_block(r),
+        device_block("Requesting device", &r.requester, ""),
+        verdict_html(v, r.username.as_str()),
+    );
+    if v == Verdict::NoOwner {
+        b.push_str("<p><a href=\"/admin?tab=recoveries\">Back</a></p>\n</main>\n");
+        return shell(&b);
+    }
+    let _ = write!(
+        b,
+        "<form class=\"confirm\" method=\"post\" action=\"/admin/recoveries/{id}/approve\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <button type=\"submit\" class=\"primary\">Approve @{name}</button> \
+         <a href=\"/admin?tab=recoveries\">Cancel</a></form>\n</main>\n"
+    );
     shell(&b)
 }
 
@@ -678,7 +917,16 @@ mod tests {
             active_holds: 1,
             held_bytes: 41_000_000,
         };
-        dashboard("tok", &counts, tab, rows, Some("files.example"), 8_200)
+        dashboard(
+            "tok",
+            &counts,
+            tab,
+            rows,
+            3,
+            None,
+            Some("files.example"),
+            8_200,
+        )
     }
 
     #[test]
@@ -733,7 +981,7 @@ mod tests {
             rejected: 3,
             ..Counts::default()
         };
-        let p = dashboard("t", &counts, Tab::Waiting, &[], None, 0);
+        let p = dashboard("t", &counts, Tab::Waiting, &[], 0, None, None, 0);
         assert!(p.contains("0 disabled · 3 rejected · 0 holds"));
         assert!(!p.contains("class=\"domain\""));
     }
@@ -746,6 +994,8 @@ mod tests {
             &counts,
             Tab::Waiting,
             &[row(1, "bob")],
+            0,
+            None,
             Some("<i>x</i>"),
             0,
         );

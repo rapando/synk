@@ -21,8 +21,8 @@ use synk_core::link::{
     LinkEvents, ServerLink, TlsRoots, parse_invite,
 };
 use synk_core::{
-    Engine, EventReceiver, FileSecretStore, FileStore, KeyStore, SecretStore, SoftwareDeviceSigner,
-    StoredTransfer, TransferEvent,
+    DeviceDescriptor, Engine, EventReceiver, FileSecretStore, FileStore, KeyStore, RecoveryOutcome,
+    SecretStore, SoftwareDeviceSigner, StoredTransfer, TransferEvent,
 };
 use synk_proto::FromBase64;
 use synk_proto::api::{CreateHoldRequest, HoldStatus};
@@ -35,7 +35,15 @@ use crate::transfer_cmds::Printer;
 
 /// Usage lines for `main`'s help text.
 pub const USAGE: &str = "server mode (every command takes --server URL --state-dir DIR):
-  synk-cli register USERNAME
+  synk-cli register USERNAME [--device-id ID] [--device-name NAME]
+      (--device-id: the platform-stable id behind the device fingerprint; without it
+      no device record is sent. The app supplies the real one)
+  synk-cli recover USERNAME [--wait] [--device-id ID] [--device-name NAME]
+      (username recovery: asks the administrator to give the taken USERNAME to this
+      state directory's new device key; prints the request id. --wait polls every 2 s
+      until it is decided; an approval logs in)
+  synk-cli recover-status                (polls the open request once)
+  synk-cli recover-cancel                (withdraws the open request)
   synk-cli login
   synk-cli whoami
   synk-cli rotate                       (new transport + hold key, generation + 1)
@@ -79,8 +87,8 @@ pub fn handles(args: &[String]) -> bool {
     let has_server = args.iter().any(|a| a == "--server");
     match cmd {
         Some(
-            "register" | "login" | "whoami" | "rotate" | "contacts" | "invite" | "hold"
-            | "presence" | "events",
+            "register" | "recover" | "recover-status" | "recover-cancel" | "login" | "whoami"
+            | "rotate" | "contacts" | "invite" | "hold" | "presence" | "events",
         ) => true,
         // Without --server, send and recv are the card mode (transfer_cmds).
         Some("send" | "recv") => has_server,
@@ -174,12 +182,44 @@ pub async fn run(args: &[String]) -> Result<()> {
     let (link, events) = common.open()?;
     let result = match cmd.as_str() {
         "register" => {
+            let device = take_descriptor(&mut rest)?;
             let [name] = rest.as_slice() else {
                 bail!("usage:\n{USAGE}");
             };
-            let name = link.register(name).await?;
+            let name = link.register(name, &device).await?;
             println!("registered @{name}");
             print_me(&link);
+            Ok(())
+        }
+        "recover" => {
+            let device = take_descriptor(&mut rest)?;
+            let wait = take_switch(&mut rest, "--wait");
+            let [name] = rest.as_slice() else {
+                bail!("usage:\n{USAGE}");
+            };
+            let pending = link.recover_start(name, &device).await?;
+            println!(
+                "recovery requested for @{} (request id {}, expires at {} Unix seconds)",
+                pending.username,
+                pending.recovery_id.to_base64(),
+                pending.expires_at
+            );
+            if wait {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    if report_recovery(&link, link.recover_status().await?) {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+        "recover-status" if rest.is_empty() => {
+            report_recovery(&link, link.recover_status().await?);
+            Ok(())
+        }
+        "recover-cancel" if rest.is_empty() => {
+            report_recovery(&link, link.recover_cancel().await?);
             Ok(())
         }
         "login" if rest.is_empty() => {
@@ -197,6 +237,13 @@ pub async fn run(args: &[String]) -> Result<()> {
             match link.keys().username() {
                 Some(name) => println!("@{name}"),
                 None => println!("not registered"),
+            }
+            if let Some(r) = link.pending_recovery() {
+                println!(
+                    "recovery request for @{} is waiting (request id {})",
+                    r.username,
+                    r.recovery_id.to_base64()
+                );
             }
             print_me(&link);
             Ok(())
@@ -217,6 +264,42 @@ pub async fn run(args: &[String]) -> Result<()> {
     };
     link.shutdown().await;
     result
+}
+
+/// The device descriptor of this CLI: `--device-id` (the stable id; empty without it,
+/// so a registration sends no device record and a recovery a random fingerprint),
+/// `--device-name`; platform `other`, model `synk-cli`, OS the host's.
+fn take_descriptor(rest: &mut Vec<String>) -> Result<DeviceDescriptor> {
+    Ok(DeviceDescriptor {
+        platform: "other".into(),
+        stable_id: take(rest, "--device-id")?.unwrap_or_default(),
+        model: "synk-cli".into(),
+        os: std::env::consts::OS.into(),
+        name: take(rest, "--device-name")?.unwrap_or_else(|| "synk-cli".into()),
+    })
+}
+
+/// Prints where a recovery request stands; true when it is decided.
+fn report_recovery(link: &ServerLink, outcome: RecoveryOutcome) -> bool {
+    match outcome {
+        RecoveryOutcome::Pending => {
+            println!("recovery pending: waiting for the administrator");
+            false
+        }
+        RecoveryOutcome::Approved(name) => {
+            println!("recovery approved: @{name} is now this device's");
+            print_me(link);
+            true
+        }
+        RecoveryOutcome::Rejected => {
+            println!("recovery rejected by the administrator");
+            true
+        }
+        RecoveryOutcome::Closed => {
+            println!("recovery closed (withdrawn, replaced, or expired)");
+            true
+        }
+    }
 }
 
 fn print_me(link: &ServerLink) {
@@ -475,6 +558,7 @@ fn print_link_event(ev: &LinkEvent) {
         LinkEvent::Relay(r) => println!("[link] relay {r:?}"),
         LinkEvent::ContactsChanged => println!("[link] contacts changed"),
         LinkEvent::AccountStatus(s) => println!("[link] account {}", s.as_str()),
+        LinkEvent::RecoveryChanged => println!("[link] recovery request changed"),
         LinkEvent::ContactOnline { username, .. } => println!("[link] @{username} online"),
         LinkEvent::ContactOffline { username, .. } => println!("[link] @{username} offline"),
         LinkEvent::KeyChanged { username, .. } => {

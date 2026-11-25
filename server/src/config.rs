@@ -61,6 +61,13 @@ pub struct RateLimits {
     /// `POST /v1/transfers/report` per device. PLACEHOLDER value (open product
     /// question): enough for a burst of small files, small enough to bound the table.
     pub transfer_report_device: Limit,
+    /// `POST /v1/recover/challenge` per IP. PLACEHOLDER value (open product question).
+    pub recover_challenge_ip: Limit,
+    /// `POST /v1/recover` per IP. PLACEHOLDER value (open product question).
+    pub recover_ip: Limit,
+    /// `POST /v1/recover/status` and `/cancel` per IP. PLACEHOLDER value (open product
+    /// question): a device polls while it waits for the administrator.
+    pub recover_status_ip: Limit,
 }
 
 impl Default for RateLimits {
@@ -89,6 +96,9 @@ impl Default for RateLimits {
             me_device: Limit::per_minute(60),
             admin_login_ip: Limit::per_minute(5),
             transfer_report_device: Limit::per_minute(120),
+            recover_challenge_ip: Limit::per_minute(5),
+            recover_ip: Limit::per_hour(10),
+            recover_status_ip: Limit::per_minute(30),
         }
     }
 }
@@ -286,6 +296,12 @@ pub struct Config {
     /// (`SYNK_TRANSFER_REPORT_RETENTION_DAYS`, default 30; PLACEHOLDER, open product
     /// question).
     pub transfer_report_retention_days: i64,
+    /// An unanswered username-recovery request is dropped after this many days
+    /// (`SYNK_RECOVERY_TTL_DAYS`, default 14; PLACEHOLDER, open product question).
+    pub recovery_ttl_days: i64,
+    /// Open recovery requests allowed per username (`SYNK_RECOVERY_MAX_OPEN_PER_USERNAME`,
+    /// default 5; PLACEHOLDER, open product question).
+    pub recovery_max_open_per_username: i64,
     /// Invite lifetime (SPEC §5: 7 days).
     pub invite_ttl_secs: i64,
     /// Public domain for `https://<domain>/i/<token>` invite links (`SYNK_PUBLIC_DOMAIN`);
@@ -332,6 +348,8 @@ impl Config {
             session_ttl_secs: 12 * 3600,
             release_after_days: 90,
             transfer_report_retention_days: 30,
+            recovery_ttl_days: 14,
+            recovery_max_open_per_username: 5,
             invite_ttl_secs: 7 * 86_400,
             public_domain: None,
             job_interval_secs: 3600,
@@ -377,6 +395,12 @@ impl Config {
         set!(
             c.transfer_report_retention_days,
             "SYNK_TRANSFER_REPORT_RETENTION_DAYS",
+            positive
+        );
+        set!(c.recovery_ttl_days, "SYNK_RECOVERY_TTL_DAYS", positive);
+        set!(
+            c.recovery_max_open_per_username,
+            "SYNK_RECOVERY_MAX_OPEN_PER_USERNAME",
             positive
         );
         set!(c.invite_ttl_secs, "SYNK_INVITE_TTL_SECS", positive);
@@ -475,6 +499,17 @@ impl Config {
         set!(
             rl.transfer_report_device,
             "SYNK_RATE_TRANSFER_REPORT_PER_DEVICE",
+            limit
+        );
+        set!(
+            rl.recover_challenge_ip,
+            "SYNK_RATE_RECOVER_CHALLENGE_PER_IP",
+            limit
+        );
+        set!(rl.recover_ip, "SYNK_RATE_RECOVER_PER_IP", limit);
+        set!(
+            rl.recover_status_ip,
+            "SYNK_RATE_RECOVER_STATUS_PER_IP",
             limit
         );
         set!(c.require_approval, "SYNK_REQUIRE_APPROVAL", parse_bool);
@@ -786,6 +821,29 @@ mod tests {
         let debug = format!("{admin:?}");
         assert!(!debug.contains("correct horse") && !debug.contains("$argon2"));
         assert!(Config::from_lookup(lookup(&[db, ("SYNK_REQUIRE_APPROVAL", "maybe")])).is_err());
+    }
+
+    #[test]
+    fn recovery_settings() {
+        let db = ("SYNK_DATABASE_URL", "postgres://x");
+        let c = Config::from_lookup(lookup(&[db])).expect("config");
+        assert_eq!(
+            (c.recovery_ttl_days, c.recovery_max_open_per_username),
+            (14, 5)
+        );
+        let c = Config::from_lookup(lookup(&[
+            db,
+            ("SYNK_RECOVERY_TTL_DAYS", "3"),
+            ("SYNK_RECOVERY_MAX_OPEN_PER_USERNAME", "2"),
+            ("SYNK_RATE_RECOVER_PER_IP", "1/min"),
+        ]))
+        .expect("config");
+        assert_eq!(
+            (c.recovery_ttl_days, c.recovery_max_open_per_username),
+            (3, 2)
+        );
+        assert_eq!(c.rate_limits.recover_ip, Limit::per_minute(1));
+        assert!(Config::from_lookup(lookup(&[db, ("SYNK_RECOVERY_TTL_DAYS", "0")])).is_err());
     }
 
     #[test]

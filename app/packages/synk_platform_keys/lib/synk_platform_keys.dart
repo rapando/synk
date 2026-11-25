@@ -12,7 +12,14 @@
 /// | `sign` | `messages: List<Uint8List>`, `title`, `reason` | `signed` (+`signatures`, DER) / `cancelled` / `invalidated` / `unavailable` / `failed` |
 /// | `wrap`, `unwrap` | `data: Uint8List` | `ok` (+`bytes`) / `unavailable` / `invalidated` / `failed` |
 /// | `unlock` | `title`, `reason` | `unlocked` / `cancelled` / `unavailable` / `failed` |
-/// | `deviceInfo` | — | `ok` (+`name`: device name, `biometrics`: bool, a biometric is enrolled) |
+/// | `deviceInfo` | — | `ok` (+`name`: device name, `biometrics`: bool, a biometric is enrolled; iOS also `biometryType`, `biometricKind`; identity: `platform` `android`/`ios`/`macos`, `stableId`, `model`, `osVersion` e.g. `Android 15`) |
+///
+/// `stableId` is a raw platform-stable device id for the server's device
+/// fingerprint (hashed in Rust; never log or send it raw). Android: `ANDROID_ID`
+/// (survives clearing data and reinstall; changes on factory reset or a new
+/// signing key). macOS: `IOPlatformUUID`. iOS: a random 32-byte id in its own
+/// Keychain item (survives delete and reinstall; not restored to another
+/// device). Empty means unknown.
 ///
 /// `unavailable` is meant for one case: the device cannot authenticate the
 /// user (no screen lock or login password); the app shows it as "set a screen

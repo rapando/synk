@@ -18,6 +18,8 @@ pub enum Purpose {
     Login,
     /// `POST /v1/certs`.
     Rotate,
+    /// `POST /v1/recover`.
+    Recover,
 }
 
 impl Purpose {
@@ -26,6 +28,7 @@ impl Purpose {
             Self::Register => "register",
             Self::Login => "login",
             Self::Rotate => "rotate",
+            Self::Recover => "recover",
         }
     }
 }
@@ -47,6 +50,19 @@ impl Subject {
         let len = [u8::try_from(name.len()).unwrap_or(u8::MAX)];
         Self(crypto::sha256(&[
             b"register\0",
+            device_key.as_bytes(),
+            &len,
+            name,
+        ]))
+    }
+
+    /// Recovery: the username and the new device key that will own it (its own prefix,
+    /// so a registration challenge never fits a recovery).
+    pub fn recover(username: &Username, device_key: &DeviceKey) -> Self {
+        let name = username.as_str().as_bytes();
+        let len = [u8::try_from(name.len()).unwrap_or(u8::MAX)];
+        Self(crypto::sha256(&[
+            b"recover\0",
             device_key.as_bytes(),
             &len,
             name,

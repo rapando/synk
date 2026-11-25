@@ -42,6 +42,25 @@ fixed_bytes!(
     SessionToken, 32, debug = redacted
 );
 
+fixed_bytes!(
+    /// A username-recovery request, for the status call and the dashboard. Not a secret.
+    /// Chosen by the server.
+    RecoveryId, 16, debug = short
+);
+
+fixed_bytes!(
+    /// Claim secret of a recovery request: the requesting device polls or cancels with
+    /// it. 256 random bits; the server stores only a hash. Never logged.
+    RecoveryToken, 32, debug = redacted
+);
+
+fixed_bytes!(
+    /// SHA-256 over a domain tag, the platform, and a platform-stable hardware or install
+    /// id (see [`crate::api::DeviceInfo`]). The raw id never leaves the device. Not a
+    /// secret, but it identifies hardware, so it is logged only at debug level.
+    DeviceFingerprint, 32, debug = short
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

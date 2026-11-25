@@ -288,6 +288,23 @@ pub async fn cert_rotated(state: &AppState, device: i64, cert: &DeviceCert) {
     }
 }
 
+/// The administrator approved a username recovery: the device row now has the new
+/// keys. Its connected contacts get `ContactCertRotated` with the new certificate (a
+/// different device key, so their client blocks with the key-change warning), the old
+/// key's published address and relay connections are dropped, and its event streams are
+/// closed (its sessions were deleted). Senders of holds that were deleted get
+/// `HoldExpired`.
+pub async fn recovery_approved(state: &AppState, done: &crate::db::recovery::Approved) {
+    cert_rotated(state, done.device_id, &done.cert).await;
+    state.presence.store().forget(done.device_id);
+    state
+        .events
+        .close_device(done.device_id, CloseReason::SessionEnded);
+    for (sender, hold) in &done.open_holds {
+        state.events.hold_expired(*sender, *hold);
+    }
+}
+
 /// The administrator changed `device`'s account status to `status` (PROTOCOL §8.2
 /// "Account approval"): its event connections get `AccountStatus`. A device that is no
 /// longer approved loses its relay connections (its contacts see it go offline) and

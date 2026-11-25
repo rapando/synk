@@ -1,6 +1,7 @@
 import CryptoKit
 import FlutterMacOS
 import Foundation
+import IOKit
 import LocalAuthentication
 import Security
 import os
@@ -86,10 +87,41 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
         "status": "ok",
         "name": Host.current().localizedName ?? "Mac",
         "biometrics": biometrics,
+        "platform": "macos",
+        "stableId": Self.platformUUID(),
+        "model": Self.sysctlString("hw.model"),
+        "osVersion": Self.osVersion(),
       ])
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // MARK: - Stable device id
+
+  /// IOPlatformUUID of this Mac: survives reinstalling the app and clearing its data. Empty
+  /// (unknown) when it cannot be read. Never logged.
+  private static func platformUUID() -> String {
+    let service = IOServiceGetMatchingService(
+      kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+    guard service != 0 else { return "" }
+    defer { IOObjectRelease(service) }
+    let value = IORegistryEntryCreateCFProperty(
+      service, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+    return (value as? String) ?? ""
+  }
+
+  private static func sysctlString(_ name: String) -> String {
+    var size = 0
+    guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return "" }
+    var buffer = [CChar](repeating: 0, count: size)
+    guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return "" }
+    return String(cString: buffer)
+  }
+
+  private static func osVersion() -> String {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    return "macOS \(v.majorVersion).\(v.minorVersion)"
   }
 
   // MARK: - Device key

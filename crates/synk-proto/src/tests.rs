@@ -289,6 +289,13 @@ fn api_types_round_trip_as_json() {
         username: user.clone(),
         cert: cert.clone(),
         proof: EcdsaSignature::from_der(vec![0x30; 71]).expect("valid"),
+        device: Some(crate::api::DeviceInfo {
+            fingerprint: crate::ids::DeviceFingerprint([9; 32]),
+            platform: "android".into(),
+            model: "Pixel 8".into(),
+            os: "Android 15".into(),
+            name: "phone".into(),
+        }),
     });
     json_round_trip(&LoginChallengeRequest {
         transport_key: cert.transport_key,

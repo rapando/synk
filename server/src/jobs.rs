@@ -31,6 +31,8 @@ pub struct MaintenanceReport {
     pub invites_deleted: u64,
     /// Transfer reports past their retention deleted.
     pub reports_deleted: u64,
+    /// Unanswered recovery requests that expired and were closed.
+    pub recoveries_closed: u64,
 }
 
 /// Runs every maintenance step once at the state's current time.
@@ -53,12 +55,14 @@ pub async fn run_once(state: &AppState) -> Result<MaintenanceReport, sqlx::Error
         now - state.config.transfer_report_retention_days * 86_400,
     )
     .await?;
+    let recoveries_closed = db::recovery::close_expired(&state.db, now).await?;
     Ok(MaintenanceReport {
         released,
         sessions_deleted,
         challenges_deleted,
         invites_deleted,
         reports_deleted,
+        recoveries_closed,
     })
 }
 

@@ -683,25 +683,33 @@ async fn a_cancelled_unlock_fails_cleanly_and_leaves_no_half_written_keys() {
     };
     let before = snapshot(&secrets);
 
-    let err = d.link.register("erin").await.expect_err("cancelled");
+    let err = d
+        .link
+        .register("erin", &Default::default())
+        .await
+        .expect_err("cancelled");
     assert_eq!(err, LinkError::Signer(SignError::Cancelled));
     assert!(!d.link.keys().is_registered());
     assert_eq!(snapshot(&secrets), before, "nothing written");
     // Invalid and taken usernames are refused before any signature.
     assert!(matches!(
-        d.link.register("X").await,
+        d.link.register("X", &Default::default()).await,
         Err(LinkError::InvalidUsername(_))
     ));
 
     signer.cancel.store(false, Ordering::SeqCst);
     assert_eq!(
-        d.link.register("erin").await.expect("register").as_str(),
+        d.link
+            .register("erin", &Default::default())
+            .await
+            .expect("register")
+            .as_str(),
         "erin"
     );
     assert_eq!(d.link.keys().transport_key().expect("tk"), tk);
     let other = Device::new("other", &srv.base(), &srv.relay_url());
     assert_eq!(
-        other.link.register("erin").await,
+        other.link.register("erin", &Default::default()).await,
         Err(LinkError::UsernameTaken("erin".into()))
     );
 

@@ -1,8 +1,9 @@
 //! `devices`: the username registry and each device's current certificate.
 
 use sqlx::PgPool;
-use synk_proto::api::AccountStatus;
+use synk_proto::api::{AccountStatus, DeviceInfo};
 use synk_proto::identity::{DeviceCert, DeviceKey, TransportKey};
+use synk_proto::ids::DeviceFingerprint;
 use synk_proto::username::Username;
 
 use super::unique_violation;
@@ -17,6 +18,61 @@ pub struct Device {
     pub username: Username,
     /// Current certificate.
     pub cert: DeviceCert,
+}
+
+/// [`DeviceInfo`] after validation, as stored in `devices` and `recovery_requests`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceMeta {
+    /// Hardware fingerprint (identifies hardware: debug level only, never `info`).
+    pub fingerprint: DeviceFingerprint,
+    /// `android`, `ios`, `macos`, or `other`.
+    pub platform: String,
+    /// Hardware model.
+    pub model: String,
+    /// OS and version.
+    pub os: String,
+    /// The name the owner gave the device.
+    pub name: String,
+}
+
+impl std::fmt::Debug for DeviceMeta {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceMeta")
+            .field("platform", &self.platform)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DeviceMeta {
+    /// Validates what a client sent: every text is trimmed, at most
+    /// [`DeviceInfo::MAX_TEXT`] characters, and free of control characters; an unknown
+    /// platform becomes `other`.
+    pub fn from_wire(info: &DeviceInfo) -> Result<Self, ApiErr> {
+        let text = |value: &str, what: &str| -> Result<String, ApiErr> {
+            let v = value.trim();
+            if v.chars().count() > DeviceInfo::MAX_TEXT {
+                return Err(ApiErr::bad_request(format!("device {what} is too long")));
+            }
+            if v.chars().any(char::is_control) {
+                return Err(ApiErr::bad_request(format!(
+                    "device {what} has control characters"
+                )));
+            }
+            Ok(v.to_owned())
+        };
+        let platform = text(&info.platform, "platform")?.to_lowercase();
+        let platform = match platform.as_str() {
+            "android" | "ios" | "macos" => platform,
+            _ => "other".to_owned(),
+        };
+        Ok(Self {
+            fingerprint: info.fingerprint,
+            platform,
+            model: text(&info.model, "model")?,
+            os: text(&info.os, "os")?,
+            name: text(&info.name, "name")?,
+        })
+    }
 }
 
 /// Which uniqueness rule a write broke.
@@ -107,15 +163,18 @@ pub async fn insert(
     username: &Username,
     cert: &DeviceCert,
     status: AccountStatus,
+    meta: Option<&DeviceMeta>,
     now: i64,
 ) -> Result<Result<i64, Taken>, ApiErr> {
     let auto = status == AccountStatus::Approved;
     let r: Result<(i64,), sqlx::Error> = sqlx::query_as(
         "INSERT INTO devices (username, device_key, transport_key, hold_key, cert,
                               cert_generation, created_at, last_login_at, status,
-                              status_changed_at, status_changed_by)
+                              status_changed_at, status_changed_by,
+                              fingerprint, platform, model, os, device_name)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8,
-                 CASE WHEN $9 THEN $7 END, CASE WHEN $9 THEN 'auto' END)
+                 CASE WHEN $9 THEN $7 END, CASE WHEN $9 THEN 'auto' END,
+                 $10, $11, $12, $13, $14)
          RETURNING id",
     )
     .bind(username.as_str())
@@ -127,6 +186,11 @@ pub async fn insert(
     .bind(now)
     .bind(status.as_str())
     .bind(auto)
+    .bind(meta.map(|m| m.fingerprint.as_bytes().to_vec()))
+    .bind(meta.map(|m| m.platform.as_str()))
+    .bind(meta.map(|m| m.model.as_str()))
+    .bind(meta.map(|m| m.os.as_str()))
+    .bind(meta.map(|m| m.name.as_str()))
     .fetch_one(db)
     .await;
     match r {

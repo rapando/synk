@@ -51,8 +51,9 @@ use synk_proto::FromBase64;
 use synk_proto::api::{
     AccountStatus, AddContactRequest, ApiErrorCode, ContactState, CreateInviteResponse,
     InvitePreview, InviteSummary, LoginChallengeRequest, LoginRequest, PeerAddr, PushPlatform,
-    PushTokenRequest, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
-    RotateCertRequest, ServerEvent, SessionResponse, TransferReportRequest, WaitingAdd,
+    PushTokenRequest, RecoverClaim, RecoverRequest, RecoveryStatus, RegisterChallengeRequest,
+    RegisterRequest, RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse,
+    TransferReportRequest, WaitingAdd,
 };
 use synk_proto::identity::{DeviceCert, DeviceKey, registration_proof_bytes, rotation_proof_bytes};
 use synk_proto::ids::{InviteId, InviteToken, SessionToken};
@@ -65,9 +66,12 @@ pub use client::{
 };
 pub use directory::ServerDirectory;
 
+use crate::device::DeviceDescriptor;
 use crate::engine::{EngineConfig, EngineControl};
 use crate::identity::{SignError, SignPurpose, unsigned_cert, with_signature};
-use crate::keystore::{KeySlot, KeyStore, KeyStoreError, Session, login_message, new_secrets};
+use crate::keystore::{
+    KeySlot, KeyStore, KeyStoreError, PendingRecovery, Session, login_message, new_secrets,
+};
 use crate::net::RelayState;
 use directory::{DirState, PinFile, lock};
 
@@ -178,6 +182,39 @@ pub enum LinkError {
     /// The link is shut down.
     #[error("the server link has shut down")]
     ShutDown,
+    /// Recovery: nobody has this username (`404`); register it instead.
+    #[error("the username @{0} is not taken")]
+    UsernameNotTaken(String),
+    /// A recovery request for this username is already open on this device: wait for
+    /// the administrator or cancel it first.
+    #[error("a recovery request for @{0} is already open")]
+    RecoveryPending(String),
+    /// There is no open recovery request.
+    #[error("there is no open recovery request")]
+    NoRecovery,
+}
+
+/// Maps the answers of the recovery endpoints (`404` username not taken, `409` and
+/// `429` stay `Api` errors with their codes).
+fn recover_error(username: &Username) -> impl Fn(ApiCallError) -> LinkError + '_ {
+    move |e| match e.code() {
+        Some(ApiErrorCode::NotFound) => LinkError::UsernameNotTaken(username.to_string()),
+        Some(ApiErrorCode::Expired | ApiErrorCode::Unauthorized) => LinkError::ChallengeExpired,
+        _ => LinkError::Api(e),
+    }
+}
+
+/// Where a username-recovery request stands, as far as this device could tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryOutcome {
+    /// Waiting for the administrator.
+    Pending,
+    /// The username now belongs to this device; the account is active.
+    Approved(Username),
+    /// The administrator refused it. The request is cleared.
+    Rejected,
+    /// Withdrawn, replaced, expired, or unknown to the server. The request is cleared.
+    Closed,
 }
 
 impl From<crate::identity::IdentityError> for LinkError {
@@ -302,6 +339,9 @@ pub enum LinkEvent {
     /// The account status changed (or became known): start the engine only while it
     /// is `Approved`.
     AccountStatus(AccountStatus),
+    /// The open recovery request appeared, ended, or completed: read
+    /// [`ServerLink::pending_recovery`] and [`ServerLink::keys`].
+    RecoveryChanged,
 }
 
 /// Receiver of [`LinkEvent`]s.
@@ -931,11 +971,21 @@ impl ServerLink {
     /// device key sign the first certificate and the proof (one unlock), and stores the
     /// result in one write. A cancelled unlock or any failure leaves the key store as
     /// it was.
-    pub async fn register(&self, username: &str) -> Result<Username, LinkError> {
+    ///
+    /// `device` is recorded by the server for later recovery requests; without a stable
+    /// id nothing is sent ([`DeviceDescriptor::for_registration`]).
+    pub async fn register(
+        &self,
+        username: &str,
+        device: &DeviceDescriptor,
+    ) -> Result<Username, LinkError> {
         let s = &self.shared;
         let username = Username::parse(username)?;
         if let Some(u) = s.keys.username() {
             return Err(LinkError::AlreadyRegistered(u.to_string()));
+        }
+        if let Some(r) = s.keys.pending_recovery() {
+            return Err(LinkError::RecoveryPending(r.username.to_string()));
         }
         let device_key = s.keys.device_key();
         let ch = match s
@@ -957,27 +1007,13 @@ impl ServerLink {
             }
             Err(e) => return Err(e.into()),
         };
-        let (transport, hold) = s.keys.current_secrets()?;
-        let unsigned = unsigned_cert(device_key, &transport, &hold, 1, now_secs())?;
-        let proof_bytes = registration_proof_bytes(&ch.nonce, &username, &unsigned);
-        let mut sigs = s
-            .keys
-            .signer()
-            .sign(
-                SignPurpose::Register,
-                vec![unsigned.signing_bytes(), proof_bytes],
-            )
-            .await?;
-        if sigs.len() != 2 {
-            return Err(SignError::Failed("wrong number of signatures".into()).into());
-        }
-        let proof = sigs.remove(1);
-        let cert = with_signature(unsigned, sigs.remove(0))?;
+        let (cert, proof) = self.sign_registration(&ch.nonce, &username).await?;
         let req = RegisterRequest {
             challenge_id: ch.challenge_id,
             username: username.clone(),
             cert: cert.clone(),
             proof,
+            device: device.for_registration(),
         };
         let resp = match s.client.register(&req).await {
             Ok(resp) => resp,
@@ -1008,6 +1044,198 @@ impl ServerLink {
         tracing::info!("device registered");
         self.after_registration().await;
         Ok(resp.username)
+    }
+
+    /// The generation 1 certificate for the current keys and the registration proof,
+    /// signed with one unlock (shared by registration and recovery).
+    async fn sign_registration(
+        &self,
+        nonce: &synk_proto::ids::Nonce,
+        username: &Username,
+    ) -> Result<(DeviceCert, synk_proto::identity::EcdsaSignature), LinkError> {
+        let s = &self.shared;
+        let (transport, hold) = s.keys.current_secrets()?;
+        let unsigned = unsigned_cert(s.keys.device_key(), &transport, &hold, 1, now_secs())?;
+        let proof_bytes = registration_proof_bytes(nonce, username, &unsigned);
+        let mut sigs = s
+            .keys
+            .signer()
+            .sign(
+                SignPurpose::Register,
+                vec![unsigned.signing_bytes(), proof_bytes],
+            )
+            .await?;
+        if sigs.len() != 2 {
+            return Err(SignError::Failed("wrong number of signatures".into()).into());
+        }
+        let proof = sigs.remove(1);
+        let cert = with_signature(unsigned, sigs.remove(0))?;
+        Ok((cert, proof))
+    }
+
+    /// Asks the administrator to give the taken `username` to this device's (new) key.
+    ///
+    /// Uses the keys this key store holds, exactly as a fresh registration does (so
+    /// the caller has created a new device key, with its native unlock, beforehand):
+    /// challenge, one unlock signs the certificate and proof, `POST /v1/recover`. The
+    /// answer is stored durably at once ([`KeyStore::pending_recovery`]) and survives a
+    /// restart; poll it with [`ServerLink::recover_status`].
+    ///
+    /// Errors: [`LinkError::UsernameNotTaken`] (register it instead),
+    /// [`LinkError::RecoveryPending`] (one request at a time; cancel first),
+    /// [`LinkError::AlreadyRegistered`], a rate limit as `Api`. A crash after the server
+    /// accepted the request but before it was stored loses the claim token: the request
+    /// then runs out on the server and can be asked for again.
+    pub async fn recover_start(
+        &self,
+        username: &str,
+        device: &DeviceDescriptor,
+    ) -> Result<PendingRecovery, LinkError> {
+        let s = &self.shared;
+        let username = Username::parse(username)?;
+        if let Some(u) = s.keys.username() {
+            return Err(LinkError::AlreadyRegistered(u.to_string()));
+        }
+        if let Some(r) = s.keys.pending_recovery() {
+            return Err(LinkError::RecoveryPending(r.username.to_string()));
+        }
+        let device = device.for_recovery()?;
+        let ch = s
+            .client
+            .recover_challenge(&RegisterChallengeRequest {
+                username: username.clone(),
+                device_key: s.keys.device_key(),
+            })
+            .await
+            .map_err(recover_error(&username))?;
+        let (cert, proof) = self.sign_registration(&ch.nonce, &username).await?;
+        let req = RecoverRequest {
+            challenge_id: ch.challenge_id,
+            username: username.clone(),
+            cert,
+            proof,
+            device,
+        };
+        let resp = s
+            .client
+            .recover(&req)
+            .await
+            .map_err(recover_error(&username))?;
+        let pending = PendingRecovery {
+            recovery_id: resp.recovery_id,
+            token: resp.token,
+            username,
+            expires_at: resp.expires_at,
+        };
+        s.keys.save_recovery(pending.clone())?;
+        tracing::info!(recovery_id = ?pending.recovery_id, "username recovery requested");
+        s.emit(LinkEvent::RecoveryChanged);
+        Ok(pending)
+    }
+
+    /// The open recovery request, if any (from the key store: survives restarts).
+    pub fn pending_recovery(&self) -> Option<PendingRecovery> {
+        self.shared.keys.pending_recovery()
+    }
+
+    /// Asks the server where the open request stands.
+    ///
+    /// - `Approved`: logs in with this device's transport key (the server swapped the
+    ///   keys in place), records the registration, clears the request. The account is
+    ///   active as after [`ServerLink::register`].
+    /// - `Rejected` / `Closed`: clears the request and replaces the unused transport
+    ///   and hold keys, so the user can register another name or ask again. A request
+    ///   the server no longer knows (`404`, `401`) counts as `Closed`.
+    /// - `Pending`: nothing changes (an unknown status counts as pending).
+    ///
+    /// Network errors leave everything as it was.
+    pub async fn recover_status(&self) -> Result<RecoveryOutcome, LinkError> {
+        let s = &self.shared;
+        let Some(pending) = s.keys.pending_recovery() else {
+            return Err(LinkError::NoRecovery);
+        };
+        let claim = RecoverClaim {
+            recovery_id: pending.recovery_id,
+            token: pending.token,
+        };
+        let status = match s.client.recover_status(&claim).await {
+            Ok(r) => r.status,
+            Err(e)
+                if matches!(
+                    e.code(),
+                    Some(ApiErrorCode::NotFound | ApiErrorCode::Unauthorized)
+                ) =>
+            {
+                RecoveryStatus::Closed
+            }
+            Err(e) => return Err(e.into()),
+        };
+        self.apply_recovery_status(status).await
+    }
+
+    async fn apply_recovery_status(
+        &self,
+        status: RecoveryStatus,
+    ) -> Result<RecoveryOutcome, LinkError> {
+        let s = &self.shared;
+        match status {
+            RecoveryStatus::Pending | RecoveryStatus::Unknown => Ok(RecoveryOutcome::Pending),
+            RecoveryStatus::Approved => {
+                match self.recover_registration().await? {
+                    Some(username) => {
+                        tracing::info!("username recovered");
+                        s.emit(LinkEvent::RecoveryChanged);
+                        Ok(RecoveryOutcome::Approved(username))
+                    }
+                    // Approved but the keys are not accepted yet: try again at the
+                    // next poll.
+                    None => Ok(RecoveryOutcome::Pending),
+                }
+            }
+            RecoveryStatus::Rejected | RecoveryStatus::Closed => {
+                s.keys.end_recovery_unused()?;
+                tracing::info!(?status, "username recovery ended without a username");
+                s.emit(LinkEvent::RecoveryChanged);
+                Ok(if status == RecoveryStatus::Rejected {
+                    RecoveryOutcome::Rejected
+                } else {
+                    RecoveryOutcome::Closed
+                })
+            }
+        }
+    }
+
+    /// Withdraws the open request (idempotent on the server) and clears it with its
+    /// unused keys. If the administrator approved it first, the recovery completes
+    /// instead ([`RecoveryOutcome::Approved`]). A network error keeps the request.
+    pub async fn recover_cancel(&self) -> Result<RecoveryOutcome, LinkError> {
+        let s = &self.shared;
+        let Some(pending) = s.keys.pending_recovery() else {
+            return Err(LinkError::NoRecovery);
+        };
+        let claim = RecoverClaim {
+            recovery_id: pending.recovery_id,
+            token: pending.token,
+        };
+        match s.client.recover_cancel(&claim).await {
+            Ok(()) => {}
+            Err(e)
+                if matches!(
+                    e.code(),
+                    Some(ApiErrorCode::NotFound | ApiErrorCode::Unauthorized)
+                ) => {}
+            Err(e) => return Err(e.into()),
+        }
+        // Cancelling an approved request does nothing: ask what became of it.
+        let status = match s.client.recover_status(&claim).await {
+            Ok(r) => r.status,
+            Err(e) if e.is_transient() => return Err(e.into()),
+            Err(_) => RecoveryStatus::Closed,
+        };
+        match status {
+            RecoveryStatus::Approved => self.apply_recovery_status(status).await,
+            _ => self.apply_recovery_status(RecoveryStatus::Closed).await,
+        }
     }
 
     /// A new registration: whatever status an earlier identity had is forgotten, and the

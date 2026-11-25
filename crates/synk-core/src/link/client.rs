@@ -23,9 +23,9 @@ use synk_proto::api::{
     ChallengeResponse, ContactList, CreateHoldRequest, CreateInviteResponse, HoldDeliveredRequest,
     HoldList, HoldStatus, InviteList, InvitePreview, InviteTokenRequest, LoginChallengeRequest,
     LoginRequest, MeResponse, OCTET_STREAM, PROTOCOL_HEADER, PeerAddr, PresenceResponse,
-    PublishPresenceRequest, PushTokenRequest, RegisterChallengeRequest, RegisterRequest,
-    RemoveContactRequest, RotateCertRequest, ServerEvent, SessionResponse, TransferReportRequest,
-    paths,
+    PublishPresenceRequest, PushTokenRequest, RecoverClaim, RecoverRequest, RecoverResponse,
+    RecoverStatusResponse, RegisterChallengeRequest, RegisterRequest, RemoveContactRequest,
+    RotateCertRequest, ServerEvent, SessionResponse, TransferReportRequest, paths,
 };
 use synk_proto::identity::DeviceKey;
 use synk_proto::ids::{HoldId, InviteId, InviteToken, SessionToken};
@@ -538,6 +538,40 @@ impl ServerClient {
     pub async fn register(&self, req: &RegisterRequest) -> Result<SessionResponse, ApiCallError> {
         let m = reqwest::Method::POST;
         self.json(m, paths::REGISTER, Some(req), None, Repeat::Once)
+            .await
+    }
+
+    /// `POST /v1/recover/challenge` (username recovery, step 1).
+    pub async fn recover_challenge(
+        &self,
+        req: &RegisterChallengeRequest,
+    ) -> Result<ChallengeResponse, ApiCallError> {
+        let m = reqwest::Method::POST;
+        self.json(m, paths::RECOVER_CHALLENGE, Some(req), None, Repeat::Safe)
+            .await
+    }
+
+    /// `POST /v1/recover` (single-use challenge: not repeated once it may have arrived).
+    pub async fn recover(&self, req: &RecoverRequest) -> Result<RecoverResponse, ApiCallError> {
+        let m = reqwest::Method::POST;
+        self.json(m, paths::RECOVER, Some(req), None, Repeat::Once)
+            .await
+    }
+
+    /// `POST /v1/recover/status`.
+    pub async fn recover_status(
+        &self,
+        claim: &RecoverClaim,
+    ) -> Result<RecoverStatusResponse, ApiCallError> {
+        let m = reqwest::Method::POST;
+        self.json(m, paths::RECOVER_STATUS, Some(claim), None, Repeat::Safe)
+            .await
+    }
+
+    /// `POST /v1/recover/cancel` → 204 (idempotent).
+    pub async fn recover_cancel(&self, claim: &RecoverClaim) -> Result<(), ApiCallError> {
+        let m = reqwest::Method::POST;
+        self.no_content(m, paths::RECOVER_CANCEL, Some(claim), None, Repeat::Safe)
             .await
     }
 

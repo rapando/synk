@@ -10,6 +10,7 @@ mod login;
 mod me;
 mod presence;
 mod push;
+mod recover;
 mod register;
 mod transfers;
 
@@ -32,6 +33,10 @@ pub fn router(state: AppState) -> Router {
     let v1 = Router::new()
         .route(paths::REGISTER_CHALLENGE, post(register::challenge))
         .route(paths::REGISTER, post(register::register))
+        .route(paths::RECOVER_CHALLENGE, post(recover::challenge))
+        .route(paths::RECOVER, post(recover::recover))
+        .route(paths::RECOVER_STATUS, post(recover::status))
+        .route(paths::RECOVER_CANCEL, post(recover::cancel))
         .route(paths::LOGIN_CHALLENGE, post(login::challenge))
         .route(paths::LOGIN, post(login::login))
         .route(paths::CERT_CHALLENGE, post(certs::challenge))

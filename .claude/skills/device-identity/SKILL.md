@@ -19,7 +19,7 @@ One device = one key pair = one username. There are no passwords and no multi-de
 - **Contacts:** only connected contacts can send to each other or see each other's presence. A connection is made by mutual add (both sides add the other's username) or by an invite link (single use, expiring, cancellable; accepting it connects both sides at once). A one-sided add reveals nothing to the other person unless SPEC §5 says otherwise. Pin each contact's public key at connection time. If a username later presents a different key, block transfers and show a clear warning.
 - **Invite tokens:** high-entropy, stored hashed on the server, never logged, never reusable. Treat the link as a bearer secret.
 - **Saved devices ("my devices"):** a contact marked as mine on both devices. The pin is to the *public key*, not the username string.
-- **No recovery:** a lost device loses its username; the server releases usernames after 90 days without login.
+- **Recover username (admin-approved):** a wiped device (hardware key gone) asks the server for its username; the administrator compares the device fingerprint stored at registration with the new one in the dashboard and approves or rejects, and an approval moves the username to the new device key (the same `devices` row, so contacts and invites stay; contacts then see the key-change warning and re-add). There is no automatic or self-service recovery, and keys are never exported or backed up. The server still releases usernames after 90 days without login. Details: `docs/PROTOCOL.md` §3.3 "Recover username".
 
 ## Encryption
 
@@ -34,7 +34,7 @@ One device = one key pair = one username. There are no passwords and no multi-de
 - Fall back to device passcode when biometrics are unavailable; never fall back to an app-defined PIN.
 - Received files are untrusted input: sanitise filenames (no path separators, no `..`, length limits, reserved names), never auto-open, never execute.
 - Enforce quotas and rate limits on anything a stranger can trigger (registration, lookup, adds, invite acceptance).
-- Do not add export or backup of the device key; the owner chose no recovery.
+- Do not add export or backup of the device key; recovery is only the administrator-approved username recovery above.
 - macOS without a paid developer team may not allow Secure Enclave keys; the approved fallback is a Keychain key gated by Touch ID or password. Record which path is in use in SPEC §11.
 
 ## Platform notes

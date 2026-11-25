@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::bytes::ByteBuf;
 use crate::chunking::IndexSet;
 use crate::identity::{DeviceCert, DeviceKey, EcdsaSignature, Ed25519Signature, TransportKey};
-use crate::ids::{ChallengeId, HoldId, InviteId, InviteToken, Nonce, SessionToken, TransferId};
+use crate::ids::{
+    ChallengeId, DeviceFingerprint, HoldId, InviteId, InviteToken, Nonce, RecoveryId,
+    RecoveryToken, SessionToken, TransferId,
+};
 use crate::username::Username;
 
 /// Request header carrying the client's protocol version.
@@ -78,6 +81,105 @@ pub mod paths {
     /// `POST` [`super::TransferReportRequest`] → 204. Authenticated, approved accounts
     /// only; the admin dashboard's Transfers page reads these reports.
     pub const TRANSFER_REPORT: &str = "/v1/transfers/report";
+    /// `POST` [`super::RegisterChallengeRequest`] → [`super::ChallengeResponse`]: step 1
+    /// of username recovery. No session; rate-limited by IP.
+    pub const RECOVER_CHALLENGE: &str = "/v1/recover/challenge";
+    /// `POST` [`super::RecoverRequest`] → [`super::RecoverResponse`]: asks the
+    /// administrator to give a taken username to the calling (new) device key.
+    pub const RECOVER: &str = "/v1/recover";
+    /// `POST` [`super::RecoverClaim`] → [`super::RecoverStatusResponse`]. The claim token
+    /// is the credential.
+    pub const RECOVER_STATUS: &str = "/v1/recover/status";
+    /// `POST` [`super::RecoverClaim`] → 204: withdraws an open request (idempotent).
+    pub const RECOVER_CANCEL: &str = "/v1/recover/cancel";
+}
+
+/// What the app tells the server about the hardware it runs on, so the administrator can
+/// tell whether a recovery request comes from the same device that registered the
+/// username. It is advisory: a modified client can send anything, so the administrator
+/// decides. Every string is trimmed and at most [`DeviceInfo::MAX_TEXT`] characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    /// `SHA-256("synk-device-fingerprint-v1" ‖ 0x00 ‖ platform ‖ 0x00 ‖ stable_id)`.
+    /// `stable_id` is what survives clearing the app's data on that platform (Android
+    /// `ANDROID_ID`, macOS hardware UUID, iOS a Keychain-kept random id); it never
+    /// leaves the device.
+    pub fingerprint: DeviceFingerprint,
+    /// `android`, `ios`, `macos`, or `other`.
+    pub platform: String,
+    /// Hardware model, for example `Pixel 8` or `Mac14,2`.
+    pub model: String,
+    /// OS and version, for example `Android 15`.
+    pub os: String,
+    /// The name the owner gave the device, for example `Sam's phone`.
+    pub name: String,
+}
+
+impl DeviceInfo {
+    /// Longest accepted `model`, `os`, `name`, and `platform` (characters).
+    pub const MAX_TEXT: usize = 64;
+}
+
+/// Step 2 of username recovery: the registration proof for the *new* device key, plus
+/// what the administrator needs to judge the request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverRequest {
+    /// From `POST /v1/recover/challenge`.
+    pub challenge_id: ChallengeId,
+    /// The taken username to recover.
+    pub username: Username,
+    /// Generation 1 certificate for the new device key.
+    pub cert: DeviceCert,
+    /// Device-key signature over `identity::registration_proof_bytes` (the same proof as
+    /// registration; the challenge's purpose keeps the two apart).
+    pub proof: EcdsaSignature,
+    /// The new device. Required: the comparison is the point of the request.
+    pub device: DeviceInfo,
+}
+
+/// An open recovery request: keep both values, they are the only way to ask about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverResponse {
+    /// For the dashboard and status calls.
+    pub recovery_id: RecoveryId,
+    /// The claim secret.
+    pub token: RecoveryToken,
+    /// Unix seconds after which an unanswered request is dropped.
+    pub expires_at: i64,
+}
+
+/// Status and cancel calls of a recovery request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverClaim {
+    /// From [`RecoverResponse`].
+    pub recovery_id: RecoveryId,
+    /// From [`RecoverResponse`].
+    pub token: RecoveryToken,
+}
+
+/// Where a recovery request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryStatus {
+    /// Waiting for the administrator.
+    Pending,
+    /// Approved: the username now belongs to the requesting device key. Log in as usual.
+    Approved,
+    /// The administrator refused it.
+    Rejected,
+    /// Withdrawn by the device, replaced by an approved request for the same username,
+    /// or not answered in time.
+    Closed,
+    /// A status this version does not know (treated like `Pending`).
+    #[serde(other)]
+    Unknown,
+}
+
+/// Answer of `POST /v1/recover/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverStatusResponse {
+    /// Current status.
+    pub status: RecoveryStatus,
 }
 
 /// Step 1 of registration.
@@ -111,6 +213,10 @@ pub struct RegisterRequest {
     pub cert: DeviceCert,
     /// Device-key signature over `identity::registration_proof_bytes`.
     pub proof: EcdsaSignature,
+    /// The hardware this runs on, kept so a later recovery request can be compared with
+    /// it. Absent from older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceInfo>,
 }
 
 /// Login step 1, by transport key (background-capable; see PROTOCOL.md §3.3).

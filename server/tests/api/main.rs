@@ -17,6 +17,7 @@ mod live;
 mod login;
 mod presence;
 mod push;
+mod recovery;
 mod register;
 mod relay;
 mod transfers;

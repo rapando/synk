@@ -1,5 +1,6 @@
 //! The admin dashboard at `/admin` (PROTOCOL §8.2 "Admin dashboard"): approve or
-//! reject new accounts, disable or enable approved ones, delete accounts, and see a few counts.
+//! reject new accounts, disable or enable approved ones, delete accounts, approve or
+//! reject username-recovery requests (tab `recoveries`), and see a few counts.
 //!
 //! - **Enabled** only when `SYNK_ADMIN_PASSWORD` is set; otherwise the routes are not
 //!   mounted and answer 404. The password is hashed with Argon2id at start-up
@@ -9,7 +10,7 @@
 //!   served with a strict CSP (`default-src 'none'; style-src 'self'; font-src 'self';
 //!   img-src 'self'; form-action 'self'; frame-ancestors 'none'`), one stylesheet,
 //!   `/admin/admin.css`, one icon, `/admin/favicon.svg`, and four woff2 fonts under
-//!   `/admin/fonts/`. The dashboard has tabs (`?tab=waiting|approved|disabled|rejected`)
+//!   `/admin/fonts/`. The dashboard has tabs (`?tab=waiting|approved|disabled|rejected|recoveries`)
 //!   and a Delete button per account (a confirm page first); `/admin/transfers` lists
 //!   the transfer reports apps sent.
 //! - **Sessions**: a random 256-bit token in the `synk_admin` cookie (`HttpOnly; Secure;
@@ -46,6 +47,7 @@ use crate::client_ip::ClientIp;
 use crate::crypto;
 use crate::db;
 use crate::db::admin::StatusChange;
+use crate::db::recovery::Approval;
 use crate::state::AppState;
 
 /// The fixed dashboard username.
@@ -136,6 +138,11 @@ pub fn router() -> Router<AppState> {
         .route("/admin/transfers", get(transfers))
         .route("/admin/accounts/{id}/confirm-delete", get(confirm_delete))
         .route("/admin/accounts/{id}/{action}", post(account_action))
+        .route(
+            "/admin/recoveries/{id}/confirm-approve",
+            get(confirm_approve_recovery),
+        )
+        .route("/admin/recoveries/{id}/{action}", post(recovery_action))
         .layer(from_fn(security_headers))
 }
 
@@ -339,15 +346,34 @@ async fn render_dashboard(
     token: &[u8; 32],
     tab: page::Tab,
 ) -> Result<String, crate::error::ApiErr> {
-    let rows = db::admin::accounts(&state.db, &[tab.status()]).await?;
+    let now = state.now();
+    let rows = if tab == page::Tab::Recoveries {
+        Vec::new()
+    } else {
+        db::admin::accounts(&state.db, &[tab.status()]).await?
+    };
     let counts = db::admin::counts(&state.db).await?;
+    let open_count = db::recovery::open_count(&state.db, now).await?;
+    let lists = if tab == page::Tab::Recoveries {
+        Some((
+            db::recovery::list_open(&state.db, now).await?,
+            db::recovery::history(&state.db).await?,
+        ))
+    } else {
+        None
+    };
+    let recoveries = lists
+        .as_ref()
+        .map(|(open, history)| page::Recoveries { open, history });
     Ok(page::dashboard(
         &csrf_for(token),
         &counts,
         tab,
         &rows,
+        open_count,
+        recoveries.as_ref(),
         state.config.public_domain.as_deref(),
-        state.now(),
+        now,
     ))
 }
 
@@ -628,6 +654,110 @@ async fn account_action(
     see_other("/admin")
 }
 
+/// A recovery id from a path segment (32 lowercase hex characters).
+fn recovery_id(text: &str) -> Option<synk_proto::ids::RecoveryId> {
+    let bytes = data_encoding::HEXLOWER.decode(text.as_bytes()).ok()?;
+    synk_proto::ids::RecoveryId::from_slice(&bytes).ok()
+}
+
+/// `GET /admin/recoveries/{id}/confirm-approve`: the second step of approving a
+/// recovery; repeats the verdict.
+async fn confirm_approve_recovery(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let token = match session(&state, &headers).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return see_other("/admin"),
+        Err(_) => return unavailable(),
+    };
+    let Some(id) = recovery_id(&id) else {
+        return page::error(StatusCode::NOT_FOUND, "Not found.");
+    };
+    match db::recovery::get_open(&state.db, &id, state.now()).await {
+        Ok(Some(row)) => page::html(
+            StatusCode::OK,
+            page::confirm_approve(
+                &csrf_for(&token),
+                &row,
+                state.config.public_domain.as_deref(),
+            ),
+        ),
+        Ok(None) => page::error(StatusCode::NOT_FOUND, "That request is no longer open."),
+        Err(_) => unavailable(),
+    }
+}
+
+/// `POST /admin/recoveries/{id}/{approve|reject}`.
+async fn recovery_action(
+    State(state): State<AppState>,
+    Path((id, action)): Path<(String, String)>,
+    headers: HeaderMap,
+    form: Result<Form<CsrfForm>, axum::extract::rejection::FormRejection>,
+) -> Response {
+    if let Err(res) = checked_post(&state, &headers, form).await {
+        return *res;
+    }
+    let Some(id) = recovery_id(&id) else {
+        return page::error(StatusCode::NOT_FOUND, "Not found.");
+    };
+    let now = state.now();
+    let done = match action.as_str() {
+        "approve" => match db::recovery::approve(&state.db, &id, now).await {
+            Ok(Approval::Approved(done)) => {
+                tracing::info!(
+                    device_id = done.device_id,
+                    sessions_revoked = done.sessions_revoked,
+                    holds = done.holds.len(),
+                    "username recovery approved by admin"
+                );
+                crate::events::recovery_approved(&state, &done).await;
+                for hold in done.holds {
+                    if let Err(e) = state.hold_storage.delete_hold(hold).await {
+                        tracing::warn!(hold = ?hold, error = %e, "deleting hold objects after a recovery failed");
+                    }
+                }
+                true
+            }
+            Ok(Approval::NotOpen) => false,
+            Ok(Approval::NoOwner) => {
+                return page::error(
+                    StatusCode::CONFLICT,
+                    "This username has no owner any more (the account was deleted or released), \
+                     so there is nothing to recover. The request stays open: reject it.",
+                );
+            }
+            Ok(Approval::KeysInUse) => {
+                return page::error(
+                    StatusCode::CONFLICT,
+                    "The requesting device's keys now belong to another account, so this request \
+                     cannot be approved. It stays open: reject it.",
+                );
+            }
+            Err(_) => return unavailable(),
+        },
+        "reject" => match db::recovery::reject(&state.db, &id, now).await {
+            Ok(done) => {
+                if done {
+                    tracing::info!("username recovery rejected by admin");
+                }
+                done
+            }
+            Err(_) => return unavailable(),
+        },
+        _ => return page::error(StatusCode::NOT_FOUND, "Not found."),
+    };
+    if !done {
+        tracing::info!(action = %action, "admin recovery action did not apply");
+        return page::error(
+            StatusCode::CONFLICT,
+            "That request is no longer open (it was decided, withdrawn or expired).",
+        );
+    }
+    see_other("/admin?tab=recoveries")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -748,5 +878,18 @@ mod tests {
             page::Tab::parse(tab_param(Some("tab=nope"))),
             page::Tab::Waiting
         );
+        assert_eq!(
+            page::Tab::parse(tab_param(Some("tab=recoveries"))),
+            page::Tab::Recoveries
+        );
+    }
+
+    #[test]
+    fn recovery_ids_are_32_hex_characters() {
+        let id = "00112233445566778899aabbccddeeff";
+        assert!(recovery_id(id).is_some());
+        for bad in ["", "00", "zz112233445566778899aabbccddeeff", &id[..30]] {
+            assert!(recovery_id(bad).is_none(), "{bad}");
+        }
     }
 }
