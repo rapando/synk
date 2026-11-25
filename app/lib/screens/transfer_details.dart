@@ -120,7 +120,7 @@ class TransferDetailsView extends ConsumerWidget {
           when entries.isNotEmpty)
         KeyValueGrid(entries: entries),
       ..._outcome(l10n, t, index, published?.displayPath),
-      ?_actions(context, ref, l10n, t, index, files, run),
+      if (!t.isGuest) ?_actions(context, ref, l10n, t, index, files, run),
     ];
 
     final close = onClose;

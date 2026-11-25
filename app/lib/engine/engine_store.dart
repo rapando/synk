@@ -19,6 +19,7 @@ class EngineStore {
   final EngineBackend _backend;
   final _states = StreamController<EngineState>.broadcast(sync: true);
   final _notices = StreamController<EngineNotice>.broadcast(sync: true);
+  final _guest = StreamController<EngineEvent>.broadcast(sync: true);
   StreamSubscription<EngineEvent>? _sub;
   EngineState _state = EngineState.initial;
   int _seq = -1;
@@ -41,6 +42,11 @@ class EngineStore {
 
   /// One-off notices (online/offline, key change, identity invalidated).
   Stream<EngineNotice> get notices => _notices.stream;
+
+  /// Guest-receive events ([GuestWaiting], [GuestGone], [GuestEnded]), in
+  /// order. They are not part of [EngineState]: the guest link is not kept
+  /// across restarts, and a re-attached isolate asks the engine for its status.
+  Stream<EngineEvent> get guestEvents => _guest.stream;
 
   /// Subscribes and loads the first snapshot. Idempotent.
   Future<void> start() => _started ??= _start();
@@ -113,6 +119,8 @@ class EngineStore {
       case NoticeEvent(:final notice, :final identity):
         if (identity != null) _state = s.copyWith(identity: identity);
         if (!_notices.isClosed) _notices.add(notice);
+      case GuestWaiting() || GuestGone() || GuestEnded():
+        if (!_guest.isClosed) _guest.add(e);
       case ResyncNeeded():
         unawaited(resync());
         return false;
@@ -134,5 +142,6 @@ class EngineStore {
     await _sub?.cancel();
     await _states.close();
     await _notices.close();
+    await _guest.close();
   }
 }

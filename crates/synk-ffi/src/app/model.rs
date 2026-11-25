@@ -261,6 +261,9 @@ pub(crate) enum Notice {
     ContactOffline(String),
     KeyChanged(String),
     IdentityInvalidated,
+    GuestWaiting(crate::api::types::GuestOfferView),
+    GuestGone(String),
+    GuestEnded,
 }
 
 impl Notice {
@@ -1074,6 +1077,7 @@ impl Model {
             finished_at: e.rec.finished_at,
             live: e.live,
             can_send_again,
+            is_guest: synk_core::guest::is_guest_peer(&e.rec.peer),
             status,
         }
     }
@@ -1162,6 +1166,8 @@ impl Model {
             username: None,
             link: None,
             identity: None,
+            guest_offer: None,
+            guest_batch: None,
         }
     }
 
@@ -1230,6 +1236,19 @@ impl Model {
                 Notice::ContactOffline(u) => (AppEventKind::ContactOffline, Some(u)),
                 Notice::KeyChanged(u) => (AppEventKind::KeyChanged, Some(u)),
                 Notice::IdentityInvalidated => (AppEventKind::IdentityInvalidated, None),
+                Notice::GuestWaiting(o) => {
+                    let mut ev = self.event(AppEventKind::GuestWaiting);
+                    ev.guest_offer = Some(o);
+                    events.push(ev);
+                    continue;
+                }
+                Notice::GuestGone(b) => {
+                    let mut ev = self.event(AppEventKind::GuestGone);
+                    ev.guest_batch = Some(b);
+                    events.push(ev);
+                    continue;
+                }
+                Notice::GuestEnded => (AppEventKind::GuestEnded, None),
             };
             let mut ev = self.event(kind);
             ev.username = user;
@@ -1253,16 +1272,19 @@ pub(crate) fn identity_status(
             kind: IdentityKind::KeyInvalidated,
             username: None,
             account: AccountStatusKind::Unknown,
+            pending_recovery: None,
         },
         (false, Some(u)) => IdentityStatus {
             kind: IdentityKind::Registered,
             username: Some(u),
             account: account_kind(account),
+            pending_recovery: None,
         },
         (false, None) => IdentityStatus {
             kind: IdentityKind::Unregistered,
             username: None,
             account: AccountStatusKind::Unknown,
+            pending_recovery: None,
         },
     }
 }

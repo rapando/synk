@@ -13,10 +13,10 @@ use flutter_rust_bridge::{DartFnFuture, frb};
 use synk_proto::username::{Username, UsernameError};
 
 use crate::api::types::{
-    AddContactResult, AppEvent, AppSnapshot, ContactList, ContactView, DeviceKeyAnswer, EngineInfo,
-    IdentityStatus, InvitePreviewView, InviteSummaryView, InviteView, SecretAnswer, SignAnswer,
-    SignRequest, SynkConfig, SynkError, TransferDetails, TransferView, UsernameCheck,
-    UsernameProblem,
+    AddContactResult, AppEvent, AppSnapshot, ContactList, ContactView, DeviceDescriptor,
+    DeviceKeyAnswer, EngineInfo, GuestLinkView, GuestStatusView, IdentityStatus, InvitePreviewView,
+    InviteSummaryView, InviteView, RecoveryProgress, SecretAnswer, SignAnswer, SignRequest,
+    SynkConfig, SynkError, TransferDetails, TransferView, UsernameCheck, UsernameProblem,
 };
 use crate::app::keys::DartKeys;
 use crate::app::runtime::run;
@@ -124,10 +124,45 @@ impl SynkEngine {
     }
 
     /// Registers `username` (one unlock prompt signs the certificate and the proof).
-    /// `UsernameTaken` if someone has it. Starts the engine afterwards.
-    pub async fn register(&self, username: String) -> Result<IdentityStatus, SynkError> {
+    /// `UsernameTaken` if someone has it. Starts the engine afterwards. `device` is
+    /// recorded by the server for later recovery requests.
+    pub async fn register(
+        &self,
+        username: String,
+        device: DeviceDescriptor,
+    ) -> Result<IdentityStatus, SynkError> {
         let app = self.app.clone();
-        run(async move { app.register(username).await }).await
+        run(async move { app.register(username, device).await }).await
+    }
+
+    /// Username recovery (the device's data was wiped, its old key is gone): asks the
+    /// administrator to give the taken `username` to this device's new key (one unlock
+    /// prompt, like `register`). The returned identity carries `pending_recovery`; the
+    /// request survives restarts. Errors: `UsernameNotTaken` (register it instead),
+    /// `RecoveryPending`, `AlreadyRegistered`, `RateLimited`.
+    pub async fn recover_username(
+        &self,
+        username: String,
+        device: DeviceDescriptor,
+    ) -> Result<IdentityStatus, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.recover_username(username, device).await }).await
+    }
+
+    /// Polls the open recovery request. `Approved`: the username is this device's and
+    /// the account is active (identity `Registered`, engine started). `Rejected` and
+    /// `Closed`: the request is cleared and the unused keys replaced. `NoRecovery` if
+    /// none is open.
+    pub async fn recovery_status(&self) -> Result<RecoveryProgress, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.recovery_status().await }).await
+    }
+
+    /// Withdraws the open recovery request (`Closed`; `Approved` if it was approved in
+    /// the meantime). A network error keeps the request.
+    pub async fn cancel_recovery(&self) -> Result<RecoveryProgress, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.cancel_recovery().await }).await
     }
 
     /// Reads the account status from the server now and returns the identity with it
@@ -307,6 +342,50 @@ impl SynkEngine {
     pub async fn delete_history(&self, ids: Vec<String>) -> Result<u32, SynkError> {
         let app = self.app.clone();
         run(async move { app.delete_history(ids) }).await
+    }
+
+    // ---- guest receive (SPEC §4 "Guest receive") ----
+
+    /// Starts a guest-receive link: a sender without Synk, on the same local network,
+    /// opens it in a browser and sends files after the owner allows each batch. The link
+    /// is a secret: show it to the owner, never log it. Returns the running link if one
+    /// exists. `NoLocalNetwork` when the device has no Wi-Fi or Ethernet address (VPN,
+    /// tunnel, bridge, virtual and sharing interfaces are never used). Batches waiting
+    /// for an answer arrive as `GuestWaiting` events; allowed ones are ordinary incoming
+    /// transfers with `is_guest`.
+    pub async fn guest_start(&self) -> Result<GuestLinkView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.guest_start().await }).await
+    }
+
+    /// The running link (if any) and the batches waiting for an answer; take it after
+    /// subscribing to `events` (a re-attached isolate asks again).
+    pub async fn guest_status(&self) -> Result<GuestStatusView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.guest_status().await }).await
+    }
+
+    /// Allows a waiting batch (`GuestOfferView::batch`): the guest's page may send.
+    /// `StorageFull` when the files no longer fit.
+    pub async fn guest_allow(&self, batch: String) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move { app.guest_allow(batch).await }).await
+    }
+
+    /// Declines a waiting batch; nothing was written.
+    pub async fn guest_decline(&self, batch: String) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move { app.guest_decline(batch).await }).await
+    }
+
+    /// Ends the link at once; batches in flight are cancelled and partial data removed.
+    pub async fn guest_stop(&self) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move {
+            app.guest_stop().await;
+            Ok(())
+        })
+        .await
     }
 
     // ---- platform hints ----

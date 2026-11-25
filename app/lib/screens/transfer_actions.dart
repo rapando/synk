@@ -249,13 +249,18 @@ Future<void> showTransferMenu(
             item(l10n.showInFolder, () => run(() => files.reveal(path))),
           if (path != null && files.canShare)
             item(l10n.share, () => run(() => files.share(path))),
-          if (t.waitsForWifi)
-            item(l10n.downloadNow, () => run(() => repo.accept(t.id)))
-          else if (t.isMoving || phase == TransferPhase.held)
-            item(l10n.pause, () => run(() => repo.pause(t.id)))
-          else if (phase == TransferPhase.paused)
-            item(l10n.resume, () => run(() => repo.resume(t.id))),
-          if (!finished) item(l10n.cancel, () => run(() => repo.cancel(t.id))),
+          // A guest's files cannot be paused, resumed or cancelled here: the
+          // page must stay open (SPEC §4).
+          if (!t.isGuest) ...[
+            if (t.waitsForWifi)
+              item(l10n.downloadNow, () => run(() => repo.accept(t.id)))
+            else if (t.isMoving || phase == TransferPhase.held)
+              item(l10n.pause, () => run(() => repo.pause(t.id)))
+            else if (phase == TransferPhase.paused)
+              item(l10n.resume, () => run(() => repo.resume(t.id))),
+          ],
+          if (!finished && !t.isGuest)
+            item(l10n.cancel, () => run(() => repo.cancel(t.id))),
           if (t.offersSendAgain)
             item(l10n.sendAgain, () {
               Navigator.of(sheet).pop();
@@ -281,6 +286,7 @@ String transferTitle(AppLocalizations l10n, Transfer t) => switch (t.files) {
 
 /// "To @x" / "From @x".
 String peerLabel(AppLocalizations l10n, Transfer t) {
+  if (t.isGuest) return l10n.guestPeerLabel;
   final peer = t.peer ?? '';
   return t.isOutgoing ? l10n.toUser(peer) : l10n.fromUser(peer);
 }

@@ -271,7 +271,10 @@ fn platform_keys_reattach_and_an_invalidated_key_resets_the_identity() {
         .expect("reattach");
         assert!(reattached && Arc::ptr_eq(&app, &b));
         // A cancelled unlock leaves the device unregistered (nothing written).
-        let e = app.register("alice".into()).await.expect_err("cancelled");
+        let e = app
+            .register("alice".into(), Default::default())
+            .await
+            .expect_err("cancelled");
         assert!(
             matches!(e.code, C::UnlockCancelled | C::ServerUnreachable),
             "{e:?}"
@@ -330,4 +333,76 @@ fn reports_wait_in_a_durable_outbox_while_the_device_is_not_registered() {
         assert_eq!(q.pending(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     });
+}
+
+#[test]
+fn recovery_calls_without_an_open_request_say_so_and_a_bad_name_is_refused() {
+    runtime().block_on(async {
+        let dir = temp_dir();
+        let (app, _) = init(config(&dir), KeyMode::Software).await.expect("init");
+        let id = app.identity().expect("identity");
+        assert_eq!(id.kind, IdentityKind::Unregistered);
+        assert_eq!(id.pending_recovery, None);
+
+        let e = app.recovery_status().await.expect_err("none open");
+        assert_eq!(e.code, C::NoRecovery);
+        let e = app.cancel_recovery().await.expect_err("none open");
+        assert_eq!(e.code, C::NoRecovery);
+        let e = app
+            .recover_username("X".into(), Default::default())
+            .await
+            .expect_err("invalid");
+        assert_eq!(e.code, C::InvalidUsername);
+
+        // Nothing listens on the server address: the request fails cleanly and leaves
+        // no pending record behind.
+        let e = app
+            .recover_username("alice".into(), Default::default())
+            .await
+            .expect_err("unreachable");
+        assert_eq!(e.code, C::ServerUnreachable);
+        assert_eq!(app.identity().expect("identity").pending_recovery, None);
+        app.shutdown().await.expect("shutdown");
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn guest_calls_need_a_registration_and_say_nothing_is_running() {
+    runtime().block_on(async {
+        let dir = temp_dir();
+        let (app, _) = init(config(&dir), KeyMode::Software).await.expect("init");
+        let e = app.guest_start().await.expect_err("not registered");
+        assert_eq!(e.code, C::NotRegistered);
+        let status = app.guest_status().await.expect("status");
+        assert!(status.link.is_none() && status.waiting.is_empty());
+        let e = app
+            .guest_allow("AAAAAAAAAAAAAAAAAAAAAA".into())
+            .await
+            .expect_err("no link");
+        assert_eq!(e.code, C::NotAllowed);
+        let e = app
+            .guest_decline("not a batch".into())
+            .await
+            .expect_err("bad id");
+        assert_eq!(e.code, C::UnknownTransfer);
+        app.guest_stop().await;
+    });
+}
+
+#[test]
+fn a_guest_transfer_has_no_username_and_is_marked() {
+    let mut m = Model::new(identity_status(None, false, None));
+    let mut r = record(9, HistoryOutcome::Active);
+    r.direction = HistoryDirection::Incoming;
+    r.peer = synk_core::guest::GUEST_PEER;
+    m.load_history(vec![r]);
+    let views = m.views();
+    assert_eq!(views.len(), 1);
+    assert!(views[0].is_guest);
+    assert_eq!(views[0].peer, None);
+    let mut other = record(8, HistoryOutcome::Active);
+    other.direction = HistoryDirection::Incoming;
+    m.load_history(vec![other]);
+    assert!(m.views().iter().any(|v| !v.is_guest));
 }

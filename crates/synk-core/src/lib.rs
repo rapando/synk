@@ -13,9 +13,11 @@
 //! engine's contact policy, address book, and relay (see [`link`]).
 
 pub mod contacts;
+pub mod device;
 pub mod engine;
 pub mod events;
 mod files;
+pub mod guest;
 pub mod history;
 pub mod identity;
 pub mod keystore;
@@ -28,6 +30,7 @@ pub mod tree;
 mod wire;
 
 pub use contacts::{AddressBook, ContactPolicy, MemoryDirectory, PeerStatus};
+pub use device::{DeviceDescriptor, device_fingerprint};
 pub use engine::{
     AcceptAll, AcceptDecision, AcceptPolicy, Checkpointing, Engine, EngineConfig, EngineControl,
     EngineError, EventReceiver, FileNameError, Retry, TransferError, TransferObserver, Tuning,
@@ -39,8 +42,10 @@ pub use identity::{
     DeviceSigner, HoldSecret, LocalIdentity, SignError, SignFuture, SignPurpose,
     SoftwareDeviceSigner, TransportSecret,
 };
-pub use keystore::{FileSecretStore, KeyStore, KeyStoreError, MemorySecretStore, SecretStore};
-pub use link::{LinkConfig, LinkError, LinkEvent, LinkState, ServerLink};
+pub use keystore::{
+    FileSecretStore, KeyStore, KeyStoreError, MemorySecretStore, PendingRecovery, SecretStore,
+};
+pub use link::{LinkConfig, LinkError, LinkEvent, LinkState, RecoveryOutcome, ServerLink};
 pub use net::{Congestion, NetStatus, RelayState, TransportTuning};
 pub use store::{FileStore, MemoryStore, StoredTransfer, TransferStore};
 

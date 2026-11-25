@@ -24,12 +24,17 @@ The Stitch designs in `designs/` set the visual style. They are too crowded, so 
 | Set up | Username field with live availability, one button that triggers native unlock. No QR pairing. |
 | Chats | "My devices" pinned on top, "People" below. Row = name, last file + state, time. Plus button adds a person. |
 | Add a person | Username field with Add; "Share invite link" (single use, expiring); Waiting list of one-sided adds with Cancel. No requests from strangers. |
+| Receive from anyone | Mac app only. Entry row on Add a person opens a sheet: QR code, link, 15-minute countdown, **Copy link** (the one primary action), Stop (text), "Use this only on a network you trust." No Wi-Fi: only "Connect to Wi-Fi to receive from anyone" and no link. Ended: "This link has expired" and New link. |
+| Guest approval | Sheet "Allow these files?" that cannot be dismissed without an answer and shows only while the app is unlocked: "Says it is" (the guest's own claim), Address, Files (count · size), up to five names, **Allow** (primary), Decline. Never a notification with file names. |
+| Guest conversation | A "Guest" row under People, line "Not verified · file · state", never matched to a contact; header "Guest" and "Not verified · Direct"; normal file bubbles; no composer, pause, cancel or send again; newest 10 of this run. |
 | Invite confirmation | Opened from an invite link: "Connect with @name?" with Connect / Not now, and a "This is my device" switch. |
 | Conversation | Header with username and one-word route. File bubbles, each with an optional short note under the file. Composer: attach, "Add a note" once files are picked, send. No text-only messages. Connection-lost banner when offline. |
 | Transfer details | Bottom sheet (right-hand panel on desktop): percent, bytes, speed, time left, route, compression, verified parts, Pause/Cancel. |
 | Transfers | Active (with total speed), Waiting, Done today. Single Pause all / Resume all control. |
 | You | Username + QR code, saved devices, settings: mobile data, compression, save location. |
 | Desktop | Two columns: chat list left, conversation right, drag-and-drop to send. No tab bar: the sidebar's bottom holds two rows, a Transfers summary ("2 active · 94 MB/s", opens Transfers in the right pane) and a You row (avatar + @username, opens You in the right pane). |
+
+Guest receive wording: "Receive from anyone", "Copy link", "Stop", "Allow", "Decline", "Guest", "Not verified", "Connect to Wi-Fi to receive from anyone", "Use this only on a network you trust." Words such as token, key, subnet, HTTP or port never appear on screen.
 
 Dark theme only in v1. Files over 100 MB on mobile data ask once per send ("Send now" / "Wait for Wi-Fi"). The approved mockups are in the review artifact linked from SPEC §7.
 

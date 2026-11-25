@@ -100,7 +100,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactView dco_decode_box_autoadd_contact_view(dynamic raw);
 
   @protected
+  DeviceDescriptor dco_decode_box_autoadd_device_descriptor(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  GuestLinkView dco_decode_box_autoadd_guest_link_view(dynamic raw);
+
+  @protected
+  GuestOfferView dco_decode_box_autoadd_guest_offer_view(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
@@ -110,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LinkStatus dco_decode_box_autoadd_link_status(dynamic raw);
+
+  @protected
+  PendingRecoveryView dco_decode_box_autoadd_pending_recovery_view(dynamic raw);
 
   @protected
   SynkConfig dco_decode_box_autoadd_synk_config(dynamic raw);
@@ -136,6 +148,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactView dco_decode_contact_view(dynamic raw);
 
   @protected
+  DeviceDescriptor dco_decode_device_descriptor(dynamic raw);
+
+  @protected
   DeviceKeyAnswer dco_decode_device_key_answer(dynamic raw);
 
   @protected
@@ -149,6 +164,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileView dco_decode_file_view(dynamic raw);
+
+  @protected
+  GuestFileView dco_decode_guest_file_view(dynamic raw);
+
+  @protected
+  GuestLinkView dco_decode_guest_link_view(dynamic raw);
+
+  @protected
+  GuestOfferView dco_decode_guest_offer_view(dynamic raw);
+
+  @protected
+  GuestStatusView dco_decode_guest_status_view(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -190,6 +217,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileView> dco_decode_list_file_view(dynamic raw);
 
   @protected
+  List<GuestFileView> dco_decode_list_guest_file_view(dynamic raw);
+
+  @protected
+  List<GuestOfferView> dco_decode_list_guest_offer_view(dynamic raw);
+
+  @protected
   List<InviteSummaryView> dco_decode_list_invite_summary_view(dynamic raw);
 
   @protected
@@ -220,6 +253,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  GuestLinkView? dco_decode_opt_box_autoadd_guest_link_view(dynamic raw);
+
+  @protected
+  GuestOfferView? dco_decode_opt_box_autoadd_guest_offer_view(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
@@ -227,6 +266,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LinkStatus? dco_decode_opt_box_autoadd_link_status(dynamic raw);
+
+  @protected
+  PendingRecoveryView? dco_decode_opt_box_autoadd_pending_recovery_view(
+    dynamic raw,
+  );
 
   @protected
   SynkError? dco_decode_opt_box_autoadd_synk_error(dynamic raw);
@@ -247,7 +291,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PauseKind dco_decode_pause_kind(dynamic raw);
 
   @protected
+  PendingRecoveryView dco_decode_pending_recovery_view(dynamic raw);
+
+  @protected
   Phase dco_decode_phase(dynamic raw);
+
+  @protected
+  RecoveryProgress dco_decode_recovery_progress(dynamic raw);
+
+  @protected
+  RecoveryState dco_decode_recovery_state(dynamic raw);
 
   @protected
   RelayStateKind dco_decode_relay_state_kind(dynamic raw);
@@ -374,7 +427,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactView sse_decode_box_autoadd_contact_view(SseDeserializer deserializer);
 
   @protected
+  DeviceDescriptor sse_decode_box_autoadd_device_descriptor(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  GuestLinkView sse_decode_box_autoadd_guest_link_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GuestOfferView sse_decode_box_autoadd_guest_offer_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
@@ -386,6 +454,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LinkStatus sse_decode_box_autoadd_link_status(SseDeserializer deserializer);
+
+  @protected
+  PendingRecoveryView sse_decode_box_autoadd_pending_recovery_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SynkConfig sse_decode_box_autoadd_synk_config(SseDeserializer deserializer);
@@ -418,6 +491,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ContactView sse_decode_contact_view(SseDeserializer deserializer);
 
   @protected
+  DeviceDescriptor sse_decode_device_descriptor(SseDeserializer deserializer);
+
+  @protected
   DeviceKeyAnswer sse_decode_device_key_answer(SseDeserializer deserializer);
 
   @protected
@@ -431,6 +507,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileView sse_decode_file_view(SseDeserializer deserializer);
+
+  @protected
+  GuestFileView sse_decode_guest_file_view(SseDeserializer deserializer);
+
+  @protected
+  GuestLinkView sse_decode_guest_link_view(SseDeserializer deserializer);
+
+  @protected
+  GuestOfferView sse_decode_guest_offer_view(SseDeserializer deserializer);
+
+  @protected
+  GuestStatusView sse_decode_guest_status_view(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -476,6 +564,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileView> sse_decode_list_file_view(SseDeserializer deserializer);
 
   @protected
+  List<GuestFileView> sse_decode_list_guest_file_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GuestOfferView> sse_decode_list_guest_offer_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<InviteSummaryView> sse_decode_list_invite_summary_view(
     SseDeserializer deserializer,
   );
@@ -516,6 +614,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  GuestLinkView? sse_decode_opt_box_autoadd_guest_link_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GuestOfferView? sse_decode_opt_box_autoadd_guest_offer_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
@@ -525,6 +633,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LinkStatus? sse_decode_opt_box_autoadd_link_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PendingRecoveryView? sse_decode_opt_box_autoadd_pending_recovery_view(
     SseDeserializer deserializer,
   );
 
@@ -553,7 +666,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PauseKind sse_decode_pause_kind(SseDeserializer deserializer);
 
   @protected
+  PendingRecoveryView sse_decode_pending_recovery_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Phase sse_decode_phase(SseDeserializer deserializer);
+
+  @protected
+  RecoveryProgress sse_decode_recovery_progress(SseDeserializer deserializer);
+
+  @protected
+  RecoveryState sse_decode_recovery_state(SseDeserializer deserializer);
 
   @protected
   RelayStateKind sse_decode_relay_state_kind(SseDeserializer deserializer);
@@ -716,7 +840,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_device_descriptor(
+    DeviceDescriptor self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_guest_link_view(
+    GuestLinkView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_guest_offer_view(
+    GuestOfferView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_i_64(
@@ -733,6 +875,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_link_status(
     LinkStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_pending_recovery_view(
+    PendingRecoveryView self,
     SseSerializer serializer,
   );
 
@@ -776,6 +924,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_contact_view(ContactView self, SseSerializer serializer);
 
   @protected
+  void sse_encode_device_descriptor(
+    DeviceDescriptor self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_device_key_answer(
     DeviceKeyAnswer self,
     SseSerializer serializer,
@@ -795,6 +949,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_file_view(FileView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_guest_file_view(GuestFileView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_guest_link_view(GuestLinkView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_guest_offer_view(
+    GuestOfferView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_guest_status_view(
+    GuestStatusView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -848,6 +1020,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_file_view(List<FileView> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_guest_file_view(
+    List<GuestFileView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_guest_offer_view(
+    List<GuestOfferView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_invite_summary_view(
     List<InviteSummaryView> self,
     SseSerializer serializer,
@@ -899,6 +1083,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_guest_link_view(
+    GuestLinkView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_guest_offer_view(
+    GuestOfferView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
     SseSerializer serializer,
@@ -913,6 +1109,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_link_status(
     LinkStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_pending_recovery_view(
+    PendingRecoveryView? self,
     SseSerializer serializer,
   );
 
@@ -947,7 +1149,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_pause_kind(PauseKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_pending_recovery_view(
+    PendingRecoveryView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_phase(Phase self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_recovery_progress(
+    RecoveryProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_recovery_state(RecoveryState self, SseSerializer serializer);
 
   @protected
   void sse_encode_relay_state_kind(

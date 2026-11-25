@@ -10,6 +10,7 @@ import 'package:synk/app.dart';
 import 'package:synk/engine/fake_engine.dart';
 import 'package:synk/engine/models.dart';
 import 'package:synk/engine/providers.dart';
+import 'package:synk/lock/app_lock.dart';
 import 'package:synk/state/clock.dart';
 import 'package:synk/screens/navigation.dart';
 import 'package:synk/platform/file_actions.dart';
@@ -77,11 +78,17 @@ Future<AppHarness> pumpApp(
   bool photoPicker = false,
   TargetPlatform? platform,
   String deviceName = 'Pixel 9',
+
+  /// Replaces the built `deviceInfo` (identity fields for the descriptor).
+  DeviceInfo? deviceInfo,
   Map<String, Object> prefs = const {},
   EngineStarter? starter,
   List<PlatformEntry> initialEntries = const [],
   void Function(AppHarness harness)? setUp,
   List<Override> overrides = const [],
+
+  /// The app lock (null: none, like most tests).
+  AppLock? lock,
 }) async {
   // The theme (and so the iOS or Android chrome) follows the target
   // platform; tests run as Android unless they ask otherwise.
@@ -109,11 +116,13 @@ Future<AppHarness> pumpApp(
           starter ?? () => harness.start.future,
         ),
         deviceInfoProvider.overrideWith(
-          (ref) async => DeviceInfo(
-            name: deviceName,
-            biometrics: biometrics,
-            biometricKind: biometricKind,
-          ),
+          (ref) async =>
+              deviceInfo ??
+              DeviceInfo(
+                name: deviceName,
+                biometrics: biometrics,
+                biometricKind: biometricKind,
+              ),
         ),
         isMacOSProvider.overrideWithValue(macOS),
         photoPickerEnabledProvider.overrideWithValue(photoPicker),
@@ -135,7 +144,7 @@ Future<AppHarness> pumpApp(
         }),
         ...overrides,
       ],
-      child: const SynkApp(),
+      child: SynkApp(lock: lock),
     ),
   );
   await tester.pumpAndSettle();

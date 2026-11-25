@@ -23,6 +23,8 @@ synk-proto.workspace = true
 flutter_rust_bridge.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
+# Lists the network interfaces for guest receive (already in the lockfile through iroh).
+netdev = "0.46"
 
 [lints]
 workspace = true

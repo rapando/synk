@@ -64,6 +64,10 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// Cancels an open invite.
   Future<void> cancelInvite({required String id});
 
+  /// Withdraws the open recovery request (`Closed`; `Approved` if it was approved in
+  /// the meantime). A network error keeps the request.
+  Future<RecoveryProgress> cancelRecovery();
+
   /// Reads the account status from the server now and returns the identity with it
   /// (the "Check again" button). `IdentityChanged` follows when it changed.
   Future<IdentityStatus> checkAccountStatus();
@@ -86,6 +90,29 @@ abstract class SynkEngine implements RustOpaqueInterface {
 
   /// The one event stream. A new call replaces the previous listener (re-attach).
   Stream<AppEvent> events();
+
+  /// Allows a waiting batch (`GuestOfferView::batch`): the guest's page may send.
+  /// `StorageFull` when the files no longer fit.
+  Future<void> guestAllow({required String batch});
+
+  /// Declines a waiting batch; nothing was written.
+  Future<void> guestDecline({required String batch});
+
+  /// Starts a guest-receive link: a sender without Synk, on the same local network,
+  /// opens it in a browser and sends files after the owner allows each batch. The link
+  /// is a secret: show it to the owner, never log it. Returns the running link if one
+  /// exists. `NoLocalNetwork` when the device has no Wi-Fi or Ethernet address (VPN,
+  /// tunnel, bridge, virtual and sharing interfaces are never used). Batches waiting
+  /// for an answer arrive as `GuestWaiting` events; allowed ones are ordinary incoming
+  /// transfers with `is_guest`.
+  Future<GuestLinkView> guestStart();
+
+  /// The running link (if any) and the batches waiting for an answer; take it after
+  /// subscribing to `events` (a re-attached isolate asks again).
+  Future<GuestStatusView> guestStatus();
+
+  /// Ends the link at once; batches in flight are cancelled and partial data removed.
+  Future<void> guestStop();
 
   /// Unregistered, registered, or key invalidated.
   Future<IdentityStatus> identityStatus();
@@ -111,12 +138,32 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// Who an invite (link or token) connects to; uses nothing up.
   Future<InvitePreviewView> previewInvite({required String link});
 
+  /// Username recovery (the device's data was wiped, its old key is gone): asks the
+  /// administrator to give the taken `username` to this device's new key (one unlock
+  /// prompt, like `register`). The returned identity carries `pending_recovery`; the
+  /// request survives restarts. Errors: `UsernameNotTaken` (register it instead),
+  /// `RecoveryPending`, `AlreadyRegistered`, `RateLimited`.
+  Future<IdentityStatus> recoverUsername({
+    required String username,
+    required DeviceDescriptor device,
+  });
+
+  /// Polls the open recovery request. `Approved`: the username is this device's and
+  /// the account is active (identity `Registered`, engine started). `Rejected` and
+  /// `Closed`: the request is cleared and the unused keys replaced. `NoRecovery` if
+  /// none is open.
+  Future<RecoveryProgress> recoveryStatus();
+
   /// Re-reads the contact list from the server.
   Future<ContactList> refreshContacts();
 
   /// Registers `username` (one unlock prompt signs the certificate and the proof).
-  /// `UsernameTaken` if someone has it. Starts the engine afterwards.
-  Future<IdentityStatus> register({required String username});
+  /// `UsernameTaken` if someone has it. Starts the engine afterwards. `device` is
+  /// recorded by the server for later recovery requests.
+  Future<IdentityStatus> register({
+    required String username,
+    required DeviceDescriptor device,
+  });
 
   /// Removes a contact (both sides) or withdraws a waiting add.
   Future<void> removeContact({required String username});

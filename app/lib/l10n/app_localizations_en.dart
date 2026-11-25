@@ -457,6 +457,64 @@ class AppLocalizationsEn extends AppLocalizations {
   String get checkAgain => 'Check again';
 
   @override
+  String recoverUsername(String name) {
+    return 'Recover @$name';
+  }
+
+  @override
+  String recoverConfirmTitle(String name) {
+    return 'Recover @$name?';
+  }
+
+  @override
+  String recoverConfirmBody(String name) {
+    return 'Ask the administrator to give @$name to this device? Only do this if @$name was yours.';
+  }
+
+  @override
+  String get recoverSend => 'Send request';
+
+  @override
+  String get recoveryWaitingTitle => 'Waiting for approval';
+
+  @override
+  String recoveryWaitingBody(String name) {
+    return 'We asked the administrator to give @$name to this device. This can take a while. You can close the app; we\'ll keep the request.';
+  }
+
+  @override
+  String recoveryDaysLeft(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Request kept for $days more days',
+      one: 'Request kept for 1 more day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get recoveryCancel => 'Cancel request';
+
+  @override
+  String get recoveryCancelTitle => 'Cancel the request?';
+
+  @override
+  String recoveryCancelBody(String name) {
+    return 'The administrator will no longer be asked to give @$name to this device.';
+  }
+
+  @override
+  String get recoveryKeep => 'Keep waiting';
+
+  @override
+  String get recoveryRejected =>
+      'The administrator did not approve this request.';
+
+  @override
+  String get recoveryClosed => 'This request ended. You can send a new one.';
+
+  @override
   String get notApprovedTitle => 'Not approved';
 
   @override
@@ -891,4 +949,90 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sendTo => 'Send to';
+
+  @override
+  String get receiveFromAnyone => 'Receive from anyone';
+
+  @override
+  String get receiveFromAnyoneHint =>
+      'Let someone without Synk send you files on this Wi-Fi.';
+
+  @override
+  String get guestNoNetwork => 'Connect to Wi-Fi to receive from anyone';
+
+  @override
+  String get guestTrust => 'Use this only on a network you trust.';
+
+  @override
+  String get guestCopyLink => 'Copy link';
+
+  @override
+  String get guestStop => 'Stop';
+
+  @override
+  String get guestQrLabel => 'Code for the receive link';
+
+  @override
+  String get guestExpiredTitle => 'This link has expired';
+
+  @override
+  String get guestExpiredBody => 'Make a new link to receive again.';
+
+  @override
+  String get guestNewLink => 'New link';
+
+  @override
+  String get guestRow => 'Guest';
+
+  @override
+  String get guestNotVerified => 'Not verified';
+
+  @override
+  String get guestPeerLabel => 'From a guest';
+
+  @override
+  String get guestAskTitle => 'Allow these files?';
+
+  @override
+  String get guestAskDevice => 'Says it is';
+
+  @override
+  String get guestAskAddress => 'Address';
+
+  @override
+  String get guestAskFiles => 'Files';
+
+  @override
+  String guestAskMore(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n more',
+      one: '1 more',
+    );
+    return 'and $_temp0';
+  }
+
+  @override
+  String get guestUnknownDevice => 'Unknown device';
+
+  @override
+  String get guestAllow => 'Allow';
+
+  @override
+  String get guestDecline => 'Decline';
+
+  @override
+  String guestDeclined(int n, String device) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n files',
+      one: '1 file',
+    );
+    return 'Declined $_temp0 from $device.';
+  }
+
+  @override
+  String get guestNoSpace => 'There is not enough space for these files.';
 }

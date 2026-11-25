@@ -16,6 +16,7 @@ import '../l10n/app_localizations.dart';
 import '../platform/file_picker.dart';
 import '../state/clock.dart';
 import '../state/drafts.dart';
+import '../state/guest_receive.dart';
 import '../state/pending_sends.dart';
 import '../state/platform_info.dart';
 import '../theme/glyphs.dart';
@@ -59,6 +60,9 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
   bool _sending = false;
 
   String get _username => widget.username;
+
+  /// The Guest conversation (receive only; SPEC §4 "Guest receive").
+  bool get _guest => widget.username == guestKey;
 
   @override
   void initState() {
@@ -177,7 +181,10 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     final linkOffline = ref.watch(
       linkInfoProvider.select((l) => l.connection == LinkConnection.offline),
     );
-    final route = ref.watch(conversationProvider(_username).select(_liveRoute));
+    final route = ref.watch(
+      (_guest ? guestConversationProvider : conversationProvider(_username))
+          .select(_liveRoute),
+    );
     final keyChanged = contact?.status == ContactStatus.keyChanged;
     final canSend = contact?.canSend ?? false;
     final draft = ref.watch(draftProvider(_username));
@@ -189,7 +196,9 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     });
 
     final online = !linkOffline && (contact?.online ?? false);
-    final (String word, Presence presence, Color? dotColor) = !online
+    final (String word, Presence presence, Color? dotColor) = _guest
+        ? (l10n.routeDirect, Presence.online, null)
+        : !online
         ? (l10n.statusOffline, Presence.offline, null)
         : route == TransferRoute.relayed
         ? (l10n.routeRelayed, Presence.online, SynkColors.cyan)
@@ -200,8 +209,18 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
       children: [
         StatusDot(presence, color: dotColor),
         const SizedBox(width: SynkSpace.s5),
-        Text(word, style: SynkText.status),
+        Text(
+          _guest
+              ? [l10n.guestNotVerified, word].join(l10n.statusSeparator)
+              : word,
+          style: SynkText.status,
+        ),
       ],
+    );
+    final title = _guest ? l10n.guestRow : '@$_username';
+    const guestAvatar = SynkAvatar.device(
+      glyph: SynkGlyph.user,
+      size: SynkAvatarSize.header,
     );
     final titleStyle = SynkText.monoLarge.copyWith(fontWeight: FontWeight.w500);
     final header = DecoratedBox(
@@ -213,10 +232,12 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
       ),
       child: context.isIOS
           ? SynkCenteredTopBar(
-              title: '@$_username',
+              title: title,
               titleStyle: titleStyle,
               onBack: widget.onBack,
-              avatar: contact?.isMine ?? false
+              avatar: _guest
+                  ? guestAvatar
+                  : contact?.isMine ?? false
                   ? const SynkAvatar.device(
                       glyph: SynkGlyph.phone,
                       size: SynkAvatarSize.header,
@@ -225,7 +246,7 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
               subtitle: routeLine,
             )
           : SynkTopBar(
-              title: '@$_username',
+              title: title,
               titleStyle: titleStyle,
               onBack: widget.onBack,
               subtitle: routeLine,
@@ -288,7 +309,7 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
             onOpenDetails: _openDetails,
           ),
         ),
-        SafeArea(top: false, child: composer),
+        if (!_guest) SafeArea(top: false, child: composer),
       ],
     );
 
@@ -463,7 +484,12 @@ class _Messages extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final lines = ref.watch(conversationProvider(username).select(_Lines.of));
+    final lines = ref.watch(
+      (username == guestKey
+              ? guestConversationProvider
+              : conversationProvider(username))
+          .select(_Lines.of),
+    );
     final entries = lines.entries;
     // Newest at the bottom: a reversed list stays at the newest line as
     // lines arrive, and keeps its place when the person has scrolled up. The
@@ -574,7 +600,9 @@ class _BubbleTile extends ConsumerWidget {
     final last = index == t.files.length - 1;
     final repo = ref.read(transfersRepositoryProvider);
     void run(Future<void> Function() call) => runTransferCall(context, call);
-    final paused = t.status.phase == TransferPhase.paused && !t.waitsForWifi;
+    final guest = t.isGuest;
+    final paused =
+        !guest && t.status.phase == TransferPhase.paused && !t.waitsForWifi;
     return FileBubble(
       item: item,
       widthFraction: desktop
@@ -582,12 +610,16 @@ class _BubbleTile extends ConsumerWidget {
           : SynkSizes.bubbleFraction,
       onTap: () => onOpenDetails(id, index),
       onMenu: () => showTransferMenu(context, ref, t, fileIndex: index),
-      onPause: moving ? () => run(() => repo.pause(id)) : null,
+      onPause: moving && !guest ? () => run(() => repo.pause(id)) : null,
       onResume: paused ? () => run(() => repo.resume(id)) : null,
       onSendAgain: last && t.offersSendAgain
           ? () => sendAgainOrPick(context, ref, t)
           : null,
-      onRetry: last && !t.isOutgoing && t.status.phase == TransferPhase.failed
+      onRetry:
+          last &&
+              !guest &&
+              !t.isOutgoing &&
+              t.status.phase == TransferPhase.failed
           ? () => run(() => repo.retry(id))
           : null,
       onDownloadNow: last && t.waitsForWifi

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Whether the server lets this account work (PROTOCOL §8.2 "Account approval").
 enum AccountStatusKind {
@@ -78,6 +78,12 @@ class AppEvent {
   /// `IdentityChanged`, `IdentityInvalidated`.
   final IdentityStatus? identity;
 
+  /// `GuestWaiting`.
+  final GuestOfferView? guestOffer;
+
+  /// `GuestGone`: the batch id.
+  final String? guestBatch;
+
   const AppEvent({
     required this.kind,
     required this.seq,
@@ -87,6 +93,8 @@ class AppEvent {
     this.username,
     this.link,
     this.identity,
+    this.guestOffer,
+    this.guestBatch,
   });
 
   @override
@@ -98,7 +106,9 @@ class AppEvent {
       contacts.hashCode ^
       username.hashCode ^
       link.hashCode ^
-      identity.hashCode;
+      identity.hashCode ^
+      guestOffer.hashCode ^
+      guestBatch.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -112,7 +122,9 @@ class AppEvent {
           contacts == other.contacts &&
           username == other.username &&
           link == other.link &&
-          identity == other.identity;
+          identity == other.identity &&
+          guestOffer == other.guestOffer &&
+          guestBatch == other.guestBatch;
 }
 
 /// What an [`AppEvent`] is about.
@@ -146,6 +158,17 @@ enum AppEventKind {
 
   /// Events were dropped (the app did not keep up): take a new snapshot.
   resync,
+
+  /// `guest_offer`: a guest's batch waits for Allow or Decline.
+  guestWaiting,
+
+  /// `guest_batch`: a waiting batch is gone without an answer (timed out, the guest
+  /// cancelled, or the link stopped).
+  guestGone,
+
+  /// The guest link ended (stopped, window over with nothing active, or the network
+  /// went away).
+  guestEnded,
 }
 
 /// Everything the UI shows, at once (on start and after a re-attach).
@@ -280,6 +303,59 @@ class ContactView {
           isMine == other.isMine &&
           status == other.status &&
           since == other.since;
+}
+
+/// What the device tells the server about itself, so the administrator can tell whether
+/// a recovery request comes from the same device that registered the username. Filled
+/// by the platform layer. Text is trimmed and cut to 64 characters by the engine.
+class DeviceDescriptor {
+  /// `android`, `ios`, `macos`, or `other`.
+  final String platform;
+
+  /// An id that survives clearing the app's data (Android `ANDROID_ID`, macOS hardware
+  /// UUID, iOS a Keychain-kept random id). Never sent: only a hash of it. Empty when
+  /// unknown: registration then sends no device record and a recovery request carries
+  /// a random fingerprint (so it never falsely matches).
+  final String stableId;
+
+  /// Hardware model, e.g. `Pixel 8`.
+  final String model;
+
+  /// OS and version, e.g. `Android 15`.
+  final String os;
+
+  /// The name the owner gave the device, e.g. `Sam's phone`.
+  final String name;
+
+  const DeviceDescriptor({
+    required this.platform,
+    required this.stableId,
+    required this.model,
+    required this.os,
+    required this.name,
+  });
+
+  static Future<DeviceDescriptor> default_() =>
+      RustLib.instance.api.crateApiTypesDeviceDescriptorDefault();
+
+  @override
+  int get hashCode =>
+      platform.hashCode ^
+      stableId.hashCode ^
+      model.hashCode ^
+      os.hashCode ^
+      name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeviceDescriptor &&
+          runtimeType == other.runtimeType &&
+          platform == other.platform &&
+          stableId == other.stableId &&
+          model == other.model &&
+          os == other.os &&
+          name == other.name;
 }
 
 /// Answer of the `device_key(create)` callback.
@@ -438,6 +514,120 @@ class FileView {
           savedPath == other.savedPath;
 }
 
+/// One file of a waiting batch: the cleaned name and the declared size.
+class GuestFileView {
+  /// Cleaned name (no control or bidirectional characters).
+  final String name;
+
+  /// Declared bytes.
+  final PlatformInt64 size;
+
+  const GuestFileView({required this.name, required this.size});
+
+  @override
+  int get hashCode => name.hashCode ^ size.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuestFileView &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          size == other.size;
+}
+
+/// A running guest-receive link (SPEC §4 "Guest receive"). The link is a secret (its
+/// token and key give anyone who holds it the right to send): show it to the owner
+/// only, never log it.
+class GuestLinkView {
+  /// `http://<local address>:<port>/g/<token>#k=<key>`.
+  final String link;
+
+  /// Seconds left in which new batches may start, when this was read.
+  final int windowLeftSecs;
+
+  const GuestLinkView({required this.link, required this.windowLeftSecs});
+
+  @override
+  int get hashCode => link.hashCode ^ windowLeftSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuestLinkView &&
+          runtimeType == other.runtimeType &&
+          link == other.link &&
+          windowLeftSecs == other.windowLeftSecs;
+}
+
+/// What the owner is asked to allow.
+class GuestOfferView {
+  /// To pass to `guest_allow` / `guest_decline`.
+  final String batch;
+
+  /// The guest's own claim of its device, cleaned. Show it as a claim.
+  final String device;
+
+  /// The sender's network address.
+  final String from;
+
+  /// Files in order.
+  final List<GuestFileView> files;
+
+  /// Total declared bytes.
+  final PlatformInt64 totalBytes;
+
+  const GuestOfferView({
+    required this.batch,
+    required this.device,
+    required this.from,
+    required this.files,
+    required this.totalBytes,
+  });
+
+  @override
+  int get hashCode =>
+      batch.hashCode ^
+      device.hashCode ^
+      from.hashCode ^
+      files.hashCode ^
+      totalBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuestOfferView &&
+          runtimeType == other.runtimeType &&
+          batch == other.batch &&
+          device == other.device &&
+          from == other.from &&
+          files == other.files &&
+          totalBytes == other.totalBytes;
+}
+
+/// The guest link now: nothing (`link` is `None`) or a running link, and the batches
+/// waiting for an answer.
+class GuestStatusView {
+  /// The running link.
+  final GuestLinkView? link;
+
+  /// Batches waiting for Allow or Decline.
+  final List<GuestOfferView> waiting;
+
+  const GuestStatusView({this.link, required this.waiting});
+
+  @override
+  int get hashCode => link.hashCode ^ waiting.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GuestStatusView &&
+          runtimeType == other.runtimeType &&
+          link == other.link &&
+          waiting == other.waiting;
+}
+
 /// Which identity the device has.
 enum IdentityKind {
   /// No username yet (first launch, or after a reset).
@@ -462,14 +652,25 @@ class IdentityStatus {
   /// The account's status on the server (`Unknown` when not registered).
   final AccountStatusKind account;
 
+  /// An open username-recovery request ("a recovery request for @name is waiting").
+  /// Only while `kind` is `Unregistered`; survives app restarts. Cleared when the
+  /// request is approved (the identity becomes `Registered`), rejected, closed, or
+  /// cancelled.
+  final PendingRecoveryView? pendingRecovery;
+
   const IdentityStatus({
     required this.kind,
     this.username,
     required this.account,
+    this.pendingRecovery,
   });
 
   @override
-  int get hashCode => kind.hashCode ^ username.hashCode ^ account.hashCode;
+  int get hashCode =>
+      kind.hashCode ^
+      username.hashCode ^
+      account.hashCode ^
+      pendingRecovery.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -478,7 +679,8 @@ class IdentityStatus {
           runtimeType == other.runtimeType &&
           kind == other.kind &&
           username == other.username &&
-          account == other.account;
+          account == other.account &&
+          pendingRecovery == other.pendingRecovery;
 }
 
 /// Who an invite connects to.
@@ -667,6 +869,28 @@ enum PauseKind {
   error,
 }
 
+/// An open username-recovery request.
+class PendingRecoveryView {
+  /// The username being recovered, without `@`.
+  final String username;
+
+  /// Unix seconds after which the server drops an unanswered request.
+  final PlatformInt64 expiresAt;
+
+  const PendingRecoveryView({required this.username, required this.expiresAt});
+
+  @override
+  int get hashCode => username.hashCode ^ expiresAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendingRecoveryView &&
+          runtimeType == other.runtimeType &&
+          username == other.username &&
+          expiresAt == other.expiresAt;
+}
+
 /// A send's state in the UI vocabulary (SPEC §7). The same words apply per file
 /// ([`FileView::phase`]).
 enum Phase {
@@ -699,6 +923,45 @@ enum Phase {
 
   /// Cancelled by a person (`by_peer` says who).
   cancelled,
+}
+
+/// Answer of `recovery_status` and `cancel_recovery`.
+class RecoveryProgress {
+  /// Where the request stands.
+  final RecoveryState state;
+
+  /// The username the request was for, without `@`.
+  final String username;
+
+  const RecoveryProgress({required this.state, required this.username});
+
+  @override
+  int get hashCode => state.hashCode ^ username.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecoveryProgress &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          username == other.username;
+}
+
+/// Where a recovery request stands.
+enum RecoveryState {
+  /// Waiting for the administrator.
+  pending,
+
+  /// Approved: the username belongs to this device and the account is active
+  /// (`IdentityStatus` is `Registered`).
+  approved,
+
+  /// The administrator refused it. The request is cleared; register another name or
+  /// ask again.
+  rejected,
+
+  /// Withdrawn, replaced, expired, or unknown to the server. The request is cleared.
+  closed,
 }
 
 /// Connection to the relay.
@@ -959,11 +1222,28 @@ class SynkError implements FrbException {
 
 /// Stable error codes. Dart maps these to user-facing text.
 enum SynkErrorCode {
+  /// Guest receive: this device is not on a local network (no Wi-Fi or Ethernet with
+  /// a private address).
+  noLocalNetwork,
+
+  /// Guest receive: not enough free space for the batch.
+  storageFull,
+
   /// Not a valid username.
   invalidUsername,
 
   /// Someone else has this username.
   usernameTaken,
+
+  /// Recovery: nobody has this username; register it instead.
+  usernameNotTaken,
+
+  /// A recovery request is already open on this device: wait for the administrator or
+  /// cancel it first.
+  recoveryPending,
+
+  /// There is no open recovery request.
+  noRecovery,
 
   /// Register first.
   notRegistered,
@@ -1309,6 +1589,11 @@ class TransferView {
   /// Outgoing, ended without delivery, source files known: "Send again" works.
   final bool canSendAgain;
 
+  /// Received from a guest (a sender without Synk, SPEC §4 "Guest receive"): `peer`
+  /// is `None`, the label is "Guest · Not verified", the route is Direct, and
+  /// pause, cancel and send again do not apply.
+  final bool isGuest;
+
   const TransferView({
     required this.id,
     this.peer,
@@ -1324,6 +1609,7 @@ class TransferView {
     this.finishedAt,
     required this.live,
     required this.canSendAgain,
+    required this.isGuest,
   });
 
   @override
@@ -1341,7 +1627,8 @@ class TransferView {
       updatedAt.hashCode ^
       finishedAt.hashCode ^
       live.hashCode ^
-      canSendAgain.hashCode;
+      canSendAgain.hashCode ^
+      isGuest.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1361,7 +1648,8 @@ class TransferView {
           updatedAt == other.updatedAt &&
           finishedAt == other.finishedAt &&
           live == other.live &&
-          canSendAgain == other.canSendAgain;
+          canSendAgain == other.canSendAgain &&
+          isGuest == other.isGuest;
 }
 
 /// Result of [`crate::api::synk::validate_username`].

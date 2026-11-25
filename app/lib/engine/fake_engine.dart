@@ -87,8 +87,19 @@ class FakeEngine implements EngineBackend {
   /// The `names` of every `send`, in order (null: the file's own name).
   final List<List<String?>> sendNames = [];
 
-  /// Usernames someone else has (register fails with `usernameTaken`).
+  /// Usernames someone else has (register fails with `usernameTaken`;
+  /// [recoverUsername] needs the name to be in here, else `usernameNotTaken`).
   final Set<String> takenUsernames = {};
+
+  /// What the next [recoveryStatus] poll finds (then cleared; null or
+  /// [RecoveryState.pending] keeps the request waiting). `approved` makes the
+  /// device registered under the requested name, `rejected` and `closed` clear
+  /// the request. [cancelRecovery] closes it unless this is `approved`.
+  RecoveryState? recoveryDecision;
+
+  /// The descriptors passed to [register] and [recoverUsername], in order.
+  final List<DeviceDescriptor> registerDevices = [];
+  final List<DeviceDescriptor> recoverDevices = [];
 
   /// New registrations start [AccountStatus.pending] (the server requires
   /// approval); otherwise they start [AccountStatus.approved].
@@ -233,6 +244,7 @@ class FakeEngine implements EngineBackend {
           (phase == TransferPhase.failed ||
               phase == TransferPhase.cancelled ||
               phase == TransferPhase.expired),
+      isGuest: t.isGuest,
     );
   }
 
@@ -264,11 +276,12 @@ class FakeEngine implements EngineBackend {
   }
 
   Transfer _newTransfer({
-    required String peer,
+    String? peer,
     required TransferDirection direction,
     required Map<String, int> files,
     List<String>? names,
     String? note,
+    bool isGuest = false,
   }) {
     _ids += 1;
     final now = _clock();
@@ -302,6 +315,7 @@ class FakeEngine implements EngineBackend {
       createdAt: now,
       updatedAt: now,
       live: true,
+      isGuest: isGuest,
     );
   }
 
@@ -423,6 +437,62 @@ class FakeEngine implements EngineBackend {
     return t.id;
   }
 
+  // ---------------------------------------------------- guest receive
+
+  /// The link [guestStart] makes (a fixed fake: nothing listens).
+  static const guestLinkText =
+      'http://192.168.1.20:49152/g/fakeToken#k=fakeKey';
+
+  /// [guestStart] throws `noLocalNetwork` (no Wi-Fi or Ethernet).
+  bool noLocalNetwork = false;
+
+  /// [guestAllow] throws `storageFull`.
+  bool guestStorageFull = false;
+
+  GuestLink? _guestLink;
+  final List<GuestOffer> _guestWaiting = [];
+  final Map<String, GuestOffer> _guestAllowed = {};
+
+  /// The batches waiting for Allow or Decline.
+  List<GuestOffer> get guestWaiting => List.unmodifiable(_guestWaiting);
+
+  /// A guest's page offers a batch (waits for Allow). Returns its id.
+  String simulateGuestOffer(
+    Map<String, int> files, {
+    String device = 'iPhone',
+    String from = '192.168.1.42',
+  }) {
+    _ids += 1;
+    final offer = GuestOffer(
+      batch: 'batch-$_ids',
+      device: device,
+      from: from,
+      files: [
+        for (final e in files.entries) GuestFile(name: e.key, size: e.value),
+      ],
+      totalBytes: files.values.fold(0, (a, b) => a + b),
+    );
+    _guestWaiting.add(offer);
+    _emit((seq) => GuestWaiting(seq, offer));
+    return offer.batch;
+  }
+
+  /// The id of the guest transfer [guestAllow] made for [batch].
+  final Map<String, String> guestTransfers = {};
+
+  /// A waiting batch is gone without an answer (the guest cancelled).
+  void simulateGuestGone(String batch) {
+    _guestWaiting.removeWhere((o) => o.batch == batch);
+    _emit((seq) => GuestGone(seq, batch));
+  }
+
+  /// The link ended by itself (window over, network lost).
+  void simulateGuestEnded() {
+    _guestLink = null;
+    _guestWaiting.clear();
+    _emit(GuestEnded.new);
+  }
+
   /// Verified bytes so far; attributed to files in order, like the engine.
   void simulateProgress(String id, int doneBytes) {
     final t = _need(id);
@@ -461,6 +531,7 @@ class FakeEngine implements EngineBackend {
         finishedAt: t.finishedAt,
         live: t.live,
         canSendAgain: t.canSendAgain,
+        isGuest: t.isGuest,
       ),
     );
   }
@@ -569,6 +640,7 @@ class FakeEngine implements EngineBackend {
         finishedAt: t.finishedAt,
         live: t.live,
         canSendAgain: t.canSendAgain,
+        isGuest: t.isGuest,
       ),
     );
   }
@@ -602,6 +674,7 @@ class FakeEngine implements EngineBackend {
         finishedAt: t.finishedAt,
         live: t.live,
         canSendAgain: t.canSendAgain,
+        isGuest: t.isGuest,
       ),
     );
   }
@@ -644,8 +717,19 @@ class FakeEngine implements EngineBackend {
   }
 
   @override
-  Future<Identity> register(String username) async {
+  Future<Identity> register(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) async {
     _check('register:$username');
+    registerDevices.add(device);
+    if (_state.identity.pendingRecovery != null) {
+      throw EngineError(
+        EngineErrorCode.recoveryPending,
+        'a recovery request for @${_state.identity.pendingRecovery!.username} '
+        'is already open',
+      );
+    }
     final check = validateUsername(username);
     if (!check.valid) {
       throw const EngineError(
@@ -681,6 +765,113 @@ class FakeEngine implements EngineBackend {
       ),
     );
     return identity;
+  }
+
+  @override
+  Future<Identity> recoverUsername(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) async {
+    _check('recoverUsername:$username');
+    recoverDevices.add(device);
+    final check = validateUsername(username);
+    if (!check.valid) {
+      throw const EngineError(
+        EngineErrorCode.invalidUsername,
+        'invalid username',
+      );
+    }
+    if (_state.identity.isRegistered) {
+      throw const EngineError(
+        EngineErrorCode.alreadyRegistered,
+        'already registered',
+      );
+    }
+    if (_state.identity.pendingRecovery != null) {
+      throw EngineError(
+        EngineErrorCode.recoveryPending,
+        'a recovery request for @${_state.identity.pendingRecovery!.username} '
+        'is already open',
+      );
+    }
+    if (!takenUsernames.contains(check.normalized)) {
+      throw EngineError(
+        EngineErrorCode.usernameNotTaken,
+        'the username @${check.normalized} is not taken',
+      );
+    }
+    final identity = Identity(
+      kind: IdentityKind.unregistered,
+      pendingRecovery: PendingRecovery(
+        username: check.normalized!,
+        expiresAt: _clock().add(const Duration(days: 7)),
+      ),
+    );
+    setIdentity(identity);
+    return identity;
+  }
+
+  @override
+  Future<RecoveryProgress> recoveryStatus() async {
+    _check('recoveryStatus');
+    final pending = _needRecovery();
+    final decision = recoveryDecision;
+    if (decision == null || decision == RecoveryState.pending) {
+      return RecoveryProgress(
+        state: RecoveryState.pending,
+        username: pending.username,
+      );
+    }
+    recoveryDecision = null;
+    return _endRecovery(pending, decision);
+  }
+
+  @override
+  Future<RecoveryProgress> cancelRecovery() async {
+    _check('cancelRecovery');
+    final pending = _needRecovery();
+    final decision = recoveryDecision;
+    recoveryDecision = null;
+    return _endRecovery(
+      pending,
+      decision == RecoveryState.approved
+          ? RecoveryState.approved
+          : RecoveryState.closed,
+    );
+  }
+
+  PendingRecovery _needRecovery() {
+    final pending = _state.identity.pendingRecovery;
+    if (pending == null) {
+      throw const EngineError(
+        EngineErrorCode.noRecovery,
+        'there is no open recovery request',
+      );
+    }
+    return pending;
+  }
+
+  RecoveryProgress _endRecovery(PendingRecovery pending, RecoveryState state) {
+    if (state == RecoveryState.approved) {
+      takenUsernames.remove(pending.username);
+      setIdentity(
+        Identity(
+          kind: IdentityKind.registered,
+          username: pending.username,
+          account: AccountStatus.approved,
+        ),
+      );
+      setLink(
+        const LinkInfo(
+          connection: LinkConnection.online,
+          relay: RelayConnection.connected,
+          engineRunning: true,
+        ),
+      );
+    } else {
+      setIdentity(Identity.unregistered);
+    }
+    return RecoveryProgress(state: state, username: pending.username);
   }
 
   @override
@@ -1106,6 +1297,65 @@ class FakeEngine implements EngineBackend {
         );
       }
     }
+  }
+
+  @override
+  Future<GuestLink> guestStart() async {
+    _check('guestStart');
+    if (noLocalNetwork) {
+      throw const EngineError(
+        EngineErrorCode.noLocalNetwork,
+        'no local network',
+      );
+    }
+    return _guestLink ??= const GuestLink(
+      link: guestLinkText,
+      windowLeft: Duration(minutes: 15),
+    );
+  }
+
+  @override
+  Future<GuestStatus> guestStatus() async {
+    _check('guestStatus');
+    return GuestStatus(link: _guestLink, waiting: List.of(_guestWaiting));
+  }
+
+  @override
+  Future<void> guestAllow(String batch) async {
+    _check('guestAllow:$batch');
+    final i = _guestWaiting.indexWhere((o) => o.batch == batch);
+    if (i < 0) {
+      throw const EngineError(EngineErrorCode.notAllowed, 'not waiting');
+    }
+    if (guestStorageFull) {
+      throw const EngineError(EngineErrorCode.storageFull, 'storage full');
+    }
+    final offer = _guestWaiting.removeAt(i);
+    _guestAllowed[batch] = offer;
+    final t = _newTransfer(
+      direction: TransferDirection.incoming,
+      files: {for (final f in offer.files) f.name: f.size},
+      isGuest: true,
+    );
+    guestTransfers[batch] = t.id;
+    _putTransfer(t);
+  }
+
+  @override
+  Future<void> guestDecline(String batch) async {
+    _check('guestDecline:$batch');
+    final i = _guestWaiting.indexWhere((o) => o.batch == batch);
+    if (i < 0) {
+      throw const EngineError(EngineErrorCode.notAllowed, 'not waiting');
+    }
+    _guestWaiting.removeAt(i);
+  }
+
+  @override
+  Future<void> guestStop() async {
+    _check('guestStop');
+    if (_guestLink == null) return;
+    simulateGuestEnded();
   }
 
   /// Closes the event stream (end of a test).

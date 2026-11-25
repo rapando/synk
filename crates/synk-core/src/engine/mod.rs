@@ -611,6 +611,13 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// A sender into this engine's event stream, for guest receive
+    /// ([`crate::guest::GuestReceiver::start`]): guest transfers are reported on the same
+    /// ordered stream as every other transfer.
+    pub fn event_sender(&self) -> mpsc::UnboundedSender<TransferEvent> {
+        self.inner.events.clone()
+    }
+
     /// Binds the network endpoint, loads every transfer from the store and continues
     /// it (PROTOCOL §6 "Recovery"), then starts accepting connections from contacts.
     ///

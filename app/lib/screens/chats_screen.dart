@@ -9,6 +9,7 @@ import '../engine/providers.dart';
 import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/clock.dart';
+import '../state/guest_receive.dart';
 import '../theme/glyphs.dart';
 import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
@@ -43,7 +44,9 @@ class _ChatsScreenState extends ConsumerState<ChatsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    final empty =
+        ref.watch(contactsProvider.select((c) => c.contacts.isEmpty)) &&
+        ref.watch(guestTransfersProvider).isEmpty;
     return ColoredBox(
       color: SynkColors.canvas,
       child: SafeArea(
@@ -192,6 +195,7 @@ class ChatList extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final contacts = ref.watch(contactsProvider);
     final transfers = ref.watch(transfersProvider);
+    final guestSends = ref.watch(guestTransfersProvider);
 
     // The newest send per contact (transfers are oldest first).
     final last = <String, Transfer>{};
@@ -228,6 +232,21 @@ class ChatList extends ConsumerWidget {
       },
     );
 
+    // The Guest row (SPEC §4): not in the contact picker, and only for what
+    // arrived in this run.
+    final showGuest =
+        !picking &&
+        guestSends.isNotEmpty &&
+        (q.isEmpty || l10n.guestRow.toLowerCase().contains(q));
+    final guestRow = showGuest
+        ? GuestRow(
+            last: guestSends.last,
+            compact: compact,
+            selected: selected == guestKey,
+            divider: false,
+          )
+        : null;
+
     return ListView(
       padding: padding,
       shrinkWrap: shrinkWrap,
@@ -237,10 +256,11 @@ class ChatList extends ConsumerWidget {
           for (var i = 0; i < devices.length; i++)
             row(devices[i], end: i == devices.length - 1),
         ],
-        if (people.isNotEmpty) ...[
+        if (people.isNotEmpty || guestRow != null) ...[
           SectionLabel(l10n.people, first: devices.isEmpty, inset: compact),
           for (var i = 0; i < people.length; i++)
-            row(people[i], end: i == people.length - 1),
+            row(people[i], end: i == people.length - 1 && guestRow == null),
+          ?guestRow,
         ],
       ],
     );
@@ -303,7 +323,16 @@ class ChatRow extends ConsumerWidget {
               onTap: open,
             )
           : _PhoneChatRow(
-              contact: contact,
+              avatar: contact.isMine
+                  ? const SynkAvatar.device(
+                      glyph: SynkGlyph.phone,
+                      size: SynkAvatarSize.row,
+                    )
+                  : SynkAvatar(
+                      name: contact.username,
+                      size: SynkAvatarSize.row,
+                    ),
+              title: '@${contact.username}',
               line: line,
               time: sent == null ? null : rowTime(l10n, sent.updatedAt, now),
               divider: divider,
@@ -313,19 +342,73 @@ class ChatRow extends ConsumerWidget {
   }
 }
 
+/// The Guest row under People: a sender without Synk, "Not verified" (SPEC §4
+/// "Guest receive"). Opens the Guest conversation.
+class GuestRow extends ConsumerWidget {
+  const GuestRow({
+    super.key,
+    required this.last,
+    this.compact = false,
+    this.selected = false,
+    this.divider = false,
+  });
+
+  final Transfer? last;
+  final bool compact;
+  final bool selected;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final now = ref.watch(clockProvider)();
+    final line = guestChatLine(l10n, last);
+    final sent = last;
+    void open() => openChat(context, ref, guestKey);
+    if (compact) {
+      return SynkListRow(
+        inset: true,
+        selected: selected,
+        leading: const SynkAvatar.device(
+          glyph: SynkGlyph.user,
+          size: SynkAvatarSize.compact,
+        ),
+        title: l10n.guestRow,
+        titleMono: true,
+        subtitle: line.text,
+        subtitleTone: line.tone,
+        onTap: open,
+      );
+    }
+    return _PhoneChatRow(
+      avatar: const SynkAvatar.device(
+        glyph: SynkGlyph.user,
+        size: SynkAvatarSize.row,
+      ),
+      title: l10n.guestRow,
+      line: line,
+      time: sent == null ? null : rowTime(l10n, sent.updatedAt, now),
+      divider: divider,
+      onTap: open,
+    );
+  }
+}
+
 /// A phone chat row (56 px): 48 px avatar, name, one muted line with a small
 /// coloured state word, time on the right, and a hairline that starts past
 /// the avatar.
 class _PhoneChatRow extends StatelessWidget {
   const _PhoneChatRow({
-    required this.contact,
+    required this.avatar,
+    required this.title,
     required this.line,
     required this.time,
     required this.divider,
     required this.onTap,
   });
 
-  final Contact contact;
+  final Widget avatar;
+  final String title;
   final ChatLine line;
   final String? time;
   final bool divider;
@@ -366,12 +449,7 @@ class _PhoneChatRow extends StatelessWidget {
             : null,
         child: Row(
           children: [
-            contact.isMine
-                ? const SynkAvatar.device(
-                    glyph: SynkGlyph.phone,
-                    size: SynkAvatarSize.row,
-                  )
-                : SynkAvatar(name: contact.username, size: SynkAvatarSize.row),
+            avatar,
             const SizedBox(width: SynkSpace.s12),
             Expanded(
               child: Padding(
@@ -384,7 +462,7 @@ class _PhoneChatRow extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            '@${contact.username}',
+                            title,
                             style: SynkText.chatName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -456,6 +534,40 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
       stateTo: null,
     );
   }
+  return _sendLine(
+    l10n,
+    last,
+    presence: contact.isMine && contact.online ? Presence.online : null,
+    prefix: '',
+  );
+}
+
+/// Guest row: "Not verified · name · state" (or just "Not verified" before
+/// anything arrived). Guests are never matched to a contact (SPEC §4).
+ChatLine guestChatLine(AppLocalizations l10n, Transfer? last) {
+  if (last == null || last.files.isEmpty) {
+    return (
+      text: l10n.guestNotVerified,
+      tone: SynkTone.muted,
+      presence: null,
+      stateFrom: null,
+      stateTo: null,
+    );
+  }
+  return _sendLine(
+    l10n,
+    last,
+    presence: null,
+    prefix: l10n.guestNotVerified + l10n.statusSeparator,
+  );
+}
+
+ChatLine _sendLine(
+  AppLocalizations l10n,
+  Transfer last, {
+  required Presence? presence,
+  required String prefix,
+}) {
   final status = last.status;
   final what = last.files.length == 1
       ? last.files.first.name
@@ -481,11 +593,11 @@ ChatLine chatLine(AppLocalizations l10n, Contact contact, Transfer? last) {
     if (moving && last.totalBytes > 0)
       l10n.percent((last.doneBytes * 100 / last.totalBytes).floor()),
   ];
-  final from = what.length + l10n.statusSeparator.length;
+  final from = prefix.length + what.length + l10n.statusSeparator.length;
   return (
-    text: parts.join(l10n.statusSeparator),
+    text: prefix + parts.join(l10n.statusSeparator),
     tone: fileStateOf(status.phase).tone,
-    presence: contact.isMine && contact.online ? Presence.online : null,
+    presence: presence,
     stateFrom: from,
     stateTo: from + word.length,
   );

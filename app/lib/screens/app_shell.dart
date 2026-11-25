@@ -7,6 +7,7 @@ import '../engine/providers.dart';
 import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/pending_sends.dart';
+import '../state/guest_receive.dart';
 import '../state/shell.dart';
 import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
@@ -106,7 +107,9 @@ class _SidebarState extends ConsumerState<_Sidebar> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final pane = ref.watch(shellProvider.select((s) => s.pane));
-    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    final empty =
+        ref.watch(contactsProvider.select((c) => c.contacts.isEmpty)) &&
+        ref.watch(guestTransfersProvider).isEmpty;
     final show = ref.read(shellProvider.notifier).showPane;
     return SafeArea(
       child: Column(

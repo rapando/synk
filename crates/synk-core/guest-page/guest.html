@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<title>Send files with Synk</title>
+<link rel="stylesheet" href="guest.css">
+</head>
+<body>
+<main id="app" aria-live="polite">
+
+  <!-- Loading -->
+  <section id="screen-loading" class="screen" data-screen="loading">
+    <p class="wordmark">Synk</p>
+    <p class="muted">Connecting to the Mac…</p>
+  </section>
+
+  <!-- Choose files -->
+  <section id="screen-choose" class="screen" data-screen="choose" hidden>
+    <p class="wordmark">Synk</p>
+    <h1 id="choose-title">Send files</h1>
+    <p class="muted" id="choose-sub">Works on the same Wi-Fi. Files are encrypted on this device and go straight to the Mac.</p>
+
+    <input id="file-input" type="file" multiple hidden>
+    <button id="choose-btn" type="button" class="btn primary">Choose files</button>
+
+    <ul id="file-list" class="rows" aria-label="Files to send"></ul>
+    <p id="choose-summary" class="small muted" hidden></p>
+    <p id="choose-problem" class="small rose" role="alert" hidden></p>
+
+    <button id="send-btn" type="button" class="btn" disabled>Send</button>
+    <p id="window-note" class="small muted"></p>
+  </section>
+
+  <!-- Waiting for the Mac to allow -->
+  <section id="screen-waiting" class="screen center" data-screen="waiting" hidden>
+    <p class="wordmark">Synk</p>
+    <span class="badge amber" aria-hidden="true">…</span>
+    <h1 id="waiting-title">Waiting for the Mac</h1>
+    <p class="muted">The Mac asks before it saves anything. Keep this page open.</p>
+    <button id="waiting-cancel" type="button" class="btn quiet">Cancel</button>
+  </section>
+
+  <!-- Sending -->
+  <section id="screen-sending" class="screen" data-screen="sending" hidden>
+    <p class="wordmark">Synk</p>
+    <h1 id="sending-title">Sending</h1>
+    <ul id="send-list" class="rows" aria-label="Progress"></ul>
+    <div class="bar" role="progressbar" aria-label="Overall progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="send-bar"><i></i></div>
+    <p id="send-detail" class="small muted"></p>
+    <p class="small muted">Keep this page open and the screen on until it finishes. If Wi-Fi drops for a moment, sending carries on.</p>
+    <button id="pause-btn" type="button" class="btn">Pause</button>
+  </section>
+
+  <!-- Done -->
+  <section id="screen-done" class="screen center" data-screen="done" hidden>
+    <p class="wordmark">Synk</p>
+    <span class="badge emerald" aria-hidden="true">&#10003;</span>
+    <h1 id="done-title">Delivered</h1>
+    <p id="done-detail" class="state emerald"></p>
+    <p id="done-note" class="muted small"></p>
+    <button id="more-btn" type="button" class="btn primary">Send more</button>
+  </section>
+
+  <!-- Declined or failed -->
+  <section id="screen-problem" class="screen center" data-screen="problem" hidden>
+    <p class="wordmark">Synk</p>
+    <span class="badge rose" aria-hidden="true">!</span>
+    <h1 id="problem-title">Something went wrong</h1>
+    <p id="problem-detail" class="muted"></p>
+    <button id="problem-btn" type="button" class="btn">Try again</button>
+  </section>
+
+  <!-- Link ended: one screen for expired, stopped, wrong or incomplete links -->
+  <section id="screen-ended" class="screen center" data-screen="ended" hidden>
+    <p class="wordmark">Synk</p>
+    <span class="badge rose" aria-hidden="true">!</span>
+    <h1>This link has ended</h1>
+    <p class="state rose">Expired</p>
+    <p class="muted" id="ended-detail">Ask for a new link.</p>
+  </section>
+
+</main>
+<script src="guest-transport.js"></script>
+<script src="guest.js"></script>
+</body>
+</html>

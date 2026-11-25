@@ -114,6 +114,13 @@ final transfersRepositoryProvider = Provider<TransfersRepository>(
   ),
 );
 
+final guestRepositoryProvider = Provider<GuestRepository>(
+  (ref) => GuestRepository(
+    ref.watch(engineBackendProvider),
+    ref.watch(engineStoreProvider),
+  ),
+);
+
 final engineLifecycleProvider = Provider<EngineLifecycle>(
   (ref) => EngineLifecycle(
     ref.watch(engineBackendProvider),

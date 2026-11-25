@@ -30,6 +30,16 @@ test:
     cargo test --workspace --locked
     cd {{app}} && flutter test
 
+# Guest page end to end in node: the real Rust listener (loopback) and the page's transport
+# and worker, no browser. Builds the listener example first.
+test-guest-page:
+    node crates/synk-core/guest-page/test/run.mjs
+
+# Rebuilds the guest page's WebAssembly module and records its sha256 (the .wasm is
+# committed; run only when crates/synk-guest-wasm changes).
+build-guest-wasm:
+    scripts/build-guest-wasm.sh
+
 # Server integration tests against a throwaway PostgreSQL container (needs Docker;
 # fails rather than skips when Docker is not running).
 test-server:
