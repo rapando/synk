@@ -81,7 +81,7 @@ void main() {
     );
     await tester.tap(find.text('New album'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(EditableText), 'Weekend');
+    await tester.enterText(find.byType(EditableText).last, 'Weekend');
     await tester.tap(find.text('@dad').last);
     await golden(tester, 'album_new_sheet_phone');
   });
