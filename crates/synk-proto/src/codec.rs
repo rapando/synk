@@ -110,6 +110,8 @@ const CONTROL_TYPES: &[&str] = &[
     "cancel",
     "cancel_ack",
     "error",
+    "album_sync",
+    "album_leave",
 ];
 
 const LANE_TYPES: &[&str] = &["leaves", "manifest"];

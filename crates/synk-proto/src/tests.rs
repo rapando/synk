@@ -69,6 +69,22 @@ fn all_control_messages() -> Vec<ControlMessage> {
             sent_at: 1_763_000_000,
             files: vec![file("a.mov", 5_000_000_000), file("empty", 0)],
             note: Some(Note::new("for the trip ✈️".into()).expect("short")),
+            album: Some(AlbumId([0x33; 16])),
+        }),
+        ControlMessage::AlbumSync(AlbumSync {
+            album: AlbumId([0x33; 16]),
+            version: 7,
+            name: "Family".into(),
+            owner: Username::parse("anna").expect("username"),
+            members: vec![
+                Username::parse("anna").expect("username"),
+                Username::parse("ben").expect("username"),
+            ],
+            created_at: 1_763_000_000,
+            deleted: false,
+        }),
+        ControlMessage::AlbumLeave(AlbumLeave {
+            album: AlbumId([0x33; 16]),
         }),
         ControlMessage::Accept(Accept { transfer_id: tid() }),
         ControlMessage::Defer(Defer {
@@ -227,6 +243,7 @@ fn held_header_and_envelope_round_trip() {
         file_count: 2,
         file: file("a.mov", 5_000_000_000),
         note: None,
+        album: Some(AlbumId([4; 16])),
         sent_at: 1_763_000_000,
         manifest: ByteBuf(vec![1; 64]),
     };
@@ -464,4 +481,50 @@ fn version_negotiation() {
         None
     );
     assert_eq!(negotiate_version(0, 0), None);
+}
+
+/// An offer, a send intent's offer, or a held header written before albums existed has
+/// no `album` and decodes as "not filed"; a peer that predates albums ignores the field.
+#[test]
+fn albums_are_optional_on_the_wire() {
+    #[derive(Serialize)]
+    struct OldOffer {
+        transfer_id: TransferId,
+        sent_at: i64,
+        files: Vec<FileEntry>,
+        note: Option<Note>,
+    }
+    let old = to_cbor(&OldOffer {
+        transfer_id: tid(),
+        sent_at: 5,
+        files: vec![file("a", 1)],
+        note: None,
+    })
+    .expect("encodes");
+    let offer: Offer = from_cbor(&old).expect("an old offer decodes");
+    assert_eq!(offer.album, None);
+
+    #[derive(serde::Deserialize)]
+    struct OldReader {
+        transfer_id: TransferId,
+    }
+    let new = to_cbor(&Offer {
+        album: Some(AlbumId([1; 16])),
+        ..offer
+    })
+    .expect("encodes");
+    let seen: OldReader = from_cbor(&new).expect("an old reader ignores the album");
+    assert_eq!(seen.transfer_id, tid());
+
+    // `Hello.features` carries the capability; a message type the peer does not know
+    // decodes as an unknown type, not an error that closes anything.
+    let frame = encode_frame(&ControlMessage::AlbumLeave(AlbumLeave {
+        album: AlbumId([2; 16]),
+    }))
+    .expect("encodes");
+    assert!(matches!(
+        decode_control(&frame[4..]),
+        Ok(ControlMessage::AlbumLeave(_))
+    ));
+    assert_eq!(FEATURE_ALBUMS, "albums");
 }

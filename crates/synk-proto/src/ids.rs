@@ -12,6 +12,12 @@ fixed_bytes!(
 );
 
 fixed_bytes!(
+    /// A shared album (PROTOCOL §4.6). 128 random bits chosen by its owner when it is
+    /// created; stable for the life of the album. Not a secret.
+    AlbumId, 16, debug = short
+);
+
+fixed_bytes!(
     /// A held file on the server. 128 random bits chosen by the server.
     HoldId, 16, debug = short
 );
