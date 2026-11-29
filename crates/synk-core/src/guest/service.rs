@@ -231,6 +231,7 @@ impl Shared {
             })
             .collect();
         self.emit(TransferEvent::Added {
+            album: None,
             id: batch.tid,
             direction: Direction::Incoming,
             peer: GUEST_PEER,

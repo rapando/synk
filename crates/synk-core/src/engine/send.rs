@@ -31,7 +31,7 @@ use synk_proto::Hash;
 use synk_proto::chunking::{IndexSet, LEAF_LOG2_V1, LeafLayout};
 use synk_proto::codec::to_cbor;
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::{HoldId, TransferId};
+use synk_proto::ids::{AlbumId, HoldId, TransferId};
 use synk_proto::peer::{
     Cancel, CancelAck, CancelReason, ControlMessage, DeferReason, DeliveredAck, Disposition,
     Encoding, ErrorCode, FILE_NAME_MAX_BYTES, FileEntry, FileProgress, FrameHeader, FrameKind,
@@ -297,6 +297,7 @@ pub(crate) enum Start {
         paths: Vec<PathBuf>,
         summaries: Vec<FileSummary>,
         note: Option<Note>,
+        album: Option<AlbumId>,
     },
     /// A send found in the store at start-up.
     Stored {
@@ -356,6 +357,7 @@ pub(crate) fn restore(
             })
             .collect(),
         note: record.offer.note.as_ref().map(|n| n.as_str().to_string()),
+        album: record.offer.album,
     });
     inner.spawn(run(inner.clone(), t, rx, Start::Stored { record, state }));
 }
@@ -399,12 +401,14 @@ pub(crate) fn restore_intent(inner: &Arc<Inner>, id: TransferId, intent: SendInt
             peer: intent.peer,
             files: summaries.clone(),
             note: intent.note.as_ref().map(|n| n.as_str().to_string()),
+            album: intent.album,
         });
         inner2.emit_state(id, TransferState::Sending);
         let start = Start::New {
             paths,
             summaries,
             note: intent.note,
+            album: intent.album,
         };
         run(inner2.clone(), t, rx, start).await;
     });
@@ -486,9 +490,10 @@ async fn drive(
             paths,
             summaries,
             note,
+            album,
         } => {
             let prepared = tokio::select! {
-                r = prepare(inner, t, paths, summaries, note) => r,
+                r = prepare(inner, t, paths, summaries, note, album) => r,
                 // Only a cancel matters before the offer exists; a pause is remembered.
                 end = until_cancel(t, rx) => return end,
             };
@@ -580,6 +585,7 @@ async fn prepare(
     paths: Vec<PathBuf>,
     summaries: Vec<FileSummary>,
     note: Option<Note>,
+    album: Option<AlbumId>,
 ) -> Result<(OutgoingRecord, OutgoingState), TransferError> {
     let id = t.id;
     let mut out_files = Vec::with_capacity(paths.len());
@@ -640,6 +646,7 @@ async fn prepare(
             sent_at: unix_now(),
             files: entries,
             note,
+            album,
         },
         peer: t.peer,
         sources,
@@ -1204,6 +1211,7 @@ impl Task<'_> {
         let plan = UploadPlan {
             sent_at: self.record.offer.sent_at,
             note: self.record.offer.note.clone(),
+            album: self.record.offer.album,
             file_count: self.record.offer.files.len() as u32,
             files,
         };

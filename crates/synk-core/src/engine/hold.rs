@@ -33,7 +33,7 @@ use synk_proto::api::{CreateHoldRequest, HoldState, HoldStatus, ServerEvent};
 use synk_proto::chunking::{LEAF_LOG2_V1, LeafLayout};
 use synk_proto::hold::HeldHeader;
 use synk_proto::identity::{DeviceCert, DeviceKey};
-use synk_proto::ids::{HoldId, TransferId};
+use synk_proto::ids::{AlbumId, HoldId, TransferId};
 use synk_proto::peer::{FileEntry, MAX_FILES_PER_OFFER, Note, Offer};
 use tokio::sync::{Notify, mpsc};
 
@@ -380,6 +380,7 @@ struct PendingSend {
     file_count: u32,
     sent_at: i64,
     note: Option<Note>,
+    album: Option<AlbumId>,
     files: HashMap<u32, HoldAttach>,
     bytes: usize,
 }
@@ -869,6 +870,7 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
             file_count: header.file_count,
             sent_at: header.sent_at,
             note: header.note.clone(),
+            album: header.album,
             files: HashMap::new(),
             bytes: 0,
         });
@@ -876,6 +878,7 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
             || p.file_count != header.file_count
             || p.sent_at != header.sent_at
             || p.note != header.note
+            || p.album != header.album
         {
             return reject("headers of one send disagree");
         }
@@ -897,6 +900,7 @@ async fn examine(inner: &Arc<Inner>, rt: &Arc<Runtime>, hold: &HoldStatus) -> Op
         sent_at: p.sent_at,
         files: attaches.iter().map(|a| a.entry.clone()).collect(),
         note: p.note,
+        album: p.album,
     };
     let ids: Vec<HoldId> = attaches.iter().map(|a| a.hold_id).collect();
     // Marked before the transfer gets them (it may give one back at once).
@@ -939,6 +943,7 @@ mod tests {
                     modified_at: None,
                 },
                 note: None,
+                album: None,
                 sent_at: 0,
                 manifest: synk_proto::ByteBuf(manifest),
             };

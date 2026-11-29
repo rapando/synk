@@ -12,6 +12,7 @@
 //! registers, logs in, keeps contacts, presence, and events current, and provides the
 //! engine's contact policy, address book, and relay (see [`link`]).
 
+pub mod albums;
 pub mod contacts;
 pub mod device;
 pub mod engine;

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use synk_proto::chunking::{CV_LEN, IndexSet};
 use synk_proto::identity::{DeviceKey, HoldKey};
-use synk_proto::ids::{HoldId, TransferId};
+use synk_proto::ids::{AlbumId, HoldId, TransferId};
 use synk_proto::peer::{CancelReason, DeferReason, ErrorCode, Note, Offer};
 
 pub use file::{FaultHook, FileStore, WriteStep, tmp_path};
@@ -158,6 +158,9 @@ pub struct SendIntent {
     /// The note, if any.
     #[serde(default)]
     pub note: Option<Note>,
+    /// The album the send is filed in, if any.
+    #[serde(default)]
+    pub album: Option<AlbumId>,
 }
 
 /// Sender-side lifecycle.

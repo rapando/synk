@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{AlbumId, TransferId};
 use synk_proto::peer::{DeferReason, ErrorCode};
 
 /// Minimum spacing of progress events for one transfer (≤ 10 per second).
@@ -162,6 +162,9 @@ pub enum TransferEvent {
         files: Vec<FileSummary>,
         /// Optional note.
         note: Option<String>,
+        /// The album the send is filed in. Incoming: only a tag this device honoured
+        /// (the sender is a member of an album held here).
+        album: Option<AlbumId>,
     },
     /// State change.
     State {

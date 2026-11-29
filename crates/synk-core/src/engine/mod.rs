@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{AlbumId, TransferId};
 use synk_proto::peer::{
     Cancel, ControlMessage, DeferReason, ErrorCode, MAX_FILES_PER_OFFER, Note, Offer,
 };
@@ -197,6 +197,9 @@ pub struct EngineConfig {
     /// `None`: no held route (sends to an offline receiver wait for it).
     /// [`crate::ServerLink::engine_config`] sets it.
     pub hold: Option<Arc<dyn HoldService>>,
+    /// The album layer (shared albums, [`crate::albums`]). `None`: no `albums` feature in
+    /// `Hello`, album tags on offers are dropped, album messages are ignored.
+    pub albums: Option<Arc<dyn crate::albums::AlbumHooks>>,
     /// Timing and parallelism of the held route.
     pub held: HeldTuning,
     /// How long [`Engine::start`] waits for the relay to accept this device. 0 (the
@@ -245,6 +248,7 @@ impl EngineConfig {
             retry: Retry::default(),
             observer: None,
             hold: None,
+            albums: None,
             held: HeldTuning::default(),
             relay_wait: Duration::ZERO,
             delivered_ack_wait: Duration::from_secs(30 * 24 * 3600),
@@ -414,6 +418,9 @@ pub(crate) struct Inner {
     incoming: Mutex<HashMap<TransferId, Arc<IncomingTransfer>>>,
     /// Cancelled transfers waiting for `CancelAck`; each is also in the store.
     tombstones: Mutex<HashMap<TransferId, Tombstone>>,
+    /// Contacts owed album messages that could not go out because no session was up;
+    /// the session that comes up carries the album state ([`crate::albums`]).
+    album_owed: Mutex<HashSet<DeviceKey>>,
     /// Highest certificate generation seen per device key (cache of the store).
     generations: Mutex<HashMap<DeviceKey, u32>>,
     /// The id of the last session registered with each peer (`Hello.session`): named
@@ -663,6 +670,7 @@ impl Engine {
             outgoing: Mutex::new(HashMap::new()),
             incoming: Mutex::new(HashMap::new()),
             tombstones: Mutex::new(HashMap::new()),
+            album_owed: Mutex::new(HashSet::new()),
             generations: Mutex::new(HashMap::new()),
             last_sessions: Mutex::new(HashMap::new()),
             distrusted: Mutex::new(HashMap::new()),
@@ -741,6 +749,21 @@ impl Engine {
         files: Vec<(PathBuf, Option<String>)>,
         note: Option<String>,
     ) -> Result<TransferId, EngineError> {
+        self.send_album(peer, files, note, None).await
+    }
+
+    /// Like [`Engine::send_named`], filing the send in `album`: the tag travels in the
+    /// offer (and in each held file's sealed header) and is recorded with the send, so a
+    /// restart or a reconnect repeats it. It does not change how the files move. Whether
+    /// the sender may use the album is the caller's check ([`crate::albums`]); the
+    /// receiver honours the tag only for an album it holds with the sender in it.
+    pub async fn send_album(
+        &self,
+        peer: DeviceKey,
+        files: Vec<(PathBuf, Option<String>)>,
+        note: Option<String>,
+        album: Option<AlbumId>,
+    ) -> Result<TransferId, EngineError> {
         let (files, names): (Vec<PathBuf>, Vec<Option<String>>) = files.into_iter().unzip();
         if self.inner.stopping() {
             return Err(EngineError::ShutDown);
@@ -796,6 +819,7 @@ impl Engine {
                 })
                 .collect(),
             note: note.clone(),
+            album,
         };
         if let Err(e) = self
             .inner
@@ -813,6 +837,7 @@ impl Engine {
             peer,
             files: summaries.clone(),
             note: note.as_ref().map(|n| n.as_str().to_string()),
+            album,
         });
         self.inner.emit_state(id, TransferState::Sending);
         let inner = self.inner.clone();
@@ -820,9 +845,17 @@ impl Engine {
             paths: files,
             summaries,
             note,
+            album,
         };
         self.inner.spawn(send::run(inner, transfer, rx, start));
         Ok(id)
+    }
+
+    /// Sends album messages (from [`crate::albums::AlbumService`]) to their devices: at
+    /// once on a live session, otherwise the device is dialled and its session carries
+    /// the album state when it comes up.
+    pub fn send_album_messages(&self, out: Vec<(DeviceKey, crate::albums::AlbumMessage)>) {
+        session::deliver_album(&self.inner, out);
     }
 
     /// Starts a deferred incoming transfer.

@@ -1346,3 +1346,199 @@ async fn the_cached_generation_floor_never_goes_down() {
     session::note_generation(&a.engine.inner, peer, 7);
     assert_eq!(lock(&a.engine.inner.generations).get(&peer), Some(&7));
 }
+
+// ---- shared albums (PROTOCOL §4.6) ----
+
+mod albums_over_quic {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use synk_proto::ids::AlbumId;
+    use synk_proto::username::Username;
+
+    use super::*;
+    use crate::albums::{AlbumPeers, AlbumService};
+
+    #[derive(Debug)]
+    struct Names {
+        me: Username,
+        users: Mutex<HashMap<DeviceKey, Username>>,
+    }
+
+    impl AlbumPeers for Names {
+        fn me(&self) -> Option<Username> {
+            Some(self.me.clone())
+        }
+        fn username_of(&self, d: &DeviceKey) -> Option<Username> {
+            self.users.lock().expect("lock").get(d).cloned()
+        }
+        fn device_of(&self, user: &Username) -> Option<DeviceKey> {
+            self.users
+                .lock()
+                .expect("lock")
+                .iter()
+                .find_map(|(d, n)| (n == user).then_some(*d))
+        }
+    }
+
+    fn user(n: &str) -> Username {
+        Username::parse(n).expect("username")
+    }
+
+    /// Two devices, anna and ben, as contacts of each other, each with an album layer.
+    /// Neither knows the other's address yet.
+    async fn people() -> (Node, Node, Arc<AlbumService>, Arc<AlbumService>, TempDir) {
+        let tmp = TempDir::new("albums");
+        let (_, ida) = identity();
+        let (_, idb) = identity();
+        let (da, db) = (ida.device_key(), idb.device_key());
+        let names = |me: &str, other: &str, d: DeviceKey| {
+            Arc::new(Names {
+                me: user(me),
+                users: Mutex::new(HashMap::from([(d, user(other))])),
+            })
+        };
+        let sa = AlbumService::open(&tmp.path().join("a"), names("anna", "ben", db)).expect("a");
+        let sb = AlbumService::open(&tmp.path().join("b"), names("ben", "anna", da)).expect("b");
+        let hooks_a = sa.clone();
+        let a = Node::start_with("a", ida, move |c| c.albums = Some(hooks_a)).await;
+        let hooks_b = sb.clone();
+        let b = Node::start_with("b", idb, move |c| c.albums = Some(hooks_b)).await;
+        (a, b, sa, sb, tmp)
+    }
+
+    async fn until<F: Fn() -> bool>(what: &str, f: F) {
+        for _ in 0..400 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn added_album(events: &[TransferEvent]) -> Option<AlbumId> {
+        match events.first() {
+            Some(TransferEvent::Added { album, .. }) => *album,
+            other => panic!("first event was {other:?}"),
+        }
+    }
+
+    /// The owner's album reaches the member over a real connection; a send tagged with
+    /// it is filed in it on the receiver, a send with an album the receiver does not hold
+    /// is received the same way but untagged. Bytes are identical either way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn album_sync_and_tags_over_a_connection() {
+        let (mut a, mut b, sa, sb, _tmp) = people().await;
+        a.knows(&b);
+        b.knows(&a);
+        let (album, out) = sa.create("Family", &[user("ben")]).expect("created");
+        a.engine.send_album_messages(out);
+        until("the member to hold the album", || {
+            sb.get(&album.id).is_some()
+        })
+        .await;
+        assert_eq!(sb.get(&album.id).map(|x| x.name), Some("Family".into()));
+
+        let dir = TempDir::new("albums-files");
+        let f1 = write_file(dir.path(), "one.bin", LEAF + 5, "one");
+        let id = a
+            .engine
+            .send_album(b.device, vec![(f1.clone(), None)], None, Some(album.id))
+            .await
+            .expect("sent");
+        let (sent, _) = a.until_terminal(id).await;
+        let (received, events) = b.until_terminal(id).await;
+        assert_eq!(
+            (sent, received),
+            (TransferState::Delivered, TransferState::Saved)
+        );
+        assert_eq!(added_album(&events), Some(album.id), "filed in the album");
+        let saved = saved_paths(&events);
+        assert_eq!(file_hash(&saved[0].1), file_hash(&f1));
+
+        // A tag for an album ben does not hold is dropped; the file still arrives.
+        let f2 = write_file(dir.path(), "two.bin", 1000, "two");
+        let id = a
+            .engine
+            .send_album(
+                b.device,
+                vec![(f2.clone(), None)],
+                None,
+                Some(AlbumId([5; 16])),
+            )
+            .await
+            .expect("sent");
+        let (_, _) = a.until_terminal(id).await;
+        let (received, events) = b.until_terminal(id).await;
+        assert_eq!(received, TransferState::Saved);
+        assert_eq!(added_album(&events), None, "tag dropped");
+        assert_eq!(file_hash(&saved_paths(&events)[0].1), file_hash(&f2));
+
+        // The other way: ben (a member) tags a send to the owner; anna honours it.
+        let f3 = write_file(dir.path(), "three.bin", 77, "three");
+        let id = b
+            .engine
+            .send_album(a.device, vec![(f3, None)], None, Some(album.id))
+            .await
+            .expect("sent");
+        let (_, _) = b.until_terminal(id).await;
+        let (_, events) = a.until_terminal(id).await;
+        assert_eq!(added_album(&events), Some(album.id));
+    }
+
+    /// A member that is offline when the album is made gets it when it connects, and a
+    /// later change reaches it the same way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_offline_member_catches_up_on_connect() {
+        let (a, b, sa, sb, _tmp) = people().await;
+        // Anna does not know where ben is: the sync cannot go out.
+        let (album, out) = sa.create("Trip", &[user("ben")]).expect("created");
+        a.engine.send_album_messages(out);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(sb.get(&album.id).is_none(), "nothing reached ben yet");
+        // Rename while ben is still away: only the current state matters.
+        let (_, out) = sa.rename(&album.id, "Trips").expect("renamed");
+        a.engine.send_album_messages(out);
+
+        // Ben's address appears and the engine dials him: his session brings the state.
+        a.knows(&b);
+        b.knows(&a);
+        a.engine.control().retry_peer(&b.device);
+        until("ben to catch up", || {
+            sb.get(&album.id).is_some_and(|x| x.name == "Trips")
+        })
+        .await;
+        assert_eq!(sb.get(&album.id).map(|x| x.version), Some(2));
+    }
+
+    /// The tag is part of the stored offer, so a send that restarts or reconnects is
+    /// still filed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_tag_is_recorded_with_the_send() {
+        let (a, b, _sa, _sb, _tmp) = people().await;
+        // Not connected, so the send stays in the store.
+        let dir = TempDir::new("albums-record");
+        let f = write_file(dir.path(), "x.bin", 10, "x");
+        let album = AlbumId([3; 16]);
+        let id = a
+            .engine
+            .send_album(b.device, vec![(f, None)], None, Some(album))
+            .await
+            .expect("sent");
+        for _ in 0..200 {
+            let stored = a.store.load().expect("load");
+            let tagged = stored.iter().any(|t| match t {
+                crate::store::StoredTransfer::Outgoing { id: i, record, .. } => {
+                    *i == id && record.offer.album == Some(album)
+                }
+                _ => false,
+            });
+            if tagged {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the offer record never carried the album");
+    }
+}

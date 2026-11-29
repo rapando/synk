@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use synk_proto::codec::{from_cbor, to_cbor};
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{AlbumId, TransferId};
 use synk_proto::peer::ErrorCode;
 use synk_proto::username::Username;
 
@@ -165,6 +165,14 @@ pub struct HistoryRecord {
     /// Verified bytes when last recorded.
     #[serde(default)]
     pub done_bytes: u64,
+    /// The album the send is filed in (outgoing: the one it was sent into; incoming: a
+    /// tag this device honoured). Records written before albums have none.
+    #[serde(default)]
+    pub album: Option<AlbumId>,
+    /// Outgoing: this is a copy sent to another member of the album because the person
+    /// sent into the album; chats do not show it.
+    #[serde(default)]
+    pub album_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -296,6 +304,8 @@ mod tests {
             created_at,
             finished_at: None,
             done_bytes: 0,
+            album: None,
+            album_only: false,
         }
     }
 
@@ -385,5 +395,50 @@ mod tests {
         );
         assert!(!HistoryOutcome::Active.is_final());
         assert!(HistoryOutcome::Interrupted.is_final());
+    }
+
+    /// A record written before albums existed (no `album`, no `album_only`) still
+    /// loads, as "not filed"; one with the new fields keeps them.
+    #[test]
+    fn records_from_before_albums_load_and_tags_persist() {
+        #[derive(Serialize)]
+        struct OldRecord {
+            id: TransferId,
+            direction: HistoryDirection,
+            peer: DeviceKey,
+            files: Vec<HistoryFile>,
+            outcome: HistoryOutcome,
+            created_at: i64,
+        }
+        #[derive(Serialize)]
+        struct OldDoc {
+            version: u16,
+            record: OldRecord,
+        }
+        let dir = temp_dir();
+        let store = HistoryStore::open(&dir).expect("open");
+        let id = TransferId([5; 16]);
+        let old = OldDoc {
+            version: 1,
+            record: OldRecord {
+                id,
+                direction: HistoryDirection::Outgoing,
+                peer: DeviceKey([7; 65]),
+                files: Vec::new(),
+                outcome: HistoryOutcome::Delivered,
+                created_at: 9,
+            },
+        };
+        fs::write(store.path(&id), to_cbor(&old).expect("encodes")).expect("write");
+        let loaded = store.load().expect("load");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!((loaded[0].album, loaded[0].album_only), (None, false));
+
+        let mut tagged = loaded[0].clone();
+        tagged.album = Some(AlbumId([8; 16]));
+        tagged.album_only = true;
+        store.put(&tagged).expect("put");
+        assert_eq!(store.load().expect("load"), vec![tagged]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
