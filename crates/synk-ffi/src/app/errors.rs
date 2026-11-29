@@ -118,6 +118,19 @@ pub(crate) fn engine(e: &EngineError) -> SynkError {
     SynkError::new(c, text)
 }
 
+/// Album rule refusals → bridge codes.
+pub(crate) fn album(e: synk_core::albums::AlbumError) -> SynkError {
+    use synk_core::albums::AlbumError as A;
+    let c = match e {
+        A::InvalidName => C::InvalidAlbumName,
+        A::Unknown => C::UnknownAlbum,
+        A::NotAllowed => C::AlbumNotAllowed,
+        A::PinLimit => C::AlbumPinLimit,
+        A::Storage => C::Storage,
+    };
+    SynkError::new(c, e.to_string())
+}
+
 /// The stable snake_case name of a protocol error code (the wire name).
 pub(crate) fn code_name(code: ErrorCode) -> &'static str {
     match code {

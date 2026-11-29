@@ -212,8 +212,41 @@ class NativeEngine implements EngineBackend {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   }) => _guard(
-    () => _engine.send(peer: peer, paths: paths, names: names, note: note),
+    () => _engine.send(
+      peer: peer,
+      paths: paths,
+      names: names,
+      note: note,
+      albumId: albumId,
+    ),
+  );
+
+  @override
+  Future<Album> createAlbum(String name, List<String> members) => _guard(
+    () async => _album(await _engine.createAlbum(name: name, members: members)),
+  );
+
+  @override
+  Future<Album> renameAlbum(String id, String name) => _guard(
+    () async => _album(await _engine.renameAlbum(id: id, name: name)),
+  );
+
+  @override
+  Future<Album> setAlbumMembers(String id, List<String> members) => _guard(
+    () async =>
+        _album(await _engine.setAlbumMembers(id: id, members: members)),
+  );
+
+  @override
+  Future<void> leaveAlbum(String id) =>
+      _guard(() => _engine.leaveAlbum(id: id));
+
+  @override
+  Future<Album> setAlbumPinned(String id, bool pinned) => _guard(
+    () async =>
+        _album(await _engine.setAlbumPinned(id: id, pinned: pinned)),
   );
 
   @override
@@ -485,6 +518,17 @@ Transfer _transfer(rt.TransferView t) => Transfer(
   live: t.live,
   canSendAgain: t.canSendAgain,
   isGuest: t.isGuest,
+  albumId: t.albumId,
+  albumOnly: t.albumOnly,
+);
+
+Album _album(rt.AlbumView a) => Album(
+  id: a.id,
+  name: a.name,
+  owner: a.owner,
+  members: List.unmodifiable(a.members),
+  pinned: a.pinned,
+  createdAt: _time(a.createdAt),
 );
 
 GuestLink _guestLink(rt.GuestLinkView l) => GuestLink(
@@ -509,6 +553,7 @@ EngineSnapshot _snapshot(rt.AppSnapshot s) => EngineSnapshot(
     link: _link(s.link),
     contacts: _contacts(s.contacts),
     transfers: [for (final t in s.transfers) _transfer(t)],
+    albums: [for (final a in s.albums) _album(a)],
     metered: s.metered,
   ),
 );
@@ -552,6 +597,8 @@ EngineEvent _event(rt.AppEvent e) {
     ),
     rt.AppEventKind.guestGone => GuestGone(seq, e.guestBatch!),
     rt.AppEventKind.guestEnded => GuestEnded(seq),
+    rt.AppEventKind.albumUpdated => AlbumUpdated(seq, _album(e.album!)),
+    rt.AppEventKind.albumRemoved => AlbumRemoved(seq, e.albumId!),
   };
 }
 

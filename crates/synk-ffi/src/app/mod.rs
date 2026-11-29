@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+use synk_core::albums::{AlbumChange, AlbumPeers, AlbumService};
 use synk_core::history::HistoryStore;
 use synk_core::link::{
     AddOutcome, ContactInfo, ContactStatus, LinkConfig, LinkState, TlsRoots, parse_invite,
@@ -41,7 +42,9 @@ use synk_core::{
 };
 use synk_proto::FromBase64;
 use synk_proto::api::{AccountStatus, PushPlatform};
-use synk_proto::ids::{InviteId, TransferId};
+use synk_proto::identity::DeviceKey;
+use synk_proto::ids::{AlbumId, InviteId, TransferId};
+use synk_proto::username::Username;
 use tokio::sync::{Notify, mpsc, watch};
 
 use self::errors::Ctx;
@@ -51,10 +54,11 @@ use self::model::{Model, Notice, id_text, identity_status, now_ms};
 use self::policy::{AppAcceptPolicy, DEFAULT_PROMPT_BYTES};
 use self::reports::{AppSink, ReportQueue};
 use crate::api::types::{
-    AddContactResult, AppEvent, AppSnapshot, ContactList, ContactStatusKind, ContactView,
-    DeviceDescriptor, EngineInfo, GuestLinkView, GuestStatusView, IdentityKind, IdentityStatus,
-    InvitePreviewView, InviteSummaryView, InviteView, PendingRecoveryView, RecoveryProgress,
-    RecoveryState, SynkConfig, SynkError, SynkErrorCode as C, TransferDetails, TransferView,
+    AddContactResult, AlbumView, AppEvent, AppSnapshot, ContactList, ContactStatusKind,
+    ContactView, DeviceDescriptor, EngineInfo, GuestLinkView, GuestStatusView, IdentityKind,
+    IdentityStatus, InvitePreviewView, InviteSummaryView, InviteView, PendingRecoveryView,
+    RecoveryProgress, RecoveryState, SynkConfig, SynkError, SynkErrorCode as C, TransferDetails,
+    TransferView,
 };
 use crate::frb_generated::StreamSink;
 
@@ -112,6 +116,8 @@ struct Paths {
     state: PathBuf,
     /// History records.
     history: PathBuf,
+    /// Shared albums (`albums.cbor`).
+    albums: PathBuf,
     /// Received files.
     save: PathBuf,
 }
@@ -119,6 +125,33 @@ struct Paths {
 enum Input {
     Transfer(TransferEvent),
     Link(LinkEvent),
+    /// The album layer changed on a message from a peer.
+    Albums,
+}
+
+/// The album layer's view of people, from the server link's contacts.
+#[derive(Debug)]
+struct LinkPeers {
+    link: ServerLink,
+}
+
+impl AlbumPeers for LinkPeers {
+    fn me(&self) -> Option<Username> {
+        self.link.keys().username()
+    }
+
+    fn username_of(&self, device: &DeviceKey) -> Option<Username> {
+        self.link
+            .contacts()
+            .contacts
+            .into_iter()
+            .find(|c| c.device_key == *device && matches!(c.status, ContactStatus::Connected))
+            .map(|c| c.username)
+    }
+
+    fn device_of(&self, user: &Username) -> Option<DeviceKey> {
+        self.link.device_of(user.as_str()).ok()
+    }
 }
 
 pub(crate) struct App {
@@ -135,6 +168,8 @@ pub(crate) struct App {
     kick: Notify,
     sink: Mutex<Option<StreamSink<AppEvent>>>,
     history: Arc<HistoryWriter>,
+    /// The album layer; exists while the engine has been started for this identity.
+    albums: RwLock<Option<Arc<AlbumService>>>,
     /// Transfer reports for the server (best effort, durable outbox).
     reports: Arc<ReportQueue<AppSink>>,
     policy: Arc<AppAcceptPolicy>,
@@ -197,6 +232,10 @@ fn link_err(e: &LinkError) -> SynkError {
 fn parse_id(id: &str) -> Result<TransferId, SynkError> {
     TransferId::from_base64(id.trim())
         .map_err(|_| SynkError::new(C::UnknownTransfer, "unknown transfer"))
+}
+
+fn parse_album(id: &str) -> Result<AlbumId, SynkError> {
+    AlbumId::from_base64(id.trim()).map_err(|_| SynkError::new(C::UnknownAlbum, "unknown album"))
 }
 
 fn contact_view(c: &ContactInfo) -> ContactView {
@@ -268,6 +307,7 @@ impl App {
             link: data.join("link"),
             state: data.join("state"),
             history: data.join("history"),
+            albums: data.join("albums"),
             save: PathBuf::from(&cfg.save_dir),
         };
         std::fs::create_dir_all(&paths.save).map_err(storage)?;
@@ -298,6 +338,7 @@ impl App {
             reports: reports::open(&reports_dir, me.clone()),
             policy: Arc::new(AppAcceptPolicy::new(prompt)),
             history: HistoryWriter::new(store),
+            albums: RwLock::new(None),
             cfg,
             paths,
             backend,
@@ -482,6 +523,13 @@ impl App {
         self.changed();
     }
 
+    /// Copies the album layer's state into the UI model.
+    fn refresh_albums(&self) {
+        let list = read(&self.albums).map(|s| s.list()).unwrap_or_default();
+        self.model().set_albums(list);
+        self.changed();
+    }
+
     fn refresh_contacts_model(&self) {
         if let Some(link) = self.link() {
             let view = link.contacts();
@@ -514,6 +562,18 @@ impl App {
             .map_err(|e| link_err(&e))?;
         ec.store = Arc::new(FileStore::open(&self.paths.state).map_err(storage)?);
         ec.accept_policy = self.policy.clone();
+        let albums = AlbumService::open(
+            &self.paths.albums,
+            Arc::new(LinkPeers { link: link.clone() }),
+        )
+        .map_err(storage)?;
+        let notify = self.inputs.clone();
+        albums.on_change(move |_: Vec<AlbumChange>| {
+            let _ = notify.send(Input::Albums);
+        });
+        ec.albums = Some(albums.clone());
+        write(&self.albums, Some(albums));
+        self.refresh_albums();
         let (engine, mut rx) = Engine::start(ec).await.map_err(|e| errors::engine(&e))?;
         // Stored transfers are announced synchronously by `start`.
         let mut restored = Vec::new();
@@ -601,6 +661,10 @@ impl App {
         }
         let _ = std::fs::remove_file(self.paths.link.join("contacts.cbor"));
         let _ = std::fs::remove_file(self.paths.link.join(synk_core::link::ACCOUNT_FILE));
+        // Albums belong to the account: another username starts with none.
+        write(&self.albums, None);
+        let _ = std::fs::remove_file(self.paths.albums.join("albums.cbor"));
+        self.model().set_albums(Vec::new());
         self.invalidated.store(invalidated, Ordering::SeqCst);
         {
             let mut m = self.model();
@@ -780,6 +844,7 @@ impl App {
                 self.history.put(persist);
                 self.queue_reports();
             }
+            Input::Albums => self.refresh_albums(),
             Input::Link(ev) => match ev {
                 LinkEvent::State(s) => {
                     if s == LinkState::Online {
@@ -1227,6 +1292,7 @@ impl App {
         paths: Vec<String>,
         names: Vec<Option<String>>,
         note: Option<String>,
+        album_id: Option<String>,
     ) -> Result<String, SynkError> {
         let link = self.need_link()?;
         let device = match link.device_of(&peer) {
@@ -1238,6 +1304,25 @@ impl App {
             }
             Err(e) => return Err(link_err(&e)),
         };
+        // Into an album: both people must be members; the same send also goes to every
+        // other member that is a contact here, as a separate transfer (an album-only
+        // copy). Checked before anything is sent.
+        let album = album_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(parse_album)
+            .transpose()?;
+        let fan_out = match album {
+            Some(a) => {
+                let svc = read(&self.albums)
+                    .ok_or_else(|| SynkError::new(C::EngineNotRunning, "albums are not ready"))?;
+                let user = Username::parse(&peer)
+                    .map_err(|e| SynkError::new(C::InvalidArgument, e.to_string()))?;
+                svc.plan_send(&a, &user).map_err(errors::album)?
+            }
+            None => Vec::new(),
+        };
         let paths: Vec<PathBuf> = paths
             .iter()
             .map(|p| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p)))
@@ -1247,20 +1332,125 @@ impl App {
         let engine = guard
             .as_ref()
             .ok_or_else(|| SynkError::new(C::EngineNotRunning, "the engine is not running"))?;
-        let files = paths
+        let files: Vec<(PathBuf, Option<String>)> = paths
             .iter()
             .cloned()
             .zip(names.into_iter().chain(std::iter::repeat(None)))
             .collect();
         let id = engine
-            .send_named(device, files, note)
+            .send_album(device, files.clone(), note.clone(), album)
             .await
             .map_err(|e| errors::engine(&e))?;
+        let mut copies = Vec::new();
+        for (_, other) in fan_out {
+            match engine
+                .send_album(other, files.clone(), note.clone(), album)
+                .await
+            {
+                Ok(copy) => copies.push(copy),
+                // The first send is made; a copy that cannot start is not worth failing it.
+                Err(e) => tracing::warn!(error = %e, "an album copy could not be sent"),
+            }
+        }
         drop(guard);
-        let persist = self.model().set_sources(id, paths);
+        let mut persist = self.model().set_sources(id, paths.clone());
+        for copy in copies {
+            let mut m = self.model();
+            persist.extend(m.set_sources(copy, paths.clone()));
+            persist.extend(m.mark_album_only(copy));
+        }
         self.history.put(persist);
         self.changed();
         Ok(id_text(&id))
+    }
+
+    // ---- albums (SPEC §7 "Albums") ----
+
+    fn album_service(&self) -> Result<Arc<AlbumService>, SynkError> {
+        self.check()?;
+        read(&self.albums)
+            .ok_or_else(|| SynkError::new(C::EngineNotRunning, "albums are not ready"))
+    }
+
+    /// Tells members about a change (best effort; offline ones catch up on connect).
+    async fn send_album_messages(&self, out: Vec<(DeviceKey, synk_core::albums::AlbumMessage)>) {
+        if let Some(engine) = self.engine.read().await.as_ref() {
+            engine.send_album_messages(out);
+        }
+    }
+
+    fn album_view(&self, id: &AlbumId) -> Result<AlbumView, SynkError> {
+        self.refresh_albums();
+        self.model()
+            .album_view(id)
+            .ok_or_else(|| SynkError::new(C::UnknownAlbum, "unknown album"))
+    }
+
+    fn usernames(names: &[String]) -> Result<Vec<Username>, SynkError> {
+        names
+            .iter()
+            .map(|n| {
+                Username::parse(n.trim())
+                    .map_err(|e| SynkError::new(C::InvalidArgument, e.to_string()))
+            })
+            .collect()
+    }
+
+    pub(crate) async fn create_album(
+        &self,
+        name: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let members = Self::usernames(&members)?;
+        let (album, out) = svc.create(&name, &members).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn rename_album(
+        &self,
+        id: String,
+        name: String,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let (album, out) = svc.rename(&id, &name).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn set_album_members(
+        &self,
+        id: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let members = Self::usernames(&members)?;
+        let (album, out) = svc.set_members(&id, &members).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn leave_album(&self, id: String) -> Result<(), SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let out = svc.leave(&id).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.refresh_albums();
+        Ok(())
+    }
+
+    pub(crate) fn set_album_pinned(
+        &self,
+        id: String,
+        pinned: bool,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        svc.set_pinned(&id, pinned).map_err(errors::album)?;
+        self.album_view(&id)
     }
 
     async fn with_engine(
@@ -1326,7 +1516,23 @@ impl App {
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        self.send(peer, paths, names, note).await
+        let album = self.model().album_of(&tid).map(|a| a.to_base64());
+        match self
+            .send(
+                peer.clone(),
+                paths.clone(),
+                names.clone(),
+                note.clone(),
+                album,
+            )
+            .await
+        {
+            // The album is gone or this device left it: send it as a plain send.
+            Err(e) if matches!(e.code, C::AlbumNotAllowed | C::UnknownAlbum) => {
+                self.send(peer, paths, names, note, None).await
+            }
+            r => r,
+        }
     }
 
     pub(crate) async fn pause_all(&self) -> Result<(), SynkError> {

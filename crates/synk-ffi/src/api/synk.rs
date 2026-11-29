@@ -13,7 +13,7 @@ use flutter_rust_bridge::{DartFnFuture, frb};
 use synk_proto::username::{Username, UsernameError};
 
 use crate::api::types::{
-    AddContactResult, AppEvent, AppSnapshot, ContactList, ContactView, DeviceDescriptor,
+    AddContactResult, AlbumView, AppEvent, AppSnapshot, ContactList, ContactView, DeviceDescriptor,
     DeviceKeyAnswer, EngineInfo, GuestLinkView, GuestStatusView, IdentityStatus, InvitePreviewView,
     InviteSummaryView, InviteView, RecoveryProgress, SecretAnswer, SignAnswer, SignRequest,
     SynkConfig, SynkError, TransferDetails, TransferView, UsernameCheck, UsernameProblem,
@@ -261,9 +261,50 @@ impl SynkEngine {
         paths: Vec<String>,
         names: Vec<Option<String>>,
         note: Option<String>,
+        album_id: Option<String>,
     ) -> Result<String, SynkError> {
         let app = self.app.clone();
-        run(async move { app.send(peer, paths, names, note).await }).await
+        run(async move { app.send(peer, paths, names, note, album_id).await }).await
+    }
+
+    /// Creates an album owned by this account with `members` (connected contacts; the
+    /// owner is added). Errors: `InvalidAlbumName`, `AlbumNotAllowed`.
+    pub async fn create_album(
+        &self,
+        name: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.create_album(name, members).await }).await
+    }
+
+    /// Owner: renames an album. `UnknownAlbum`, `AlbumNotAllowed`, `InvalidAlbumName`.
+    pub async fn rename_album(&self, id: String, name: String) -> Result<AlbumView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.rename_album(id, name).await }).await
+    }
+
+    /// Owner: replaces the members (the owner stays). Removed members lose the album.
+    pub async fn set_album_members(
+        &self,
+        id: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.set_album_members(id, members).await }).await
+    }
+
+    /// A member leaves (the album goes from this device, the owner is told); the owner
+    /// deletes it for everyone.
+    pub async fn leave_album(&self, id: String) -> Result<(), SynkError> {
+        let app = self.app.clone();
+        run(async move { app.leave_album(id).await }).await
+    }
+
+    /// Pins or unpins an album on this device (at most 2; `AlbumPinLimit`).
+    pub async fn set_album_pinned(&self, id: String, pinned: bool) -> Result<AlbumView, SynkError> {
+        let app = self.app.clone();
+        run(async move { app.set_album_pinned(id, pinned) }).await
     }
 
     /// Starts an incoming send that waits for the mobile-data answer ("Send now").

@@ -454,6 +454,28 @@ pub struct TransferView {
     /// is `None`, the label is "Guest · Not verified", the route is Direct, and
     /// pause, cancel and send again do not apply.
     pub is_guest: bool,
+    /// The album the send is filed in (base64url), if any.
+    pub album_id: Option<String>,
+    /// Outgoing: a copy sent to another member of `album_id` because the person sent
+    /// into the album; chats do not show it.
+    pub album_only: bool,
+}
+
+/// A shared album (SPEC §7 "Albums").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumView {
+    /// Album id (base64url).
+    pub id: String,
+    /// 1 to 40 characters.
+    pub name: String,
+    /// The owner's username.
+    pub owner: String,
+    /// Usernames, the owner included. May name people who are not contacts here.
+    pub members: Vec<String>,
+    /// Pinned on this device (a local preference, at most 2).
+    pub pinned: bool,
+    /// Unix milliseconds.
+    pub created_at: i64,
 }
 
 /// Telemetry for Transfer details.
@@ -532,6 +554,10 @@ pub enum AppEventKind {
     /// The guest link ended (stopped, window over with nothing active, or the network
     /// went away).
     GuestEnded,
+    /// `album` was added or changed.
+    AlbumUpdated,
+    /// `album_id` is gone from this device (left, or deleted by its owner).
+    AlbumRemoved,
 }
 
 /// One UI event. Fields other than `kind` and `seq` are set as `kind` says.
@@ -558,6 +584,10 @@ pub struct AppEvent {
     pub guest_offer: Option<GuestOfferView>,
     /// `GuestGone`: the batch id.
     pub guest_batch: Option<String>,
+    /// `AlbumUpdated`.
+    pub album: Option<AlbumView>,
+    /// `AlbumRemoved`.
+    pub album_id: Option<String>,
 }
 
 /// A running guest-receive link (SPEC §4 "Guest receive"). The link is a secret (its
@@ -618,6 +648,8 @@ pub struct AppSnapshot {
     pub contacts: ContactList,
     /// Every send: running ones and history, oldest first.
     pub transfers: Vec<TransferView>,
+    /// Albums this device is in.
+    pub albums: Vec<AlbumView>,
     /// The platform reported a metered network.
     pub metered: bool,
 }
@@ -638,6 +670,15 @@ pub struct EngineInfo {
 /// Stable error codes. Dart maps these to user-facing text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SynkErrorCode {
+    /// A third album cannot be pinned (at most 2).
+    AlbumPinLimit,
+    /// Not allowed in this album: not its owner, not a member, or a person who is not a
+    /// contact.
+    AlbumNotAllowed,
+    /// An album name has 1 to 40 characters.
+    InvalidAlbumName,
+    /// No such album.
+    UnknownAlbum,
     /// Guest receive: this device is not on a local network (no Wi-Fi or Ethernet with
     /// a private address).
     NoLocalNetwork,
