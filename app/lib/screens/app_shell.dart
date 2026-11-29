@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
 import 'add_person_screen.dart';
+import 'album_screen.dart';
 import 'chats_screen.dart';
 import 'conversation_screen.dart';
 import 'mobile_data_prompt.dart';
@@ -50,6 +51,10 @@ class AppShell extends ConsumerWidget {
             ChatPane(:final username) => ConversationScreen(
               key: ValueKey(username),
               username: username,
+            ),
+            AlbumPane(:final albumId) => AlbumScreen(
+              key: ValueKey(albumId),
+              albumId: albumId,
             ),
             TransfersPane() => const TransfersScreen(),
             YouPane() => Align(
@@ -160,6 +165,10 @@ class _SidebarState extends ConsumerState<_Sidebar> {
                     compact: true,
                     selected: switch (pane) {
                       ChatPane(:final username) => username,
+                      _ => null,
+                    },
+                    selectedAlbum: switch (pane) {
+                      AlbumPane(:final albumId) => albumId,
                       _ => null,
                     },
                   ),

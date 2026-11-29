@@ -80,7 +80,18 @@ abstract interface class EngineBackend {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   });
+
+  // Albums. Throws `invalidAlbumName`, `unknownAlbum`, `albumNotAllowed`,
+  // `albumPinLimit` (a third pinned album).
+  Future<Album> createAlbum(String name, List<String> members);
+  Future<Album> renameAlbum(String id, String name);
+  Future<Album> setAlbumMembers(String id, List<String> members);
+
+  /// A member leaves; the owner deletes the album for everyone.
+  Future<void> leaveAlbum(String id);
+  Future<Album> setAlbumPinned(String id, bool pinned);
   Future<void> accept(String id);
   Future<void> decline(String id);
   Future<void> pause(String id);
@@ -161,6 +172,18 @@ final class TransferRemoved extends EngineEvent {
 final class ContactsChanged extends EngineEvent {
   const ContactsChanged(super.seq, this.contacts);
   final ContactsState contacts;
+}
+
+/// An album was added or changed (id already known: replaced).
+final class AlbumUpdated extends EngineEvent {
+  const AlbumUpdated(super.seq, this.album);
+  final Album album;
+}
+
+/// An album was left, or deleted by its owner.
+final class AlbumRemoved extends EngineEvent {
+  const AlbumRemoved(super.seq, this.id);
+  final String id;
 }
 
 final class LinkChanged extends EngineEvent {

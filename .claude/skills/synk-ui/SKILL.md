@@ -34,6 +34,8 @@ The Stitch designs in `designs/` set the visual style. They are too crowded, so 
 | You | Username + QR code, saved devices, settings: mobile data, compression, save location. |
 | Desktop | Two columns: chat list left, conversation right, drag-and-drop to send. No tab bar: the sidebar's bottom holds two rows, a Transfers summary ("2 active · 94 MB/s", opens Transfers in the right pane) and a You row (avatar + @username, opens You in the right pane). |
 
+Album wording: "Album", "Albums", "New album", "Add to album", "Album: <name>", "Pin", "Unpin", "Pinned", "You can pin up to 2 albums", "Leave album", "Delete for everyone", "Add files". Albums sit under "Albums" in Chats (pinned ones, max 2, next to "My devices"); the Album screen is one flat list of files sorted by name, each with "from @name · state".
+
 Guest receive wording: "Receive from anyone", "Copy link", "Stop", "Allow", "Decline", "Guest", "Not verified", "Connect to Wi-Fi to receive from anyone", "Use this only on a network you trust." Words such as token, key, subnet, HTTP or port never appear on screen.
 
 Dark theme only in v1. Files over 100 MB on mobile data ask once per send ("Send now" / "Wait for Wi-Fi"). The approved mockups are in the review artifact linked from SPEC §7.

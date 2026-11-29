@@ -112,6 +112,19 @@ class EngineStore {
         );
       case ContactsChanged(:final contacts):
         _state = s.copyWith(contacts: contacts);
+      case AlbumUpdated(:final album):
+        final list = [...s.albums];
+        final i = list.indexWhere((a) => a.id == album.id);
+        if (i >= 0) {
+          list[i] = album;
+        } else {
+          list.add(album);
+        }
+        _state = s.copyWith(albums: List.unmodifiable(list));
+      case AlbumRemoved(:final id):
+        _state = s.copyWith(
+          albums: List.unmodifiable(s.albums.where((a) => a.id != id)),
+        );
       case LinkChanged(:final link):
         _state = s.copyWith(link: link);
       case IdentityChanged(:final identity):

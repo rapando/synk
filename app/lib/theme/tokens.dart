@@ -255,6 +255,9 @@ abstract final class SynkSizes {
 
   /// Maximum height of the picked-files list in the composer tray.
   static const double trayList = 168;
+
+  /// The widest the "Album: name" chip grows beside the note field.
+  static const double chipMax = 180;
 }
 
 /// Opacities.

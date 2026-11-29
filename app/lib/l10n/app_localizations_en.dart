@@ -534,6 +534,109 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addPerson => 'Add a person';
 
   @override
+  String get albums => 'Albums';
+
+  @override
+  String get album => 'Album';
+
+  @override
+  String get newAlbum => 'New album';
+
+  @override
+  String get albumName => 'Album name';
+
+  @override
+  String albumPeople(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n people',
+      one: '1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String albumSubtitle(String people, String files) {
+    return '$people · $files';
+  }
+
+  @override
+  String get createAlbum => 'Create';
+
+  @override
+  String get addToAlbum => 'Add to album';
+
+  @override
+  String albumChip(String name) {
+    return 'Album: $name';
+  }
+
+  @override
+  String get clearAlbum => 'Remove album';
+
+  @override
+  String get pinAlbum => 'Pin';
+
+  @override
+  String get unpinAlbum => 'Unpin';
+
+  @override
+  String get pinnedAlbum => 'Pinned';
+
+  @override
+  String get pinLimit => 'You can pin up to 2 albums';
+
+  @override
+  String get renameAlbum => 'Rename';
+
+  @override
+  String get albumMembers => 'People';
+
+  @override
+  String get leaveAlbum => 'Leave album';
+
+  @override
+  String get deleteForEveryone => 'Delete for everyone';
+
+  @override
+  String get addFiles => 'Add files';
+
+  @override
+  String get albumEmptyTitle => 'No files yet';
+
+  @override
+  String get albumEmptyBody =>
+      'Files anyone sends to this album show up here, A to Z.';
+
+  @override
+  String albumFileFrom(String name) {
+    return 'from @$name';
+  }
+
+  @override
+  String get albumFileFromYou => 'from you';
+
+  @override
+  String get albumPickPeople => 'Choose people';
+
+  @override
+  String get albumNoContacts =>
+      'Add a person first to share an album with them.';
+
+  @override
+  String get albumNameTaken => 'Choose a name for the album.';
+
+  @override
+  String get albumNotAllowed => 'Only the owner can change this album.';
+
+  @override
+  String get albumUnknown => 'This album is no longer available.';
+
+  @override
+  String get albumSave => 'Save';
+
+  @override
   String get myDevices => 'My devices';
 
   @override

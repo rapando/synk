@@ -157,11 +157,13 @@ FakeEngine unregisteredEngine() => FakeEngine(clock: () => testNow);
 FakeEngine registeredEngine({
   List<Contact> contacts = const [],
   List<Transfer> transfers = const [],
+  List<Album> albums = const [],
   AccountStatus account = AccountStatus.unknown,
 }) => FakeEngine.registered(
   'sam.pixel',
   contacts: contacts,
   transfers: transfers,
+  albums: albums,
   clock: () => testNow,
   account: account,
 );

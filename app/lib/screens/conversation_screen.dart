@@ -24,6 +24,7 @@ import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
+import 'album_sheets.dart';
 import 'navigation.dart';
 import 'transfer_actions.dart';
 import 'transfer_details.dart';
@@ -135,7 +136,13 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
     try {
       await ref
           .read(transfersRepositoryProvider)
-          .send(_username, paths, names: sendAs, note: note);
+          .send(
+            _username,
+            paths,
+            names: sendAs,
+            note: note,
+            albumId: draft.albumId,
+          );
       notifier.clear();
     } on EngineError catch (e) {
       if (mounted) showSynkToast(context, errorSentence(e.message));
@@ -259,6 +266,9 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
         NoticeBanner(text: l10n.keyChanged(_username), tone: SynkTone.failed),
     ];
 
+    final shared = _guest ? const <Album>[] : sharedAlbums(ref, _username);
+    final chosenAlbum = shared.where((a) => a.id == draft.albumId).firstOrNull;
+    final draftNotifier = ref.read(draftProvider(_username).notifier);
     final composer = Composer(
       recipient: _username,
       enabled: canSend,
@@ -284,6 +294,14 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
               onRemove: ref.read(draftProvider(_username).notifier).removeAt,
               onRename: ref.read(draftProvider(_username).notifier).rename,
               note: _note,
+              albumName: chosenAlbum?.name,
+              onPickAlbum: shared.isEmpty
+                  ? null
+                  : () async {
+                      final id = await showAlbumPicker(context, shared);
+                      if (id != null) draftNotifier.setAlbum(id);
+                    },
+              onClearAlbum: () => draftNotifier.setAlbum(null),
             ),
     );
 

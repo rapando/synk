@@ -120,8 +120,15 @@ class TransfersRepository {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   }) async {
-    final id = await _backend.send(peer, paths, names: names, note: note);
+    final id = await _backend.send(
+      peer,
+      paths,
+      names: names,
+      note: note,
+      albumId: albumId,
+    );
     await observer?.sent(id, paths);
     return id;
   }
@@ -228,4 +235,29 @@ class EngineLifecycle {
   }
 
   Future<void> shutdown() => _backend.shutdown();
+}
+
+/// Albums: groups of contacts with a shared, name-sorted file list. All
+/// rules (owner, pin limit, fan-out) are in the engine; this only forwards.
+class AlbumsRepository {
+  AlbumsRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  List<Album> get current => _store.state.albums;
+
+  Future<Album> create(String name, List<String> members) =>
+      _backend.createAlbum(name, members);
+  Future<Album> rename(String id, String name) =>
+      _backend.renameAlbum(id, name);
+  Future<Album> setMembers(String id, List<String> members) =>
+      _backend.setAlbumMembers(id, members);
+
+  /// A member leaves; the owner deletes it for everyone.
+  Future<void> leave(String id) => _backend.leaveAlbum(id);
+
+  /// Throws `albumPinLimit` when a third album would be pinned.
+  Future<Album> setPinned(String id, bool pinned) =>
+      _backend.setAlbumPinned(id, pinned);
 }

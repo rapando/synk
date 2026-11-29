@@ -7,6 +7,7 @@ import '../state/invites.dart';
 import '../state/shell.dart';
 import '../theme/tokens.dart';
 import 'add_person_screen.dart';
+import 'album_screen.dart';
 import 'conversation_screen.dart';
 import 'invite_confirmation_screen.dart';
 
@@ -76,6 +77,20 @@ void openAddPerson(BuildContext context, WidgetRef ref) {
       MaterialPageRoute<void>(
         builder: (context) =>
             AddPersonScreen(onBack: () => Navigator.of(context).pop()),
+      ),
+    );
+  }
+}
+
+/// Opens album [id]: in the right pane on desktop, pushed on a phone.
+void openAlbum(BuildContext context, WidgetRef ref, String id) {
+  if (isDesktopWidth(context)) {
+    ref.read(shellProvider.notifier).showPane(AlbumPane(id));
+  } else {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) =>
+            AlbumScreen(albumId: id, onBack: () => Navigator.of(context).pop()),
       ),
     );
   }

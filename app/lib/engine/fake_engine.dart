@@ -35,6 +35,7 @@ class FakeEngine implements EngineBackend {
     String username, {
     List<Contact> contacts = const [],
     List<Transfer> transfers = const [],
+    List<Album> albums = const [],
     DateTime Function()? clock,
     AccountStatus account = AccountStatus.unknown,
   }) => FakeEngine(
@@ -52,6 +53,7 @@ class FakeEngine implements EngineBackend {
       ),
       contacts: ContactsState(contacts: contacts),
       transfers: transfers,
+      albums: albums,
     ),
   );
 
@@ -282,6 +284,8 @@ class FakeEngine implements EngineBackend {
     List<String>? names,
     String? note,
     bool isGuest = false,
+    String? albumId,
+    bool albumOnly = false,
   }) {
     _ids += 1;
     final now = _clock();
@@ -316,6 +320,8 @@ class FakeEngine implements EngineBackend {
       updatedAt: now,
       live: true,
       isGuest: isGuest,
+      albumId: albumId,
+      albumOnly: albumOnly,
     );
   }
 
@@ -1080,6 +1086,7 @@ class FakeEngine implements EngineBackend {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   }) async {
     _check('send:$peer');
     sendNames.add(names);
@@ -1123,15 +1130,162 @@ class FakeEngine implements EngineBackend {
       }
       offered.add(custom.trim());
     }
+    final album = albumId == null ? null : _album(albumId);
+    if (album != null && !album.members.contains(peer)) {
+      throw EngineError(
+        EngineErrorCode.albumNotAllowed,
+        '@$peer is not in this album',
+      );
+    }
+    final files = {for (final p in paths) p: fileSizes[p] ?? 1000};
     final t = _newTransfer(
       peer: peer,
       direction: TransferDirection.outgoing,
-      files: {for (final p in paths) p: fileSizes[p] ?? 1000},
+      files: files,
       names: offered,
       note: note,
+      albumId: albumId,
     );
     _putTransfer(t);
+    // Fan-out: a copy for every other member, shown only in the album.
+    if (album != null) {
+      for (final member in album.members) {
+        if (member == peer || member == _state.identity.username) continue;
+        _putTransfer(
+          _newTransfer(
+            peer: member,
+            direction: TransferDirection.outgoing,
+            files: files,
+            names: offered,
+            albumId: albumId,
+            albumOnly: true,
+          ),
+        );
+      }
+    }
     return t.id;
+  }
+
+  // ---------------------------------------------------------------- albums
+
+  Album _album(String id) {
+    final a = _state.album(id);
+    if (a == null) {
+      throw const EngineError(EngineErrorCode.unknownAlbum, 'unknown album');
+    }
+    return a;
+  }
+
+  Album _needOwned(String id) {
+    final a = _album(id);
+    if (a.owner != _state.identity.username) {
+      throw const EngineError(
+        EngineErrorCode.albumNotAllowed,
+        'only the owner can change this album',
+      );
+    }
+    return a;
+  }
+
+  String _albumName(String name) {
+    final n = name.trim();
+    if (n.isEmpty || n.runes.length > 40) {
+      throw const EngineError(
+        EngineErrorCode.invalidAlbumName,
+        'an album name is 1 to 40 characters',
+      );
+    }
+    return n;
+  }
+
+  void _putAlbum(Album a) {
+    final list = [..._state.albums];
+    final i = list.indexWhere((x) => x.id == a.id);
+    if (i >= 0) {
+      list[i] = a;
+    } else {
+      list.add(a);
+    }
+    _state = _state.copyWith(albums: List.unmodifiable(list));
+    _emit((seq) => AlbumUpdated(seq, a));
+  }
+
+  @override
+  Future<Album> createAlbum(String name, List<String> members) async {
+    _check('createAlbum:$name');
+    _needRegistered();
+    final me = _state.identity.username!;
+    final n = _albumName(name);
+    for (final m in members) {
+      if (_state.contacts.byUsername(m) == null) {
+        throw EngineError(EngineErrorCode.notAContact, '@$m is not a contact');
+      }
+    }
+    _ids += 1;
+    final a = Album(
+      id: 'album-$_ids',
+      name: n,
+      owner: me,
+      members: List.unmodifiable([
+        me,
+        for (final m in members.toSet())
+          if (m != me) m,
+      ]),
+      createdAt: _clock(),
+    );
+    _putAlbum(a);
+    return a;
+  }
+
+  @override
+  Future<Album> renameAlbum(String id, String name) async {
+    _check('renameAlbum:$id');
+    final a = _needOwned(id).copyWith(name: _albumName(name));
+    _putAlbum(a);
+    return a;
+  }
+
+  @override
+  Future<Album> setAlbumMembers(String id, List<String> members) async {
+    _check('setAlbumMembers:$id');
+    final old = _needOwned(id);
+    final a = old.copyWith(
+      members: List.unmodifiable([
+        old.owner,
+        for (final m in members.toSet())
+          if (m != old.owner) m,
+      ]),
+    );
+    _putAlbum(a);
+    return a;
+  }
+
+  @override
+  Future<void> leaveAlbum(String id) async {
+    _check('leaveAlbum:$id');
+    _album(id);
+    _state = _state.copyWith(
+      albums: List.unmodifiable(_state.albums.where((a) => a.id != id)),
+    );
+    _emit((seq) => AlbumRemoved(seq, id));
+  }
+
+  /// At most two albums are pinned.
+  @override
+  Future<Album> setAlbumPinned(String id, bool pinned) async {
+    _check('setAlbumPinned:$id:$pinned');
+    final old = _album(id);
+    if (pinned &&
+        !old.pinned &&
+        _state.albums.where((a) => a.pinned).length >= 2) {
+      throw const EngineError(
+        EngineErrorCode.albumPinLimit,
+        'you can pin up to 2 albums',
+      );
+    }
+    final a = old.copyWith(pinned: pinned);
+    _putAlbum(a);
+    return a;
   }
 
   @override

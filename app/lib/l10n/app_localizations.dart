@@ -994,6 +994,180 @@ abstract class AppLocalizations {
   /// **'Add a person'**
   String get addPerson;
 
+  /// No description provided for @albums.
+  ///
+  /// In en, this message translates to:
+  /// **'Albums'**
+  String get albums;
+
+  /// No description provided for @album.
+  ///
+  /// In en, this message translates to:
+  /// **'Album'**
+  String get album;
+
+  /// No description provided for @newAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'New album'**
+  String get newAlbum;
+
+  /// No description provided for @albumName.
+  ///
+  /// In en, this message translates to:
+  /// **'Album name'**
+  String get albumName;
+
+  /// No description provided for @albumPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 person} other{{n} people}}'**
+  String albumPeople(int n);
+
+  /// No description provided for @albumSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{people} · {files}'**
+  String albumSubtitle(String people, String files);
+
+  /// No description provided for @createAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get createAlbum;
+
+  /// No description provided for @addToAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to album'**
+  String get addToAlbum;
+
+  /// No description provided for @albumChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Album: {name}'**
+  String albumChip(String name);
+
+  /// No description provided for @clearAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove album'**
+  String get clearAlbum;
+
+  /// No description provided for @pinAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get pinAlbum;
+
+  /// No description provided for @unpinAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get unpinAlbum;
+
+  /// No description provided for @pinnedAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get pinnedAlbum;
+
+  /// No description provided for @pinLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You can pin up to 2 albums'**
+  String get pinLimit;
+
+  /// No description provided for @renameAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get renameAlbum;
+
+  /// No description provided for @albumMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get albumMembers;
+
+  /// No description provided for @leaveAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave album'**
+  String get leaveAlbum;
+
+  /// No description provided for @deleteForEveryone.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete for everyone'**
+  String get deleteForEveryone;
+
+  /// No description provided for @addFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Add files'**
+  String get addFiles;
+
+  /// No description provided for @albumEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No files yet'**
+  String get albumEmptyTitle;
+
+  /// No description provided for @albumEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Files anyone sends to this album show up here, A to Z.'**
+  String get albumEmptyBody;
+
+  /// No description provided for @albumFileFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'from @{name}'**
+  String albumFileFrom(String name);
+
+  /// No description provided for @albumFileFromYou.
+  ///
+  /// In en, this message translates to:
+  /// **'from you'**
+  String get albumFileFromYou;
+
+  /// No description provided for @albumPickPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose people'**
+  String get albumPickPeople;
+
+  /// No description provided for @albumNoContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a person first to share an album with them.'**
+  String get albumNoContacts;
+
+  /// No description provided for @albumNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a name for the album.'**
+  String get albumNameTaken;
+
+  /// No description provided for @albumNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the owner can change this album.'**
+  String get albumNotAllowed;
+
+  /// No description provided for @albumUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'This album is no longer available.'**
+  String get albumUnknown;
+
+  /// No description provided for @albumSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get albumSave;
+
   /// No description provided for @myDevices.
   ///
   /// In en, this message translates to:

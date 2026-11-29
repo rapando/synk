@@ -15,6 +15,7 @@ import '../theme/platform_style.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
+import 'album_sheets.dart';
 import 'navigation.dart';
 
 /// Chats (mockup screen 2) on a phone: header with search and Add a person,
@@ -173,7 +174,11 @@ class ChatList extends ConsumerWidget {
     this.padding = EdgeInsets.zero,
     this.onSelect,
     this.shrinkWrap = false,
+    this.selectedAlbum,
   });
+
+  /// Id of the open album (desktop).
+  final String? selectedAlbum;
 
   /// Picker mode ("Send with Synk"): a tap calls this instead of opening the
   /// chat, and only contacts that can be sent to are listed.
@@ -201,7 +206,7 @@ class ChatList extends ConsumerWidget {
     final last = <String, Transfer>{};
     for (final t in transfers) {
       final peer = t.peer;
-      if (peer != null) last[peer] = t;
+      if (peer != null && !t.albumOnly) last[peer] = t;
     }
 
     var q = query.trim().toLowerCase();
@@ -247,22 +252,153 @@ class ChatList extends ConsumerWidget {
           )
         : null;
 
+    // Albums (not in the contact picker): up to two pinned ones sit on top
+    // with My devices, the rest in their own section above People.
+    final albums = picking
+        ? const <Album>[]
+        : [
+            for (final a in ref.watch(albumsProvider))
+              if (q.isEmpty || a.name.toLowerCase().contains(q)) a,
+          ];
+    final pinned = [
+      for (final a in albums)
+        if (a.pinned) a,
+    ];
+    final others = [
+      for (final a in albums)
+        if (!a.pinned) a,
+    ];
+    final showNewAlbum = !picking && q.isEmpty && contacts.people.isNotEmpty;
+    Widget albumRow(Album a, {required bool end}) => AlbumRow(
+      album: a,
+      files: ref.watch(albumFilesProvider(a.id)).length,
+      divider: !compact && !end,
+      compact: compact,
+      selected: a.id == selectedAlbum,
+    );
+    var firstShown = false;
+    bool first() {
+      final v = !firstShown;
+      firstShown = true;
+      return v;
+    }
+
     return ListView(
       padding: padding,
       shrinkWrap: shrinkWrap,
       children: [
-        if (devices.isNotEmpty) ...[
-          SectionLabel(l10n.myDevices, first: true, inset: compact),
+        if (devices.isNotEmpty || pinned.isNotEmpty) ...[
+          SectionLabel(l10n.myDevices, first: first(), inset: compact),
           for (var i = 0; i < devices.length; i++)
-            row(devices[i], end: i == devices.length - 1),
+            row(devices[i], end: i == devices.length - 1 && pinned.isEmpty),
+          for (var i = 0; i < pinned.length; i++)
+            albumRow(pinned[i], end: i == pinned.length - 1),
+        ],
+        if (others.isNotEmpty || showNewAlbum) ...[
+          SectionLabel(l10n.albums, first: first(), inset: compact),
+          for (var i = 0; i < others.length; i++)
+            albumRow(others[i], end: i == others.length - 1 && !showNewAlbum),
+          if (showNewAlbum) NewAlbumRow(compact: compact),
         ],
         if (people.isNotEmpty || guestRow != null) ...[
-          SectionLabel(l10n.people, first: devices.isEmpty, inset: compact),
+          SectionLabel(l10n.people, first: first(), inset: compact),
           for (var i = 0; i < people.length; i++)
             row(people[i], end: i == people.length - 1 && guestRow == null),
           ?guestRow,
         ],
       ],
+    );
+  }
+}
+
+/// One album: name, "N people · M files", a "Pinned" mark when pinned. Opens
+/// the album; long press or secondary click opens its menu.
+class AlbumRow extends ConsumerWidget {
+  const AlbumRow({
+    super.key,
+    required this.album,
+    required this.files,
+    this.compact = false,
+    this.selected = false,
+    this.divider = false,
+  });
+
+  final Album album;
+  final int files;
+  final bool compact;
+  final bool selected;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final text = l10n.albumSubtitle(
+      l10n.albumPeople(album.members.length),
+      l10n.fileCount(files),
+    );
+    void open() => openAlbum(context, ref, album.id);
+    void menu() => showAlbumMenu(context, ref, album);
+    final size = compact ? SynkAvatarSize.compact : SynkAvatarSize.row;
+    final avatar = SynkAvatar.device(glyph: SynkGlyph.file, size: size);
+    return GestureDetector(
+      onLongPress: menu,
+      onSecondaryTap: menu,
+      child: compact
+          ? SynkListRow(
+              inset: true,
+              selected: selected,
+              leading: avatar,
+              title: album.name,
+              subtitle: text,
+              trailing: album.pinned ? SynkRowTime(l10n.pinnedAlbum) : null,
+              onTap: open,
+            )
+          : _PhoneChatRow(
+              avatar: avatar,
+              title: album.name,
+              line: (
+                text: text,
+                tone: SynkTone.muted,
+                presence: null,
+                stateFrom: null,
+                stateTo: null,
+              ),
+              time: album.pinned ? l10n.pinnedAlbum : null,
+              divider: divider,
+              onTap: open,
+            ),
+    );
+  }
+}
+
+/// "New album" at the end of the Albums section: a plain row, not a button.
+class NewAlbumRow extends ConsumerWidget {
+  const NewAlbumRow({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    return SynkTappable(
+      onTap: () => showNewAlbumSheet(context, ref),
+      alignment: AlignmentDirectional.centerStart,
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(start: compact ? SynkSpace.s8 : 0),
+        child: SizedBox(
+          height: SynkSizes.tapTarget,
+          child: Row(
+            children: [
+              const SynkIcon(SynkGlyph.plus, color: SynkColors.textMuted),
+              const SizedBox(width: SynkSpace.s12),
+              Text(
+                l10n.newAlbum,
+                style: SynkText.body.copyWith(color: SynkColors.textMuted),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

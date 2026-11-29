@@ -26,6 +26,18 @@ final class ChatPane extends DesktopPane {
   int get hashCode => username.hashCode;
 }
 
+final class AlbumPane extends DesktopPane {
+  const AlbumPane(this.albumId);
+  final String albumId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AlbumPane && other.albumId == albumId;
+
+  @override
+  int get hashCode => albumId.hashCode;
+}
+
 final class TransfersPane extends DesktopPane {
   const TransfersPane();
 }

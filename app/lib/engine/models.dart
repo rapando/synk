@@ -612,6 +612,8 @@ class Transfer {
     required this.live,
     this.canSendAgain = false,
     this.isGuest = false,
+    this.albumId,
+    this.albumOnly = false,
   });
 
   final String id;
@@ -640,6 +642,13 @@ class Transfer {
   /// Direct, and pause, cancel, retry and send again do not apply.
   final bool isGuest;
 
+  /// The album this send belongs to (null: a plain chat send).
+  final String? albumId;
+
+  /// A fan-out copy for another member of [albumId]: hidden from chats,
+  /// shown only in the album.
+  final bool albumOnly;
+
   bool get isOutgoing => direction == TransferDirection.outgoing;
 
   @override
@@ -659,7 +668,9 @@ class Transfer {
       other.finishedAt == finishedAt &&
       other.live == live &&
       other.canSendAgain == canSendAgain &&
-      other.isGuest == isGuest;
+      other.isGuest == isGuest &&
+      other.albumId == albumId &&
+      other.albumOnly == albumOnly;
 
   @override
   int get hashCode => Object.hash(
@@ -678,6 +689,8 @@ class Transfer {
     live,
     canSendAgain,
     isGuest,
+    albumId,
+    albumOnly,
   );
 
   @override
@@ -784,6 +797,7 @@ class EngineState {
     this.link = LinkInfo.initial,
     this.contacts = ContactsState.empty,
     this.transfers = const [],
+    this.albums = const [],
     this.metered = false,
   });
 
@@ -795,7 +809,17 @@ class EngineState {
 
   /// Running sends and history, oldest first.
   final List<Transfer> transfers;
+
+  /// Albums this device belongs to.
+  final List<Album> albums;
   final bool metered;
+
+  Album? album(String id) {
+    for (final a in albums) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
 
   Transfer? transfer(String id) {
     for (final t in transfers) {
@@ -807,20 +831,44 @@ class EngineState {
   /// The sends with one contact, oldest first (a conversation).
   List<Transfer> withPeer(String username) => [
     for (final t in transfers)
-      if (t.peer == username) t,
+      if (t.peer == username && !t.albumOnly) t,
   ];
+
+  /// Every file in album [id], sent by anyone (mine included), once each and
+  /// always sorted by file name (see [compareFileNames]). A file sent to
+  /// several members is one row. Display derivation only.
+  List<AlbumFile> albumFiles(String id) {
+    final rows = <String, AlbumFile>{};
+    for (final t in transfers) {
+      if (t.albumId != id) continue;
+      final sender = t.isOutgoing ? null : t.peer;
+      for (final f in t.files) {
+        final key = '${sender ?? ''}\u0000${f.name}\u0000${f.size}';
+        final row = AlbumFile(sender: sender, file: f, transfer: t);
+        final old = rows[key];
+        // Of several copies, show the one least finished.
+        if (old == null || (old.file.phase.isFinished && !f.phase.isFinished)) {
+          rows[key] = row;
+        }
+      }
+    }
+    return rows.values.toList()
+      ..sort((a, b) => compareFileNames(a.file.name, b.file.name));
+  }
 
   EngineState copyWith({
     Identity? identity,
     LinkInfo? link,
     ContactsState? contacts,
     List<Transfer>? transfers,
+    List<Album>? albums,
     bool? metered,
   }) => EngineState(
     identity: identity ?? this.identity,
     link: link ?? this.link,
     contacts: contacts ?? this.contacts,
     transfers: transfers ?? this.transfers,
+    albums: albums ?? this.albums,
     metered: metered ?? this.metered,
   );
 
@@ -831,12 +879,106 @@ class EngineState {
       other.link == link &&
       other.contacts == contacts &&
       listEquals(other.transfers, transfers) &&
+      listEquals(other.albums, albums) &&
       other.metered == metered;
 
   @override
-  int get hashCode =>
-      Object.hash(identity, link, contacts, Object.hashAll(transfers), metered);
+  int get hashCode => Object.hash(
+    identity,
+    link,
+    contacts,
+    Object.hashAll(transfers),
+    Object.hashAll(albums),
+    metered,
+  );
 }
+
+/// A shared album: a named group of contacts and the files sent into it.
+@immutable
+class Album {
+  const Album({
+    required this.id,
+    required this.name,
+    required this.owner,
+    required this.members,
+    this.pinned = false,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String name;
+
+  /// The owner's username.
+  final String owner;
+
+  /// Usernames, the owner included.
+  final List<String> members;
+  final bool pinned;
+  final DateTime createdAt;
+
+  Album copyWith({String? name, List<String>? members, bool? pinned}) => Album(
+    id: id,
+    name: name ?? this.name,
+    owner: owner,
+    members: members ?? this.members,
+    pinned: pinned ?? this.pinned,
+    createdAt: createdAt,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is Album &&
+      other.id == id &&
+      other.name == name &&
+      other.owner == owner &&
+      listEquals(other.members, members) &&
+      other.pinned == pinned &&
+      other.createdAt == createdAt;
+
+  @override
+  int get hashCode =>
+      Object.hash(id, name, owner, Object.hashAll(members), pinned, createdAt);
+
+  @override
+  String toString() => 'Album($id, $name, $members)';
+}
+
+/// One row of an album's file list: a file, who sent it ([sender] null: me)
+/// and the send it belongs to.
+@immutable
+class AlbumFile {
+  const AlbumFile({
+    required this.sender,
+    required this.file,
+    required this.transfer,
+  });
+
+  final String? sender;
+  final TransferFile file;
+  final Transfer transfer;
+}
+
+/// Case-insensitive natural order: `file2` before `file10`.
+int compareFileNames(String a, String b) {
+  final ta = _nameTokens(a.toLowerCase());
+  final tb = _nameTokens(b.toLowerCase());
+  for (var i = 0; i < ta.length && i < tb.length; i++) {
+    final x = ta[i];
+    final y = tb[i];
+    final nx = int.tryParse(x);
+    final ny = int.tryParse(y);
+    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  final c = ta.length.compareTo(tb.length);
+  return c != 0 ? c : a.compareTo(b);
+}
+
+final _digitRuns = RegExp(r'\d+|\D+');
+
+List<String> _nameTokens(String s) => [
+  for (final m in _digitRuns.allMatches(s)) m[0]!,
+];
 
 // ---------------------------------------------------------------- errors
 
@@ -884,6 +1026,14 @@ enum EngineErrorCode {
 
   /// A name chosen for a file to send is not allowed.
   invalidFileName,
+
+  /// A third album cannot be pinned (at most 2).
+  albumPinLimit,
+
+  /// Only the owner can do this to the album, or the person is not a member.
+  albumNotAllowed,
+  invalidAlbumName,
+  unknownAlbum,
   fileUnreadable,
   unknownTransfer,
   notAllowed,
