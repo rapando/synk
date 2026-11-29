@@ -1512,7 +1512,7 @@ impl App {
                 "this send cannot be sent again",
             ));
         };
-        let paths = paths
+        let paths: Vec<String> = paths
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();

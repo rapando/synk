@@ -78,6 +78,13 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// The contact list as last known.
   Future<ContactList> contacts();
 
+  /// Creates an album owned by this account with `members` (connected contacts; the
+  /// owner is added). Errors: `InvalidAlbumName`, `AlbumNotAllowed`.
+  Future<AlbumView> createAlbum({
+    required String name,
+    required List<String> members,
+  });
+
   /// Creates an invite link (single use, 7 days).
   Future<InviteView> createInvite();
 
@@ -122,6 +129,10 @@ abstract class SynkEngine implements RustOpaqueInterface {
 
   /// Open invites.
   Future<List<InviteSummaryView>> invites();
+
+  /// A member leaves (the album goes from this device, the owner is told); the owner
+  /// deletes it for everyone.
+  Future<void> leaveAlbum({required String id});
 
   /// Logs in now (no prompt; also done automatically when needed).
   Future<void> login();
@@ -168,6 +179,9 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// Removes a contact (both sides) or withdraws a waiting add.
   Future<void> removeContact({required String username});
 
+  /// Owner: renames an album. `UnknownAlbum`, `AlbumNotAllowed`, `InvalidAlbumName`.
+  Future<AlbumView> renameAlbum({required String id, required String name});
+
   /// Resumes a paused send from the last verified part.
   Future<void> resume({required String id});
 
@@ -188,6 +202,7 @@ abstract class SynkEngine implements RustOpaqueInterface {
     required List<String> paths,
     required List<String?> names,
     String? note,
+    String? albumId,
   });
 
   /// "Send again" (the resend): a new send with the same files, note, and contact,
@@ -197,6 +212,15 @@ abstract class SynkEngine implements RustOpaqueInterface {
   /// known: `TransferView::can_send_again`. Returns the new send's id; otherwise
   /// `NotAllowed` (or `UnknownTransfer`), and the UI offers a fresh send instead.
   Future<String> sendAgain({required String id});
+
+  /// Owner: replaces the members (the owner stays). Removed members lose the album.
+  Future<AlbumView> setAlbumMembers({
+    required String id,
+    required List<String> members,
+  });
+
+  /// Pins or unpins an album on this device (at most 2; `AlbumPinLimit`).
+  Future<AlbumView> setAlbumPinned({required String id, required bool pinned});
 
   /// The network is metered (mobile data) or not. Back on Wi-Fi, incoming sends that
   /// waited for it start.

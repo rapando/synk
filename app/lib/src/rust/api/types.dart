@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Whether the server lets this account work (PROTOCOL §8.2 "Account approval").
 enum AccountStatusKind {
@@ -51,6 +51,57 @@ class AddContactResult {
           contact == other.contact;
 }
 
+/// A shared album (SPEC §7 "Albums").
+class AlbumView {
+  /// Album id (base64url).
+  final String id;
+
+  /// 1 to 40 characters.
+  final String name;
+
+  /// The owner's username.
+  final String owner;
+
+  /// Usernames, the owner included. May name people who are not contacts here.
+  final List<String> members;
+
+  /// Pinned on this device (a local preference, at most 2).
+  final bool pinned;
+
+  /// Unix milliseconds.
+  final PlatformInt64 createdAt;
+
+  const AlbumView({
+    required this.id,
+    required this.name,
+    required this.owner,
+    required this.members,
+    required this.pinned,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      owner.hashCode ^
+      members.hashCode ^
+      pinned.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AlbumView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          owner == other.owner &&
+          members == other.members &&
+          pinned == other.pinned &&
+          createdAt == other.createdAt;
+}
+
 /// One UI event. Fields other than `kind` and `seq` are set as `kind` says.
 class AppEvent {
   /// What happened.
@@ -84,6 +135,12 @@ class AppEvent {
   /// `GuestGone`: the batch id.
   final String? guestBatch;
 
+  /// `AlbumUpdated`.
+  final AlbumView? album;
+
+  /// `AlbumRemoved`.
+  final String? albumId;
+
   const AppEvent({
     required this.kind,
     required this.seq,
@@ -95,6 +152,8 @@ class AppEvent {
     this.identity,
     this.guestOffer,
     this.guestBatch,
+    this.album,
+    this.albumId,
   });
 
   @override
@@ -108,7 +167,9 @@ class AppEvent {
       link.hashCode ^
       identity.hashCode ^
       guestOffer.hashCode ^
-      guestBatch.hashCode;
+      guestBatch.hashCode ^
+      album.hashCode ^
+      albumId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -124,7 +185,9 @@ class AppEvent {
           link == other.link &&
           identity == other.identity &&
           guestOffer == other.guestOffer &&
-          guestBatch == other.guestBatch;
+          guestBatch == other.guestBatch &&
+          album == other.album &&
+          albumId == other.albumId;
 }
 
 /// What an [`AppEvent`] is about.
@@ -169,6 +232,12 @@ enum AppEventKind {
   /// The guest link ended (stopped, window over with nothing active, or the network
   /// went away).
   guestEnded,
+
+  /// `album` was added or changed.
+  albumUpdated,
+
+  /// `album_id` is gone from this device (left, or deleted by its owner).
+  albumRemoved,
 }
 
 /// Everything the UI shows, at once (on start and after a re-attach).
@@ -188,6 +257,9 @@ class AppSnapshot {
   /// Every send: running ones and history, oldest first.
   final List<TransferView> transfers;
 
+  /// Albums this device is in.
+  final List<AlbumView> albums;
+
   /// The platform reported a metered network.
   final bool metered;
 
@@ -197,6 +269,7 @@ class AppSnapshot {
     required this.link,
     required this.contacts,
     required this.transfers,
+    required this.albums,
     required this.metered,
   });
 
@@ -207,6 +280,7 @@ class AppSnapshot {
       link.hashCode ^
       contacts.hashCode ^
       transfers.hashCode ^
+      albums.hashCode ^
       metered.hashCode;
 
   @override
@@ -219,6 +293,7 @@ class AppSnapshot {
           link == other.link &&
           contacts == other.contacts &&
           transfers == other.transfers &&
+          albums == other.albums &&
           metered == other.metered;
 }
 
@@ -1222,6 +1297,19 @@ class SynkError implements FrbException {
 
 /// Stable error codes. Dart maps these to user-facing text.
 enum SynkErrorCode {
+  /// A third album cannot be pinned (at most 2).
+  albumPinLimit,
+
+  /// Not allowed in this album: not its owner, not a member, or a person who is not a
+  /// contact.
+  albumNotAllowed,
+
+  /// An album name has 1 to 40 characters.
+  invalidAlbumName,
+
+  /// No such album.
+  unknownAlbum,
+
   /// Guest receive: this device is not on a local network (no Wi-Fi or Ethernet with
   /// a private address).
   noLocalNetwork,
@@ -1594,6 +1682,13 @@ class TransferView {
   /// pause, cancel and send again do not apply.
   final bool isGuest;
 
+  /// The album the send is filed in (base64url), if any.
+  final String? albumId;
+
+  /// Outgoing: a copy sent to another member of `album_id` because the person sent
+  /// into the album; chats do not show it.
+  final bool albumOnly;
+
   const TransferView({
     required this.id,
     this.peer,
@@ -1610,6 +1705,8 @@ class TransferView {
     required this.live,
     required this.canSendAgain,
     required this.isGuest,
+    this.albumId,
+    required this.albumOnly,
   });
 
   @override
@@ -1628,7 +1725,9 @@ class TransferView {
       finishedAt.hashCode ^
       live.hashCode ^
       canSendAgain.hashCode ^
-      isGuest.hashCode;
+      isGuest.hashCode ^
+      albumId.hashCode ^
+      albumOnly.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1649,7 +1748,9 @@ class TransferView {
           finishedAt == other.finishedAt &&
           live == other.live &&
           canSendAgain == other.canSendAgain &&
-          isGuest == other.isGuest;
+          isGuest == other.isGuest &&
+          albumId == other.albumId &&
+          albumOnly == other.albumOnly;
 }
 
 /// Result of [`crate::api::synk::validate_username`].

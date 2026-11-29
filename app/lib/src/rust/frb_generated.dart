@@ -71,7 +71,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2133080748;
+  int get rustContentHash => -1910020928;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -122,6 +122,12 @@ abstract class RustLibApi extends BaseApi {
     required SynkEngine that,
   });
 
+  Future<AlbumView> crateApiSynkSynkEngineCreateAlbum({
+    required SynkEngine that,
+    required String name,
+    required List<String> members,
+  });
+
   Future<InviteView> crateApiSynkSynkEngineCreateInvite({
     required SynkEngine that,
   });
@@ -168,6 +174,11 @@ abstract class RustLibApi extends BaseApi {
     required SynkEngine that,
   });
 
+  Future<void> crateApiSynkSynkEngineLeaveAlbum({
+    required SynkEngine that,
+    required String id,
+  });
+
   Future<void> crateApiSynkSynkEngineLogin({required SynkEngine that});
 
   Future<void> crateApiSynkSynkEngineNetworkChanged({required SynkEngine that});
@@ -209,6 +220,12 @@ abstract class RustLibApi extends BaseApi {
     required String username,
   });
 
+  Future<AlbumView> crateApiSynkSynkEngineRenameAlbum({
+    required SynkEngine that,
+    required String id,
+    required String name,
+  });
+
   Future<void> crateApiSynkSynkEngineResume({
     required SynkEngine that,
     required String id,
@@ -227,11 +244,24 @@ abstract class RustLibApi extends BaseApi {
     required List<String> paths,
     required List<String?> names,
     String? note,
+    String? albumId,
   });
 
   Future<String> crateApiSynkSynkEngineSendAgain({
     required SynkEngine that,
     required String id,
+  });
+
+  Future<AlbumView> crateApiSynkSynkEngineSetAlbumMembers({
+    required SynkEngine that,
+    required String id,
+    required List<String> members,
+  });
+
+  Future<AlbumView> crateApiSynkSynkEngineSetAlbumPinned({
+    required SynkEngine that,
+    required String id,
+    required bool pinned,
   });
 
   Future<void> crateApiSynkSynkEngineSetMetered({
@@ -641,6 +671,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "SynkEngine_contacts", argNames: ["that"]);
 
   @override
+  Future<AlbumView> crateApiSynkSynkEngineCreateAlbum({
+    required SynkEngine that,
+    required String name,
+    required List<String> members,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(name, serializer);
+          sse_encode_list_String(members, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_album_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineCreateAlbumConstMeta,
+        argValues: [that, name, members],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineCreateAlbumConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_create_album",
+        argNames: ["that", "name", "members"],
+      );
+
+  @override
   Future<InviteView> crateApiSynkSynkEngineCreateInvite({
     required SynkEngine that,
   }) {
@@ -655,7 +725,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -693,7 +763,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -731,7 +801,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -768,7 +838,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 13,
+              funcId: 14,
               port: port_,
             );
           },
@@ -808,7 +878,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -846,7 +916,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -882,7 +952,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -918,7 +988,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -952,7 +1022,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -988,7 +1058,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -1019,7 +1089,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_engine_info,
@@ -1050,7 +1120,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1069,6 +1139,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "SynkEngine_invites", argNames: ["that"]);
 
   @override
+  Future<void> crateApiSynkSynkEngineLeaveAlbum({
+    required SynkEngine that,
+    required String id,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineLeaveAlbumConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineLeaveAlbumConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_leave_album",
+        argNames: ["that", "id"],
+      );
+
+  @override
   Future<void> crateApiSynkSynkEngineLogin({required SynkEngine that}) {
     return handler.executeNormal(
       NormalTask(
@@ -1081,7 +1189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1114,7 +1222,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1152,7 +1260,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1186,7 +1294,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1224,7 +1332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1264,7 +1372,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1300,7 +1408,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1336,7 +1444,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1376,7 +1484,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1414,7 +1522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1436,6 +1544,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<AlbumView> crateApiSynkSynkEngineRenameAlbum({
+    required SynkEngine that,
+    required String id,
+    required String name,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_String(name, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 34,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_album_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineRenameAlbumConstMeta,
+        argValues: [that, id, name],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineRenameAlbumConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_rename_album",
+        argNames: ["that", "id", "name"],
+      );
+
+  @override
   Future<void> crateApiSynkSynkEngineResume({
     required SynkEngine that,
     required String id,
@@ -1452,7 +1600,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1486,7 +1634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1524,7 +1672,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1552,6 +1700,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required List<String> paths,
     required List<String?> names,
     String? note,
+    String? albumId,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1565,10 +1714,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_list_String(paths, serializer);
           sse_encode_list_opt_String(names, serializer);
           sse_encode_opt_String(note, serializer);
+          sse_encode_opt_String(albumId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1577,7 +1727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_synk_error,
         ),
         constMeta: kCrateApiSynkSynkEngineSendConstMeta,
-        argValues: [that, peer, paths, names, note],
+        argValues: [that, peer, paths, names, note, albumId],
         apiImpl: this,
       ),
     );
@@ -1585,7 +1735,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiSynkSynkEngineSendConstMeta => const TaskConstMeta(
     debugName: "SynkEngine_send",
-    argNames: ["that", "peer", "paths", "names", "note"],
+    argNames: ["that", "peer", "paths", "names", "note", "albumId"],
   );
 
   @override
@@ -1605,7 +1755,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1627,6 +1777,86 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<AlbumView> crateApiSynkSynkEngineSetAlbumMembers({
+    required SynkEngine that,
+    required String id,
+    required List<String> members,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_list_String(members, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 40,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_album_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSetAlbumMembersConstMeta,
+        argValues: [that, id, members],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSetAlbumMembersConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_set_album_members",
+        argNames: ["that", "id", "members"],
+      );
+
+  @override
+  Future<AlbumView> crateApiSynkSynkEngineSetAlbumPinned({
+    required SynkEngine that,
+    required String id,
+    required bool pinned,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerSynkEngine(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          sse_encode_bool(pinned, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 41,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_album_view,
+          decodeErrorData: sse_decode_synk_error,
+        ),
+        constMeta: kCrateApiSynkSynkEngineSetAlbumPinnedConstMeta,
+        argValues: [that, id, pinned],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSynkSynkEngineSetAlbumPinnedConstMeta =>
+      const TaskConstMeta(
+        debugName: "SynkEngine_set_album_pinned",
+        argNames: ["that", "id", "pinned"],
+      );
+
+  @override
   Future<void> crateApiSynkSynkEngineSetMetered({
     required SynkEngine that,
     required bool metered,
@@ -1643,7 +1873,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1683,7 +1913,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1723,7 +1953,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 44,
             port: port_,
           );
         },
@@ -1757,7 +1987,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 45,
             port: port_,
           );
         },
@@ -1790,7 +2020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 46,
             port: port_,
           );
         },
@@ -1825,7 +2055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 47,
             port: port_,
           );
         },
@@ -1861,7 +2091,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 48,
             port: port_,
           );
         },
@@ -1897,7 +2127,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 49,
             port: port_,
           );
         },
@@ -1927,7 +2157,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 50,
             port: port_,
           );
         },
@@ -1954,7 +2184,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 51,
             port: port_,
           );
         },
@@ -1978,7 +2208,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -2003,7 +2233,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2053,7 +2283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2087,7 +2317,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2116,7 +2346,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(input, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_username_check,
@@ -2342,11 +2572,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AlbumView dco_decode_album_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return AlbumView(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      owner: dco_decode_String(arr[2]),
+      members: dco_decode_list_String(arr[3]),
+      pinned: dco_decode_bool(arr[4]),
+      createdAt: dco_decode_i_64(arr[5]),
+    );
+  }
+
+  @protected
   AppEvent dco_decode_app_event(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return AppEvent(
       kind: dco_decode_app_event_kind(arr[0]),
       seq: dco_decode_i_64(arr[1]),
@@ -2358,6 +2604,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       identity: dco_decode_opt_box_autoadd_identity_status(arr[7]),
       guestOffer: dco_decode_opt_box_autoadd_guest_offer_view(arr[8]),
       guestBatch: dco_decode_opt_String(arr[9]),
+      album: dco_decode_opt_box_autoadd_album_view(arr[10]),
+      albumId: dco_decode_opt_String(arr[11]),
     );
   }
 
@@ -2371,15 +2619,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AppSnapshot dco_decode_app_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return AppSnapshot(
       seq: dco_decode_i_64(arr[0]),
       identity: dco_decode_identity_status(arr[1]),
       link: dco_decode_link_status(arr[2]),
       contacts: dco_decode_contact_list(arr[3]),
       transfers: dco_decode_list_transfer_view(arr[4]),
-      metered: dco_decode_bool(arr[5]),
+      albums: dco_decode_list_album_view(arr[5]),
+      metered: dco_decode_bool(arr[6]),
     );
   }
 
@@ -2387,6 +2636,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  AlbumView dco_decode_box_autoadd_album_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_album_view(raw);
   }
 
   @protected
@@ -2743,6 +2998,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AlbumView> dco_decode_list_album_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_album_view).toList();
+  }
+
+  @protected
   List<ContactView> dco_decode_list_contact_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_contact_view).toList();
@@ -2806,6 +3067,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  AlbumView? dco_decode_opt_box_autoadd_album_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_album_view(raw);
   }
 
   @protected
@@ -3098,8 +3365,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TransferView dco_decode_transfer_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return TransferView(
       id: dco_decode_String(arr[0]),
       peer: dco_decode_opt_String(arr[1]),
@@ -3116,6 +3383,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       live: dco_decode_bool(arr[12]),
       canSendAgain: dco_decode_bool(arr[13]),
       isGuest: dco_decode_bool(arr[14]),
+      albumId: dco_decode_opt_String(arr[15]),
+      albumOnly: dco_decode_bool(arr[16]),
     );
   }
 
@@ -3257,6 +3526,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AlbumView sse_decode_album_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_owner = sse_decode_String(deserializer);
+    var var_members = sse_decode_list_String(deserializer);
+    var var_pinned = sse_decode_bool(deserializer);
+    var var_createdAt = sse_decode_i_64(deserializer);
+    return AlbumView(
+      id: var_id,
+      name: var_name,
+      owner: var_owner,
+      members: var_members,
+      pinned: var_pinned,
+      createdAt: var_createdAt,
+    );
+  }
+
+  @protected
   AppEvent sse_decode_app_event(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_kind = sse_decode_app_event_kind(deserializer);
@@ -3271,6 +3559,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_guestBatch = sse_decode_opt_String(deserializer);
+    var var_album = sse_decode_opt_box_autoadd_album_view(deserializer);
+    var var_albumId = sse_decode_opt_String(deserializer);
     return AppEvent(
       kind: var_kind,
       seq: var_seq,
@@ -3282,6 +3572,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       identity: var_identity,
       guestOffer: var_guestOffer,
       guestBatch: var_guestBatch,
+      album: var_album,
+      albumId: var_albumId,
     );
   }
 
@@ -3300,6 +3592,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_link = sse_decode_link_status(deserializer);
     var var_contacts = sse_decode_contact_list(deserializer);
     var var_transfers = sse_decode_list_transfer_view(deserializer);
+    var var_albums = sse_decode_list_album_view(deserializer);
     var var_metered = sse_decode_bool(deserializer);
     return AppSnapshot(
       seq: var_seq,
@@ -3307,6 +3600,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       link: var_link,
       contacts: var_contacts,
       transfers: var_transfers,
+      albums: var_albums,
       metered: var_metered,
     );
   }
@@ -3315,6 +3609,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool sse_decode_bool(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  AlbumView sse_decode_box_autoadd_album_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_album_view(deserializer));
   }
 
   @protected
@@ -3705,6 +4005,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AlbumView> sse_decode_list_album_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AlbumView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_album_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ContactView> sse_decode_list_contact_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3835,6 +4147,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  AlbumView? sse_decode_opt_box_autoadd_album_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_album_view(deserializer));
     } else {
       return null;
     }
@@ -4261,6 +4586,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_live = sse_decode_bool(deserializer);
     var var_canSendAgain = sse_decode_bool(deserializer);
     var var_isGuest = sse_decode_bool(deserializer);
+    var var_albumId = sse_decode_opt_String(deserializer);
+    var var_albumOnly = sse_decode_bool(deserializer);
     return TransferView(
       id: var_id,
       peer: var_peer,
@@ -4277,6 +4604,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       live: var_live,
       canSendAgain: var_canSendAgain,
       isGuest: var_isGuest,
+      albumId: var_albumId,
+      albumOnly: var_albumOnly,
     );
   }
 
@@ -4478,6 +4807,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_album_view(AlbumView self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.owner, serializer);
+    sse_encode_list_String(self.members, serializer);
+    sse_encode_bool(self.pinned, serializer);
+    sse_encode_i_64(self.createdAt, serializer);
+  }
+
+  @protected
   void sse_encode_app_event(AppEvent self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_app_event_kind(self.kind, serializer);
@@ -4490,6 +4830,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_identity_status(self.identity, serializer);
     sse_encode_opt_box_autoadd_guest_offer_view(self.guestOffer, serializer);
     sse_encode_opt_String(self.guestBatch, serializer);
+    sse_encode_opt_box_autoadd_album_view(self.album, serializer);
+    sse_encode_opt_String(self.albumId, serializer);
   }
 
   @protected
@@ -4506,6 +4848,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_link_status(self.link, serializer);
     sse_encode_contact_list(self.contacts, serializer);
     sse_encode_list_transfer_view(self.transfers, serializer);
+    sse_encode_list_album_view(self.albums, serializer);
     sse_encode_bool(self.metered, serializer);
   }
 
@@ -4513,6 +4856,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_bool(bool self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_album_view(
+    AlbumView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_album_view(self, serializer);
   }
 
   @protected
@@ -4873,6 +5225,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_album_view(
+    List<AlbumView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_album_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_contact_view(
     List<ContactView> self,
     SseSerializer serializer,
@@ -4997,6 +5361,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_album_view(
+    AlbumView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_album_view(self, serializer);
     }
   }
 
@@ -5371,6 +5748,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.live, serializer);
     sse_encode_bool(self.canSendAgain, serializer);
     sse_encode_bool(self.isGuest, serializer);
+    sse_encode_opt_String(self.albumId, serializer);
+    sse_encode_bool(self.albumOnly, serializer);
   }
 
   @protected
@@ -5482,6 +5861,17 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
   Future<ContactList> contacts() =>
       RustLib.instance.api.crateApiSynkSynkEngineContacts(that: this);
 
+  /// Creates an album owned by this account with `members` (connected contacts; the
+  /// owner is added). Errors: `InvalidAlbumName`, `AlbumNotAllowed`.
+  Future<AlbumView> createAlbum({
+    required String name,
+    required List<String> members,
+  }) => RustLib.instance.api.crateApiSynkSynkEngineCreateAlbum(
+    that: this,
+    name: name,
+    members: members,
+  );
+
   /// Creates an invite link (single use, 7 days).
   Future<InviteView> createInvite() =>
       RustLib.instance.api.crateApiSynkSynkEngineCreateInvite(that: this);
@@ -5538,6 +5928,11 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
   /// Open invites.
   Future<List<InviteSummaryView>> invites() =>
       RustLib.instance.api.crateApiSynkSynkEngineInvites(that: this);
+
+  /// A member leaves (the album goes from this device, the owner is told); the owner
+  /// deletes it for everyone.
+  Future<void> leaveAlbum({required String id}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineLeaveAlbum(that: this, id: id);
 
   /// Logs in now (no prompt; also done automatically when needed).
   Future<void> login() =>
@@ -5602,6 +5997,14 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
   Future<void> removeContact({required String username}) => RustLib.instance.api
       .crateApiSynkSynkEngineRemoveContact(that: this, username: username);
 
+  /// Owner: renames an album. `UnknownAlbum`, `AlbumNotAllowed`, `InvalidAlbumName`.
+  Future<AlbumView> renameAlbum({required String id, required String name}) =>
+      RustLib.instance.api.crateApiSynkSynkEngineRenameAlbum(
+        that: this,
+        id: id,
+        name: name,
+      );
+
   /// Resumes a paused send from the last verified part.
   Future<void> resume({required String id}) =>
       RustLib.instance.api.crateApiSynkSynkEngineResume(that: this, id: id);
@@ -5625,12 +6028,14 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
     required List<String> paths,
     required List<String?> names,
     String? note,
+    String? albumId,
   }) => RustLib.instance.api.crateApiSynkSynkEngineSend(
     that: this,
     peer: peer,
     paths: paths,
     names: names,
     note: note,
+    albumId: albumId,
   );
 
   /// "Send again" (the resend): a new send with the same files, note, and contact,
@@ -5641,6 +6046,26 @@ class SynkEngineImpl extends RustOpaque implements SynkEngine {
   /// `NotAllowed` (or `UnknownTransfer`), and the UI offers a fresh send instead.
   Future<String> sendAgain({required String id}) =>
       RustLib.instance.api.crateApiSynkSynkEngineSendAgain(that: this, id: id);
+
+  /// Owner: replaces the members (the owner stays). Removed members lose the album.
+  Future<AlbumView> setAlbumMembers({
+    required String id,
+    required List<String> members,
+  }) => RustLib.instance.api.crateApiSynkSynkEngineSetAlbumMembers(
+    that: this,
+    id: id,
+    members: members,
+  );
+
+  /// Pins or unpins an album on this device (at most 2; `AlbumPinLimit`).
+  Future<AlbumView> setAlbumPinned({
+    required String id,
+    required bool pinned,
+  }) => RustLib.instance.api.crateApiSynkSynkEngineSetAlbumPinned(
+    that: this,
+    id: id,
+    pinned: pinned,
+  );
 
   /// The network is metered (mobile data) or not. Back on Wi-Fi, incoming sends that
   /// waited for it start.

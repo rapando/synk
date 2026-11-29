@@ -82,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddContactResult dco_decode_add_contact_result(dynamic raw);
 
   @protected
+  AlbumView dco_decode_album_view(dynamic raw);
+
+  @protected
   AppEvent dco_decode_app_event(dynamic raw);
 
   @protected
@@ -92,6 +95,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AlbumView dco_decode_box_autoadd_album_view(dynamic raw);
 
   @protected
   ContactList dco_decode_box_autoadd_contact_list(dynamic raw);
@@ -211,6 +217,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<AlbumView> dco_decode_list_album_view(dynamic raw);
+
+  @protected
   List<ContactView> dco_decode_list_contact_view(dynamic raw);
 
   @protected
@@ -242,6 +251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  AlbumView? dco_decode_opt_box_autoadd_album_view(dynamic raw);
 
   @protected
   ContactList? dco_decode_opt_box_autoadd_contact_list(dynamic raw);
@@ -409,6 +421,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AddContactResult sse_decode_add_contact_result(SseDeserializer deserializer);
 
   @protected
+  AlbumView sse_decode_album_view(SseDeserializer deserializer);
+
+  @protected
   AppEvent sse_decode_app_event(SseDeserializer deserializer);
 
   @protected
@@ -419,6 +434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AlbumView sse_decode_box_autoadd_album_view(SseDeserializer deserializer);
 
   @protected
   ContactList sse_decode_box_autoadd_contact_list(SseDeserializer deserializer);
@@ -558,6 +576,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<AlbumView> sse_decode_list_album_view(SseDeserializer deserializer);
+
+  @protected
   List<ContactView> sse_decode_list_contact_view(SseDeserializer deserializer);
 
   @protected
@@ -599,6 +620,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  AlbumView? sse_decode_opt_box_autoadd_album_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ContactList? sse_decode_opt_box_autoadd_contact_list(
@@ -816,6 +842,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_album_view(AlbumView self, SseSerializer serializer);
+
+  @protected
   void sse_encode_app_event(AppEvent self, SseSerializer serializer);
 
   @protected
@@ -826,6 +855,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_album_view(
+    AlbumView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_contact_list(
@@ -1011,6 +1046,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_album_view(
+    List<AlbumView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_contact_view(
     List<ContactView> self,
     SseSerializer serializer,
@@ -1066,6 +1107,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_album_view(
+    AlbumView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_contact_list(

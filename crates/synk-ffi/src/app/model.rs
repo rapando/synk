@@ -431,6 +431,7 @@ impl Model {
             files,
             note,
             album,
+            ..
         } = &ev
         {
             let username = self

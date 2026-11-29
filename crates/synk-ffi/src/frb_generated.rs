@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2133080748;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1910020928;
 
 // Section: executor
 
@@ -556,6 +556,68 @@ fn wire__crate__api__synk__SynkEngine_contacts_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok =
                             crate::api::synk::SynkEngine::contacts(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__synk__SynkEngine_create_album_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SynkEngine_create_album",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SynkEngine>,
+            >>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            let api_members = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::SynkError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::synk::SynkEngine::create_album(
+                            &*api_that_guard,
+                            api_name,
+                            api_members,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -1233,6 +1295,64 @@ fn wire__crate__api__synk__SynkEngine_invites_impl(
         },
     )
 }
+fn wire__crate__api__synk__SynkEngine_leave_album_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SynkEngine_leave_album",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SynkEngine>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::SynkError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::synk::SynkEngine::leave_album(&*api_that_guard, api_id)
+                                .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__synk__SynkEngine_login_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1815,6 +1935,68 @@ fn wire__crate__api__synk__SynkEngine_remove_contact_impl(
         },
     )
 }
+fn wire__crate__api__synk__SynkEngine_rename_album_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SynkEngine_rename_album",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SynkEngine>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::SynkError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::synk::SynkEngine::rename_album(
+                            &*api_that_guard,
+                            api_id,
+                            api_name,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__synk__SynkEngine_resume_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2014,6 +2196,7 @@ fn wire__crate__api__synk__SynkEngine_send_impl(
             let api_paths = <Vec<String>>::sse_decode(&mut deserializer);
             let api_names = <Vec<Option<String>>>::sse_decode(&mut deserializer);
             let api_note = <Option<String>>::sse_decode(&mut deserializer);
+            let api_album_id = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::types::SynkError>(
@@ -2041,6 +2224,7 @@ fn wire__crate__api__synk__SynkEngine_send_impl(
                             api_paths,
                             api_names,
                             api_note,
+                            api_album_id,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2101,6 +2285,130 @@ fn wire__crate__api__synk__SynkEngine_send_again_impl(
                         let output_ok =
                             crate::api::synk::SynkEngine::send_again(&*api_that_guard, api_id)
                                 .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__synk__SynkEngine_set_album_members_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SynkEngine_set_album_members",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SynkEngine>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_members = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::SynkError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::synk::SynkEngine::set_album_members(
+                            &*api_that_guard,
+                            api_id,
+                            api_members,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__synk__SynkEngine_set_album_pinned_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SynkEngine_set_album_pinned",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SynkEngine>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_pinned = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::types::SynkError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::synk::SynkEngine::set_album_pinned(
+                            &*api_that_guard,
+                            api_id,
+                            api_pinned,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3031,6 +3339,26 @@ impl SseDecode for crate::api::types::AddContactResult {
     }
 }
 
+impl SseDecode for crate::api::types::AlbumView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_owner = <String>::sse_decode(deserializer);
+        let mut var_members = <Vec<String>>::sse_decode(deserializer);
+        let mut var_pinned = <bool>::sse_decode(deserializer);
+        let mut var_createdAt = <i64>::sse_decode(deserializer);
+        return crate::api::types::AlbumView {
+            id: var_id,
+            name: var_name,
+            owner: var_owner,
+            members: var_members,
+            pinned: var_pinned,
+            created_at: var_createdAt,
+        };
+    }
+}
+
 impl SseDecode for crate::api::types::AppEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3046,6 +3374,8 @@ impl SseDecode for crate::api::types::AppEvent {
         let mut var_guestOffer =
             <Option<crate::api::types::GuestOfferView>>::sse_decode(deserializer);
         let mut var_guestBatch = <Option<String>>::sse_decode(deserializer);
+        let mut var_album = <Option<crate::api::types::AlbumView>>::sse_decode(deserializer);
+        let mut var_albumId = <Option<String>>::sse_decode(deserializer);
         return crate::api::types::AppEvent {
             kind: var_kind,
             seq: var_seq,
@@ -3057,6 +3387,8 @@ impl SseDecode for crate::api::types::AppEvent {
             identity: var_identity,
             guest_offer: var_guestOffer,
             guest_batch: var_guestBatch,
+            album: var_album,
+            album_id: var_albumId,
         };
     }
 }
@@ -3079,6 +3411,8 @@ impl SseDecode for crate::api::types::AppEventKind {
             10 => crate::api::types::AppEventKind::GuestWaiting,
             11 => crate::api::types::AppEventKind::GuestGone,
             12 => crate::api::types::AppEventKind::GuestEnded,
+            13 => crate::api::types::AppEventKind::AlbumUpdated,
+            14 => crate::api::types::AppEventKind::AlbumRemoved,
             _ => unreachable!("Invalid variant for AppEventKind: {}", inner),
         };
     }
@@ -3092,6 +3426,7 @@ impl SseDecode for crate::api::types::AppSnapshot {
         let mut var_link = <crate::api::types::LinkStatus>::sse_decode(deserializer);
         let mut var_contacts = <crate::api::types::ContactList>::sse_decode(deserializer);
         let mut var_transfers = <Vec<crate::api::types::TransferView>>::sse_decode(deserializer);
+        let mut var_albums = <Vec<crate::api::types::AlbumView>>::sse_decode(deserializer);
         let mut var_metered = <bool>::sse_decode(deserializer);
         return crate::api::types::AppSnapshot {
             seq: var_seq,
@@ -3099,6 +3434,7 @@ impl SseDecode for crate::api::types::AppSnapshot {
             link: var_link,
             contacts: var_contacts,
             transfers: var_transfers,
+            albums: var_albums,
             metered: var_metered,
         };
     }
@@ -3444,6 +3780,18 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::types::AlbumView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::types::AlbumView>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::types::ContactView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3573,6 +3921,17 @@ impl SseDecode for Option<String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<String>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::types::AlbumView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::types::AlbumView>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3968,46 +4327,50 @@ impl SseDecode for crate::api::types::SynkErrorCode {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
-            0 => crate::api::types::SynkErrorCode::NoLocalNetwork,
-            1 => crate::api::types::SynkErrorCode::StorageFull,
-            2 => crate::api::types::SynkErrorCode::InvalidUsername,
-            3 => crate::api::types::SynkErrorCode::UsernameTaken,
-            4 => crate::api::types::SynkErrorCode::UsernameNotTaken,
-            5 => crate::api::types::SynkErrorCode::RecoveryPending,
-            6 => crate::api::types::SynkErrorCode::NoRecovery,
-            7 => crate::api::types::SynkErrorCode::NotRegistered,
-            8 => crate::api::types::SynkErrorCode::AlreadyRegistered,
-            9 => crate::api::types::SynkErrorCode::Unauthorised,
-            10 => crate::api::types::SynkErrorCode::NotApproved,
-            11 => crate::api::types::SynkErrorCode::UnlockCancelled,
-            12 => crate::api::types::SynkErrorCode::KeyInvalidated,
-            13 => crate::api::types::SynkErrorCode::KeyUnavailable,
-            14 => crate::api::types::SynkErrorCode::SignerFailed,
-            15 => crate::api::types::SynkErrorCode::KeyStore,
-            16 => crate::api::types::SynkErrorCode::NotAContact,
-            17 => crate::api::types::SynkErrorCode::KeyChanged,
-            18 => crate::api::types::SynkErrorCode::BadCertificate,
-            19 => crate::api::types::SynkErrorCode::BadInvite,
-            20 => crate::api::types::SynkErrorCode::InviteUnavailable,
-            21 => crate::api::types::SynkErrorCode::ChallengeExpired,
-            22 => crate::api::types::SynkErrorCode::ServerUnreachable,
-            23 => crate::api::types::SynkErrorCode::RateLimited,
-            24 => crate::api::types::SynkErrorCode::ServerError,
-            25 => crate::api::types::SynkErrorCode::NoFiles,
-            26 => crate::api::types::SynkErrorCode::TooManyFiles,
-            27 => crate::api::types::SynkErrorCode::NoteTooLong,
-            28 => crate::api::types::SynkErrorCode::InvalidFileName,
-            29 => crate::api::types::SynkErrorCode::FileUnreadable,
-            30 => crate::api::types::SynkErrorCode::UnknownTransfer,
-            31 => crate::api::types::SynkErrorCode::NotAllowed,
-            32 => crate::api::types::SynkErrorCode::EngineNotRunning,
-            33 => crate::api::types::SynkErrorCode::NetworkUnavailable,
-            34 => crate::api::types::SynkErrorCode::Storage,
-            35 => crate::api::types::SynkErrorCode::InvalidArgument,
-            36 => crate::api::types::SynkErrorCode::ConfigMismatch,
-            37 => crate::api::types::SynkErrorCode::InsecureKeysDisabled,
-            38 => crate::api::types::SynkErrorCode::ShutDown,
-            39 => crate::api::types::SynkErrorCode::Internal,
+            0 => crate::api::types::SynkErrorCode::AlbumPinLimit,
+            1 => crate::api::types::SynkErrorCode::AlbumNotAllowed,
+            2 => crate::api::types::SynkErrorCode::InvalidAlbumName,
+            3 => crate::api::types::SynkErrorCode::UnknownAlbum,
+            4 => crate::api::types::SynkErrorCode::NoLocalNetwork,
+            5 => crate::api::types::SynkErrorCode::StorageFull,
+            6 => crate::api::types::SynkErrorCode::InvalidUsername,
+            7 => crate::api::types::SynkErrorCode::UsernameTaken,
+            8 => crate::api::types::SynkErrorCode::UsernameNotTaken,
+            9 => crate::api::types::SynkErrorCode::RecoveryPending,
+            10 => crate::api::types::SynkErrorCode::NoRecovery,
+            11 => crate::api::types::SynkErrorCode::NotRegistered,
+            12 => crate::api::types::SynkErrorCode::AlreadyRegistered,
+            13 => crate::api::types::SynkErrorCode::Unauthorised,
+            14 => crate::api::types::SynkErrorCode::NotApproved,
+            15 => crate::api::types::SynkErrorCode::UnlockCancelled,
+            16 => crate::api::types::SynkErrorCode::KeyInvalidated,
+            17 => crate::api::types::SynkErrorCode::KeyUnavailable,
+            18 => crate::api::types::SynkErrorCode::SignerFailed,
+            19 => crate::api::types::SynkErrorCode::KeyStore,
+            20 => crate::api::types::SynkErrorCode::NotAContact,
+            21 => crate::api::types::SynkErrorCode::KeyChanged,
+            22 => crate::api::types::SynkErrorCode::BadCertificate,
+            23 => crate::api::types::SynkErrorCode::BadInvite,
+            24 => crate::api::types::SynkErrorCode::InviteUnavailable,
+            25 => crate::api::types::SynkErrorCode::ChallengeExpired,
+            26 => crate::api::types::SynkErrorCode::ServerUnreachable,
+            27 => crate::api::types::SynkErrorCode::RateLimited,
+            28 => crate::api::types::SynkErrorCode::ServerError,
+            29 => crate::api::types::SynkErrorCode::NoFiles,
+            30 => crate::api::types::SynkErrorCode::TooManyFiles,
+            31 => crate::api::types::SynkErrorCode::NoteTooLong,
+            32 => crate::api::types::SynkErrorCode::InvalidFileName,
+            33 => crate::api::types::SynkErrorCode::FileUnreadable,
+            34 => crate::api::types::SynkErrorCode::UnknownTransfer,
+            35 => crate::api::types::SynkErrorCode::NotAllowed,
+            36 => crate::api::types::SynkErrorCode::EngineNotRunning,
+            37 => crate::api::types::SynkErrorCode::NetworkUnavailable,
+            38 => crate::api::types::SynkErrorCode::Storage,
+            39 => crate::api::types::SynkErrorCode::InvalidArgument,
+            40 => crate::api::types::SynkErrorCode::ConfigMismatch,
+            41 => crate::api::types::SynkErrorCode::InsecureKeysDisabled,
+            42 => crate::api::types::SynkErrorCode::ShutDown,
+            43 => crate::api::types::SynkErrorCode::Internal,
             _ => unreachable!("Invalid variant for SynkErrorCode: {}", inner),
         };
     }
@@ -4109,6 +4472,8 @@ impl SseDecode for crate::api::types::TransferView {
         let mut var_live = <bool>::sse_decode(deserializer);
         let mut var_canSendAgain = <bool>::sse_decode(deserializer);
         let mut var_isGuest = <bool>::sse_decode(deserializer);
+        let mut var_albumId = <Option<String>>::sse_decode(deserializer);
+        let mut var_albumOnly = <bool>::sse_decode(deserializer);
         return crate::api::types::TransferView {
             id: var_id,
             peer: var_peer,
@@ -4125,6 +4490,8 @@ impl SseDecode for crate::api::types::TransferView {
             live: var_live,
             can_send_again: var_canSendAgain,
             is_guest: var_isGuest,
+            album_id: var_albumId,
+            album_only: var_albumOnly,
         };
     }
 }
@@ -4232,120 +4599,141 @@ fn pde_ffi_dispatcher_primary_impl(
         ),
         9 => wire__crate__api__synk__SynkEngine_contacts_impl(port, ptr, rust_vec_len, data_len),
         10 => {
+            wire__crate__api__synk__SynkEngine_create_album_impl(port, ptr, rust_vec_len, data_len)
+        }
+        11 => {
             wire__crate__api__synk__SynkEngine_create_invite_impl(port, ptr, rust_vec_len, data_len)
         }
-        11 => wire__crate__api__synk__SynkEngine_decline_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__synk__SynkEngine_delete_history_impl(
+        12 => wire__crate__api__synk__SynkEngine_decline_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__synk__SynkEngine_delete_history_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__api__synk__SynkEngine_events_impl(port, ptr, rust_vec_len, data_len),
-        14 => {
+        14 => wire__crate__api__synk__SynkEngine_events_impl(port, ptr, rust_vec_len, data_len),
+        15 => {
             wire__crate__api__synk__SynkEngine_guest_allow_impl(port, ptr, rust_vec_len, data_len)
         }
-        15 => {
+        16 => {
             wire__crate__api__synk__SynkEngine_guest_decline_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => {
+        17 => {
             wire__crate__api__synk__SynkEngine_guest_start_impl(port, ptr, rust_vec_len, data_len)
         }
-        17 => {
+        18 => {
             wire__crate__api__synk__SynkEngine_guest_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        18 => wire__crate__api__synk__SynkEngine_guest_stop_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__synk__SynkEngine_identity_status_impl(
+        19 => wire__crate__api__synk__SynkEngine_guest_stop_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__synk__SynkEngine_identity_status_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__api__synk__SynkEngine_invites_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__synk__SynkEngine_login_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__synk__SynkEngine_network_changed_impl(
+        22 => wire__crate__api__synk__SynkEngine_invites_impl(port, ptr, rust_vec_len, data_len),
+        23 => {
+            wire__crate__api__synk__SynkEngine_leave_album_impl(port, ptr, rust_vec_len, data_len)
+        }
+        24 => wire__crate__api__synk__SynkEngine_login_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__synk__SynkEngine_network_changed_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__synk__SynkEngine_pause_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__synk__SynkEngine_pause_all_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__synk__SynkEngine_preview_invite_impl(
+        26 => wire__crate__api__synk__SynkEngine_pause_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__synk__SynkEngine_pause_all_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__synk__SynkEngine_preview_invite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__synk__SynkEngine_recover_username_impl(
+        29 => wire__crate__api__synk__SynkEngine_recover_username_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__synk__SynkEngine_recovery_status_impl(
+        30 => wire__crate__api__synk__SynkEngine_recovery_status_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__synk__SynkEngine_refresh_contacts_impl(
+        31 => wire__crate__api__synk__SynkEngine_refresh_contacts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__synk__SynkEngine_register_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__synk__SynkEngine_remove_contact_impl(
+        32 => wire__crate__api__synk__SynkEngine_register_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__synk__SynkEngine_remove_contact_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__synk__SynkEngine_resume_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__synk__SynkEngine_resume_all_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__synk__SynkEngine_retry_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__synk__SynkEngine_send_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__synk__SynkEngine_send_again_impl(port, ptr, rust_vec_len, data_len),
-        37 => {
+        34 => {
+            wire__crate__api__synk__SynkEngine_rename_album_impl(port, ptr, rust_vec_len, data_len)
+        }
+        35 => wire__crate__api__synk__SynkEngine_resume_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__synk__SynkEngine_resume_all_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__synk__SynkEngine_retry_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__synk__SynkEngine_send_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__synk__SynkEngine_send_again_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__synk__SynkEngine_set_album_members_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        41 => wire__crate__api__synk__SynkEngine_set_album_pinned_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        42 => {
             wire__crate__api__synk__SynkEngine_set_metered_impl(port, ptr, rust_vec_len, data_len)
         }
-        38 => {
+        43 => {
             wire__crate__api__synk__SynkEngine_set_my_device_impl(port, ptr, rust_vec_len, data_len)
         }
-        39 => wire__crate__api__synk__SynkEngine_set_push_token_impl(
+        44 => wire__crate__api__synk__SynkEngine_set_push_token_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__synk__SynkEngine_shutdown_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__synk__SynkEngine_snapshot_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__synk__SynkEngine_transfer_details_impl(
+        45 => wire__crate__api__synk__SynkEngine_shutdown_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__synk__SynkEngine_snapshot_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__synk__SynkEngine_transfer_details_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__synk__SynkEngine_transfers_impl(port, ptr, rust_vec_len, data_len),
-        44 => {
+        48 => wire__crate__api__synk__SynkEngine_transfers_impl(port, ptr, rust_vec_len, data_len),
+        49 => {
             wire__crate__api__synk__SynkEngine_wipe_identity_impl(port, ptr, rust_vec_len, data_len)
         }
-        45 => wire__crate__api__types__contact_list_default_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__types__device_descriptor_default_impl(
+        50 => wire__crate__api__types__contact_list_default_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__types__device_descriptor_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__synk__init_engine_platform_keys_impl(
+        53 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__synk__init_engine_platform_keys_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__synk__init_engine_software_keys_impl(
+        55 => wire__crate__api__synk__init_engine_software_keys_impl(
             port,
             ptr,
             rust_vec_len,
@@ -4363,9 +4751,9 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        20 => wire__crate__api__synk__SynkEngine_info_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__synk__validate_username_impl(ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__synk__SynkEngine_info_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__synk__validate_username_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4433,6 +4821,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AddContactResult>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::types::AlbumView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.owner.into_into_dart().into_dart(),
+            self.members.into_into_dart().into_dart(),
+            self.pinned.into_into_dart().into_dart(),
+            self.created_at.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::types::AlbumView {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::types::AlbumView>
+    for crate::api::types::AlbumView
+{
+    fn into_into_dart(self) -> crate::api::types::AlbumView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::types::AppEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4446,6 +4856,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::AppEvent {
             self.identity.into_into_dart().into_dart(),
             self.guest_offer.into_into_dart().into_dart(),
             self.guest_batch.into_into_dart().into_dart(),
+            self.album.into_into_dart().into_dart(),
+            self.album_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4475,6 +4887,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::AppEventKind {
             Self::GuestWaiting => 10.into_dart(),
             Self::GuestGone => 11.into_dart(),
             Self::GuestEnded => 12.into_dart(),
+            Self::AlbumUpdated => 13.into_dart(),
+            Self::AlbumRemoved => 14.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4499,6 +4913,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::AppSnapshot {
             self.link.into_into_dart().into_dart(),
             self.contacts.into_into_dart().into_dart(),
             self.transfers.into_into_dart().into_dart(),
+            self.albums.into_into_dart().into_dart(),
             self.metered.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5271,46 +5686,50 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::types::SynkError>
 impl flutter_rust_bridge::IntoDart for crate::api::types::SynkErrorCode {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
-            Self::NoLocalNetwork => 0.into_dart(),
-            Self::StorageFull => 1.into_dart(),
-            Self::InvalidUsername => 2.into_dart(),
-            Self::UsernameTaken => 3.into_dart(),
-            Self::UsernameNotTaken => 4.into_dart(),
-            Self::RecoveryPending => 5.into_dart(),
-            Self::NoRecovery => 6.into_dart(),
-            Self::NotRegistered => 7.into_dart(),
-            Self::AlreadyRegistered => 8.into_dart(),
-            Self::Unauthorised => 9.into_dart(),
-            Self::NotApproved => 10.into_dart(),
-            Self::UnlockCancelled => 11.into_dart(),
-            Self::KeyInvalidated => 12.into_dart(),
-            Self::KeyUnavailable => 13.into_dart(),
-            Self::SignerFailed => 14.into_dart(),
-            Self::KeyStore => 15.into_dart(),
-            Self::NotAContact => 16.into_dart(),
-            Self::KeyChanged => 17.into_dart(),
-            Self::BadCertificate => 18.into_dart(),
-            Self::BadInvite => 19.into_dart(),
-            Self::InviteUnavailable => 20.into_dart(),
-            Self::ChallengeExpired => 21.into_dart(),
-            Self::ServerUnreachable => 22.into_dart(),
-            Self::RateLimited => 23.into_dart(),
-            Self::ServerError => 24.into_dart(),
-            Self::NoFiles => 25.into_dart(),
-            Self::TooManyFiles => 26.into_dart(),
-            Self::NoteTooLong => 27.into_dart(),
-            Self::InvalidFileName => 28.into_dart(),
-            Self::FileUnreadable => 29.into_dart(),
-            Self::UnknownTransfer => 30.into_dart(),
-            Self::NotAllowed => 31.into_dart(),
-            Self::EngineNotRunning => 32.into_dart(),
-            Self::NetworkUnavailable => 33.into_dart(),
-            Self::Storage => 34.into_dart(),
-            Self::InvalidArgument => 35.into_dart(),
-            Self::ConfigMismatch => 36.into_dart(),
-            Self::InsecureKeysDisabled => 37.into_dart(),
-            Self::ShutDown => 38.into_dart(),
-            Self::Internal => 39.into_dart(),
+            Self::AlbumPinLimit => 0.into_dart(),
+            Self::AlbumNotAllowed => 1.into_dart(),
+            Self::InvalidAlbumName => 2.into_dart(),
+            Self::UnknownAlbum => 3.into_dart(),
+            Self::NoLocalNetwork => 4.into_dart(),
+            Self::StorageFull => 5.into_dart(),
+            Self::InvalidUsername => 6.into_dart(),
+            Self::UsernameTaken => 7.into_dart(),
+            Self::UsernameNotTaken => 8.into_dart(),
+            Self::RecoveryPending => 9.into_dart(),
+            Self::NoRecovery => 10.into_dart(),
+            Self::NotRegistered => 11.into_dart(),
+            Self::AlreadyRegistered => 12.into_dart(),
+            Self::Unauthorised => 13.into_dart(),
+            Self::NotApproved => 14.into_dart(),
+            Self::UnlockCancelled => 15.into_dart(),
+            Self::KeyInvalidated => 16.into_dart(),
+            Self::KeyUnavailable => 17.into_dart(),
+            Self::SignerFailed => 18.into_dart(),
+            Self::KeyStore => 19.into_dart(),
+            Self::NotAContact => 20.into_dart(),
+            Self::KeyChanged => 21.into_dart(),
+            Self::BadCertificate => 22.into_dart(),
+            Self::BadInvite => 23.into_dart(),
+            Self::InviteUnavailable => 24.into_dart(),
+            Self::ChallengeExpired => 25.into_dart(),
+            Self::ServerUnreachable => 26.into_dart(),
+            Self::RateLimited => 27.into_dart(),
+            Self::ServerError => 28.into_dart(),
+            Self::NoFiles => 29.into_dart(),
+            Self::TooManyFiles => 30.into_dart(),
+            Self::NoteTooLong => 31.into_dart(),
+            Self::InvalidFileName => 32.into_dart(),
+            Self::FileUnreadable => 33.into_dart(),
+            Self::UnknownTransfer => 34.into_dart(),
+            Self::NotAllowed => 35.into_dart(),
+            Self::EngineNotRunning => 36.into_dart(),
+            Self::NetworkUnavailable => 37.into_dart(),
+            Self::Storage => 38.into_dart(),
+            Self::InvalidArgument => 39.into_dart(),
+            Self::ConfigMismatch => 40.into_dart(),
+            Self::InsecureKeysDisabled => 41.into_dart(),
+            Self::ShutDown => 42.into_dart(),
+            Self::Internal => 43.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -5429,6 +5848,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::TransferView {
             self.live.into_into_dart().into_dart(),
             self.can_send_again.into_into_dart().into_dart(),
             self.is_guest.into_into_dart().into_dart(),
+            self.album_id.into_into_dart().into_dart(),
+            self.album_only.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5584,6 +6005,18 @@ impl SseEncode for crate::api::types::AddContactResult {
     }
 }
 
+impl SseEncode for crate::api::types::AlbumView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.owner, serializer);
+        <Vec<String>>::sse_encode(self.members, serializer);
+        <bool>::sse_encode(self.pinned, serializer);
+        <i64>::sse_encode(self.created_at, serializer);
+    }
+}
+
 impl SseEncode for crate::api::types::AppEvent {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5597,6 +6030,8 @@ impl SseEncode for crate::api::types::AppEvent {
         <Option<crate::api::types::IdentityStatus>>::sse_encode(self.identity, serializer);
         <Option<crate::api::types::GuestOfferView>>::sse_encode(self.guest_offer, serializer);
         <Option<String>>::sse_encode(self.guest_batch, serializer);
+        <Option<crate::api::types::AlbumView>>::sse_encode(self.album, serializer);
+        <Option<String>>::sse_encode(self.album_id, serializer);
     }
 }
 
@@ -5618,6 +6053,8 @@ impl SseEncode for crate::api::types::AppEventKind {
                 crate::api::types::AppEventKind::GuestWaiting => 10,
                 crate::api::types::AppEventKind::GuestGone => 11,
                 crate::api::types::AppEventKind::GuestEnded => 12,
+                crate::api::types::AppEventKind::AlbumUpdated => 13,
+                crate::api::types::AppEventKind::AlbumRemoved => 14,
                 _ => {
                     unimplemented!("");
                 }
@@ -5635,6 +6072,7 @@ impl SseEncode for crate::api::types::AppSnapshot {
         <crate::api::types::LinkStatus>::sse_encode(self.link, serializer);
         <crate::api::types::ContactList>::sse_encode(self.contacts, serializer);
         <Vec<crate::api::types::TransferView>>::sse_encode(self.transfers, serializer);
+        <Vec<crate::api::types::AlbumView>>::sse_encode(self.albums, serializer);
         <bool>::sse_encode(self.metered, serializer);
     }
 }
@@ -5911,6 +6349,16 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::types::AlbumView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::types::AlbumView>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::types::ContactView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6017,6 +6465,16 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::types::AlbumView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::types::AlbumView>::sse_encode(value, serializer);
         }
     }
 }
@@ -6383,46 +6841,50 @@ impl SseEncode for crate::api::types::SynkErrorCode {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(
             match self {
-                crate::api::types::SynkErrorCode::NoLocalNetwork => 0,
-                crate::api::types::SynkErrorCode::StorageFull => 1,
-                crate::api::types::SynkErrorCode::InvalidUsername => 2,
-                crate::api::types::SynkErrorCode::UsernameTaken => 3,
-                crate::api::types::SynkErrorCode::UsernameNotTaken => 4,
-                crate::api::types::SynkErrorCode::RecoveryPending => 5,
-                crate::api::types::SynkErrorCode::NoRecovery => 6,
-                crate::api::types::SynkErrorCode::NotRegistered => 7,
-                crate::api::types::SynkErrorCode::AlreadyRegistered => 8,
-                crate::api::types::SynkErrorCode::Unauthorised => 9,
-                crate::api::types::SynkErrorCode::NotApproved => 10,
-                crate::api::types::SynkErrorCode::UnlockCancelled => 11,
-                crate::api::types::SynkErrorCode::KeyInvalidated => 12,
-                crate::api::types::SynkErrorCode::KeyUnavailable => 13,
-                crate::api::types::SynkErrorCode::SignerFailed => 14,
-                crate::api::types::SynkErrorCode::KeyStore => 15,
-                crate::api::types::SynkErrorCode::NotAContact => 16,
-                crate::api::types::SynkErrorCode::KeyChanged => 17,
-                crate::api::types::SynkErrorCode::BadCertificate => 18,
-                crate::api::types::SynkErrorCode::BadInvite => 19,
-                crate::api::types::SynkErrorCode::InviteUnavailable => 20,
-                crate::api::types::SynkErrorCode::ChallengeExpired => 21,
-                crate::api::types::SynkErrorCode::ServerUnreachable => 22,
-                crate::api::types::SynkErrorCode::RateLimited => 23,
-                crate::api::types::SynkErrorCode::ServerError => 24,
-                crate::api::types::SynkErrorCode::NoFiles => 25,
-                crate::api::types::SynkErrorCode::TooManyFiles => 26,
-                crate::api::types::SynkErrorCode::NoteTooLong => 27,
-                crate::api::types::SynkErrorCode::InvalidFileName => 28,
-                crate::api::types::SynkErrorCode::FileUnreadable => 29,
-                crate::api::types::SynkErrorCode::UnknownTransfer => 30,
-                crate::api::types::SynkErrorCode::NotAllowed => 31,
-                crate::api::types::SynkErrorCode::EngineNotRunning => 32,
-                crate::api::types::SynkErrorCode::NetworkUnavailable => 33,
-                crate::api::types::SynkErrorCode::Storage => 34,
-                crate::api::types::SynkErrorCode::InvalidArgument => 35,
-                crate::api::types::SynkErrorCode::ConfigMismatch => 36,
-                crate::api::types::SynkErrorCode::InsecureKeysDisabled => 37,
-                crate::api::types::SynkErrorCode::ShutDown => 38,
-                crate::api::types::SynkErrorCode::Internal => 39,
+                crate::api::types::SynkErrorCode::AlbumPinLimit => 0,
+                crate::api::types::SynkErrorCode::AlbumNotAllowed => 1,
+                crate::api::types::SynkErrorCode::InvalidAlbumName => 2,
+                crate::api::types::SynkErrorCode::UnknownAlbum => 3,
+                crate::api::types::SynkErrorCode::NoLocalNetwork => 4,
+                crate::api::types::SynkErrorCode::StorageFull => 5,
+                crate::api::types::SynkErrorCode::InvalidUsername => 6,
+                crate::api::types::SynkErrorCode::UsernameTaken => 7,
+                crate::api::types::SynkErrorCode::UsernameNotTaken => 8,
+                crate::api::types::SynkErrorCode::RecoveryPending => 9,
+                crate::api::types::SynkErrorCode::NoRecovery => 10,
+                crate::api::types::SynkErrorCode::NotRegistered => 11,
+                crate::api::types::SynkErrorCode::AlreadyRegistered => 12,
+                crate::api::types::SynkErrorCode::Unauthorised => 13,
+                crate::api::types::SynkErrorCode::NotApproved => 14,
+                crate::api::types::SynkErrorCode::UnlockCancelled => 15,
+                crate::api::types::SynkErrorCode::KeyInvalidated => 16,
+                crate::api::types::SynkErrorCode::KeyUnavailable => 17,
+                crate::api::types::SynkErrorCode::SignerFailed => 18,
+                crate::api::types::SynkErrorCode::KeyStore => 19,
+                crate::api::types::SynkErrorCode::NotAContact => 20,
+                crate::api::types::SynkErrorCode::KeyChanged => 21,
+                crate::api::types::SynkErrorCode::BadCertificate => 22,
+                crate::api::types::SynkErrorCode::BadInvite => 23,
+                crate::api::types::SynkErrorCode::InviteUnavailable => 24,
+                crate::api::types::SynkErrorCode::ChallengeExpired => 25,
+                crate::api::types::SynkErrorCode::ServerUnreachable => 26,
+                crate::api::types::SynkErrorCode::RateLimited => 27,
+                crate::api::types::SynkErrorCode::ServerError => 28,
+                crate::api::types::SynkErrorCode::NoFiles => 29,
+                crate::api::types::SynkErrorCode::TooManyFiles => 30,
+                crate::api::types::SynkErrorCode::NoteTooLong => 31,
+                crate::api::types::SynkErrorCode::InvalidFileName => 32,
+                crate::api::types::SynkErrorCode::FileUnreadable => 33,
+                crate::api::types::SynkErrorCode::UnknownTransfer => 34,
+                crate::api::types::SynkErrorCode::NotAllowed => 35,
+                crate::api::types::SynkErrorCode::EngineNotRunning => 36,
+                crate::api::types::SynkErrorCode::NetworkUnavailable => 37,
+                crate::api::types::SynkErrorCode::Storage => 38,
+                crate::api::types::SynkErrorCode::InvalidArgument => 39,
+                crate::api::types::SynkErrorCode::ConfigMismatch => 40,
+                crate::api::types::SynkErrorCode::InsecureKeysDisabled => 41,
+                crate::api::types::SynkErrorCode::ShutDown => 42,
+                crate::api::types::SynkErrorCode::Internal => 43,
                 _ => {
                     unimplemented!("");
                 }
@@ -6503,6 +6965,8 @@ impl SseEncode for crate::api::types::TransferView {
         <bool>::sse_encode(self.live, serializer);
         <bool>::sse_encode(self.can_send_again, serializer);
         <bool>::sse_encode(self.is_guest, serializer);
+        <Option<String>>::sse_encode(self.album_id, serializer);
+        <bool>::sse_encode(self.album_only, serializer);
     }
 }
 
