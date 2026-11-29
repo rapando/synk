@@ -72,7 +72,7 @@ void main() {
       expect(find.text('Family'), findsOneWidget);
       expect(find.text('3 people · 0 files'), findsNWidgets(2));
       expect(find.text('2 people · 0 files'), findsOneWidget);
-      final y = (String t) => tester.getTopLeft(find.text(t)).dy;
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
       expect(y('@sam.mac'), lessThan(y('Family')));
       expect(y('Trip to Lisbon'), lessThan(y('ALBUMS')));
       expect(y('ALBUMS'), lessThan(y('Recipes')));
