@@ -143,7 +143,7 @@ Types and field docs: `crates/synk-proto/src/peer.rs`. Summary (direction S = se
 | Message | Dir | Fields | Purpose |
 |---|---|---|---|
 | `Hello` | both | protocol_version, min_protocol_version, cert, app_version, features, instance, session, replaces | §4.2 |
-| `Offer` | S→R | transfer_id, sent_at, files[{name, size, root, leaf_log2, modified_at?}], note? (≤ 500 chars, ≤ 2000 bytes) | New send; re-sent idempotently after reconnect. ≤ 10,000 files. |
+| `Offer` | S→R | transfer_id, sent_at, files[{name, size, root, leaf_log2, modified_at?}], note? (≤ 500 chars, ≤ 2000 bytes), album? (§4.6) | New send; re-sent idempotently after reconnect. ≤ 10,000 files. |
 | `Accept` | R→S | transfer_id | R will pull now |
 | `Defer` | R→S | transfer_id, reason (waiting_for_wifi, low_storage) | Accepted, not started (S shows Paused) |
 | `Decline` | R→S | transfer_id, code | Refused (S shows Failed) |
@@ -155,6 +155,8 @@ Types and field docs: `crates/synk-proto/src/peer.rs`. Summary (direction S = se
 | `Cancel` | both | transfer_id, reason (user, failed), code? | Stop; delete partial data and state |
 | `CancelAck` | both | transfer_id | Tombstone may be dropped |
 | `Error` | both | transfer_id?, code, detail | Request failed |
+| `AlbumSync` | owner→member | album, version, name, owner, members[], created_at, deleted | §4.6, only to peers with the `albums` feature |
+| `AlbumLeave` | member→owner | album | §4.6 |
 | `LaneRequest::Leaves` | R→S lane | transfer_id, items[{file_index, start, end}] (≤ 1024), zstd | Send these leaves (items may span files) |
 | `LaneRequest::Manifest` | R→S lane | transfer_id, file_index, start, end (≤ 65,536 CVs) | Send these CVs |
 | `FrameHeader` | S→R lane | kind (1 leaf, 2 manifest, 3 error), encoding (0 raw, 1 zstd), reserved u16, file_index u32, index u64, raw_len u32, wire_len u32 | Precedes each payload |
@@ -234,6 +236,19 @@ A transfer pulls from whichever route exists: a connection to S is preferred; wi
 `storage_full` (fault case 8): the write that hits a full volume stops the pull; R checkpoints what it has, sends `Error{transfer_id, storage_full}`, shows Paused, and requests nothing more until the save directory has room for the next reservation window (32 MiB, or what is still missing if less): it checks the free space after 1 s, doubling to 30 s, and whenever something else wakes the transfer (it tells a sender met on a new connection again that it is paused). Only then does it continue (`Resume` → `ResumeAck` → pull). Task 19: before, every retry into a disk that was still full requested the in-flight window again and dropped it (up to 8 MiB per retry in the baseline). Nothing is lost or corrupted, and the transfer continues by itself once space is free. A full volume under the state directory is treated the same way. `paused` is new in this revision; a peer that does not know it decodes it as `unknown`, which has the same disposition.
 
 `verification_failed`: R re-requests a leaf that fails verification up to 3 times, then cancels with this code. A cancelled transfer has no SPEC §7 state; how the UI shows it is an open question for synk-ui (P10).
+
+### 4.6 Albums
+
+A shared album is a named group of contacts (SPEC §7 "Albums"). It changes nothing about how files move: the album is only a tag on a send plus a small replicated record.
+
+- **Capability.** `Hello.features` contains `"albums"` when the device implements this section. `AlbumSync` and `AlbumLeave` are sent only to peers that list it (so a peer that predates albums never sees them and `PROTOCOL_VERSION` is unchanged). The tag fields below are optional and are ignored by older decoders (§9).
+- **`Offer.album`** (optional `AlbumId`, 16 bytes) and **`HeldHeader.album`** (same, repeated in every file's sealed header, so the held route keeps the tag). A receiver honours the tag only when the sender's username is a member of an album the receiver holds; otherwise it drops the tag and receives the files normally. The tag is stored with the offer and repeats on resume and reconnect.
+- **`AlbumSync`** (owner → member): `album`, `version` (u64, starts at 1, +1 per change by the owner), `name` (1–40 characters, trimmed), `owner` (username), `members` (usernames, owner included, no duplicates, ≤ 100), `created_at` (Unix seconds), `deleted` (tombstone).
+- **`AlbumLeave`** (member → owner): `album`.
+- **Who may say what.** A receiver applies an `AlbumSync` only if it comes from a connected contact whose username equals `owner`; for an album already held, `owner` must match the held one; a new album must list the receiver in `members`. Anything else is ignored without an answer. A higher `version` replaces the held state; equal or lower is ignored. A sync of a held album from its owner that no longer lists the receiver removes it locally. A `deleted` sync removes a held album and is honoured only from its owner. The owner applies an `AlbumLeave` only from a current member: it drops them, raises `version`, sends the new state to the remaining members and a tombstone to the leaver.
+- **Catch-up.** The owner sends every member the current state, and anyone it removed (or everyone, after a delete) a tombstone, whenever a session with that device comes up; a send that cannot go out because the device is offline makes the engine dial it, and the session sends the state. A member that left repeats `AlbumLeave` on every session with the owner until the owner's tombstone arrives, and ignores the owner's syncs for that album meanwhile.
+- **Local only.** Pin flags, and which transfers are album-only copies, are never sent. The album-only marker exists on the sender: a send into an album goes to the chosen peer and, as separate transfers with the same tag, to every other member (not the sender) that is a connected contact.
+- **Storage.** `albums.cbor` in the app data directory: `{version: 1, book}`, replaced atomically; a missing file is an empty book and a file with a newer version is refused, not overwritten. Transfer records and history records carry `album` (and `album_only`) as optional fields.
 
 ## 5. Chunk scheme
 
