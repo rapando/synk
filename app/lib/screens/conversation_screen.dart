@@ -123,6 +123,7 @@ class _ConversationState extends ConsumerState<ConversationScreen> {
                 sendAs: sendAs,
                 totalBytes: draft.totalBytes,
                 note: note,
+                albumId: draft.albumId,
                 queuedAt: ref.read(clockProvider)(),
               ),
             );
