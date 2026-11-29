@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.5.0](https://github.com/rapando/synk/compare/v0.4.0...v0.5.0) (2026-11-29)
+
+
+### Features
+
+* administrator-approved username recovery ([77633d3](https://github.com/rapando/synk/commit/77633d31fbd4f35fa658bc8effcb16d5945f8cf9))
+* **app:** albums UI with pinned albums, name-sorted album screen and Add to album chip ([fd8ba8c](https://github.com/rapando/synk/commit/fd8ba8c88d8d6ee06cb3e893695c0858a3af92dc))
+* **core:** shared albums in the engine ([779b2a9](https://github.com/rapando/synk/commit/779b2a957566e8a886a4f7b119703daf07bd61cc))
+* **ffi:** album bridge API and Dart mapping ([13372e5](https://github.com/rapando/synk/commit/13372e5a4523a0347c2a6e3ba1a56b357ad7146d))
+* guest receive on the same Wi-Fi for senders without Synk ([c67ba1f](https://github.com/rapando/synk/commit/c67ba1fb449749dfd84c3cb413da674740251c31))
+* **proto:** albums on the wire (AlbumSync, AlbumLeave, optional album tag on offers) ([b352a35](https://github.com/rapando/synk/commit/b352a3558348f325619e9c6a83512bc7cd73cc47))
+* shared albums with pinning, name-sorted files and Add to album ([d08f12c](https://github.com/rapando/synk/commit/d08f12cafb03078dbf43ecad6142ad8695f8261a))
+* shared albums with pinning, name-sorted files and Add to album ([#26](https://github.com/rapando/synk/issues/26)) ([d08f12c](https://github.com/rapando/synk/commit/d08f12cafb03078dbf43ecad6142ad8695f8261a))
+
+
+### Bug Fixes
+
+* **app:** give the album screen a Scaffold so text and icons use the app theme ([3e22248](https://github.com/rapando/synk/commit/3e22248d16717756bbc3403f061e3886fa23e58e))
+* **app:** keep the chosen album on sends queued for Wi-Fi ([2a427c4](https://github.com/rapando/synk/commit/2a427c4b679ca1018238ae93ad3d96c53398381c))
+* **ffi:** compile fixes for albums and regenerated bridge bindings ([7f7f657](https://github.com/rapando/synk/commit/7f7f65798b31ef8eaded4a5bd1dcd755cca33e43))
+* **ffi:** keep clippy allow on send_again; format native_engine ([0de1af8](https://github.com/rapando/synk/commit/0de1af8da76521b75f2cdaa73cc99ff80c89a07f))
+
 ## [0.4.0](https://github.com/rapando/synk/compare/v0.3.2...v0.4.0) (2026-11-17)
 
 
