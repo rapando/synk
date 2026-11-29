@@ -111,11 +111,70 @@ public class SynkPlatformKeysPlugin: NSObject, FlutterPlugin {
       "biometryType": type,
       // What the Dart side reads (`DeviceInfo.biometricKind`): face, touch or absent.
       "biometricKind": type == "faceID" ? "face" : (type == "touchID" ? "touch" : "unknown"),
+      "platform": "ios",
+      "stableId": stableId(),
+      "model": machineIdentifier(),
+      "osVersion": "iOS \(UIDevice.current.systemVersion)",
     ]
     if let none = noPasscode() {
       answer.merge(none) { _, new in new }
     }
     return answer
+  }
+
+  /// The `utsname` machine identifier, e.g. "iPhone15,2".
+  private static func machineIdentifier() -> String {
+    var info = utsname()
+    uname(&info)
+    return withUnsafePointer(to: &info.machine) {
+      $0.withMemoryRebound(to: CChar.self, capacity: Int(_SYS_NAMELEN)) { String(cString: $0) }
+    }
+  }
+
+  /// Service of the stable-id Keychain item. A SEPARATE item from the key material
+  /// (`Keychain.service`): `checkInstall` only deletes `deviceAccount` and `wrapAccount`
+  /// under that service, so this id survives app deletion and reinstall by design.
+  private static let stableIdService = "dev.synk.platform-keys.stable-id"
+  private static let stableIdAccount = "stable-id"
+
+  /// A random 32-byte id (hex) made once and kept in the Keychain
+  /// (`AfterFirstUnlockThisDeviceOnly`, not synchronizable), so it survives reinstalling.
+  /// Falls back to `identifierForVendor`, then "" (unknown). Never logged.
+  private static func stableId() -> String {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: stableIdService,
+      kSecAttrAccount as String: stableIdAccount,
+    ]
+    var read = query
+    read[kSecReturnData as String] = true
+    read[kSecMatchLimit as String] = kSecMatchLimitOne
+    var out: CFTypeRef?
+    if SecItemCopyMatching(read as CFDictionary, &out) == errSecSuccess,
+      let data = out as? Data, data.count == 32
+    {
+      return data.map { String(format: "%02x", $0) }.joined()
+    }
+    var bytes = [UInt8](repeating: 0, count: 32)
+    if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess {
+      var add = query
+      add[kSecValueData as String] = Data(bytes)
+      add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      add[kSecAttrSynchronizable as String] = false
+      let status = SecItemAdd(add as CFDictionary, nil)
+      if status == errSecSuccess {
+        return bytes.map { String(format: "%02x", $0) }.joined()
+      }
+      if status == errSecDuplicateItem {
+        // Raced with another reader, or an unreadable (locked) item: read once more.
+        if SecItemCopyMatching(read as CFDictionary, &out) == errSecSuccess,
+          let data = out as? Data, data.count == 32
+        {
+          return data.map { String(format: "%02x", $0) }.joined()
+        }
+      }
+    }
+    return UIDevice.current.identifierForVendor?.uuidString ?? ""
   }
 
   /// `unavailable` when the device has no passcode (so nothing can authenticate the

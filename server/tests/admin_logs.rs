@@ -161,6 +161,34 @@ async fn admin_dashboard_logs_nothing_secret() {
     .await
     .expect("approve");
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    // A username recovery by a second device, approved by the administrator: neither the
+    // claim token nor the fingerprints reach the logs.
+    let fingerprint = synk_proto::ids::DeviceFingerprint([0xab; 32]);
+    let new_device = TestDevice::new();
+    let recovery: synk_proto::api::RecoverResponse = new_device
+        .recover(
+            &srv,
+            "adminlogwatch",
+            synk_proto::api::DeviceInfo {
+                fingerprint,
+                platform: "android".into(),
+                model: "Pixel 9".into(),
+                os: "Android 15".into(),
+                name: "Recovered".into(),
+            },
+        )
+        .await
+        .ok();
+    let recovery_hex = HEXLOWER.encode(recovery.recovery_id.as_bytes());
+    let r = post(
+        url(&format!("/admin/recoveries/{recovery_hex}/approve")),
+        format!("synk_admin={session}"),
+        form(&[("csrf", &page_csrf)]),
+    )
+    .await
+    .expect("approve recovery");
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(new_device.login(&srv).await.status, StatusCode::OK);
     let r = post(
         url("/admin/logout"),
         format!("synk_admin={session}"),
@@ -199,6 +227,13 @@ async fn admin_dashboard_logs_nothing_secret() {
     for t in tokens.iter().chain([&page_csrf]) {
         secrets.push(BASE64URL_NOPAD.decode(t.as_bytes()).expect("token"));
     }
+    secrets.push(recovery.token.as_bytes().to_vec());
+    secrets.push(synk_server::db::recovery::token_hash(&recovery.token).to_vec());
+    secrets.push(fingerprint.as_bytes().to_vec());
+    assert!(
+        text.contains("username recovery approved by admin"),
+        "logs captured:\n{text}"
+    );
     for bytes in &secrets {
         let b64 = BASE64URL_NOPAD.encode(bytes);
         let hex = HEXLOWER.encode(bytes);

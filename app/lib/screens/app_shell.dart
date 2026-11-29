@@ -7,12 +7,14 @@ import '../engine/providers.dart';
 import '../engine/ui_mapping.dart';
 import '../l10n/app_localizations.dart';
 import '../state/pending_sends.dart';
+import '../state/guest_receive.dart';
 import '../state/shell.dart';
 import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
 import 'add_person_screen.dart';
+import 'album_screen.dart';
 import 'chats_screen.dart';
 import 'conversation_screen.dart';
 import 'mobile_data_prompt.dart';
@@ -49,6 +51,10 @@ class AppShell extends ConsumerWidget {
             ChatPane(:final username) => ConversationScreen(
               key: ValueKey(username),
               username: username,
+            ),
+            AlbumPane(:final albumId) => AlbumScreen(
+              key: ValueKey(albumId),
+              albumId: albumId,
             ),
             TransfersPane() => const TransfersScreen(),
             YouPane() => Align(
@@ -106,7 +112,9 @@ class _SidebarState extends ConsumerState<_Sidebar> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final pane = ref.watch(shellProvider.select((s) => s.pane));
-    final empty = ref.watch(contactsProvider.select((c) => c.contacts.isEmpty));
+    final empty =
+        ref.watch(contactsProvider.select((c) => c.contacts.isEmpty)) &&
+        ref.watch(guestTransfersProvider).isEmpty;
     final show = ref.read(shellProvider.notifier).showPane;
     return SafeArea(
       child: Column(
@@ -157,6 +165,10 @@ class _SidebarState extends ConsumerState<_Sidebar> {
                     compact: true,
                     selected: switch (pane) {
                       ChatPane(:final username) => username,
+                      _ => null,
+                    },
+                    selectedAlbum: switch (pane) {
+                      AlbumPane(:final albumId) => albumId,
                       _ => null,
                     },
                   ),

@@ -4491,8 +4491,12 @@ dependencies = [
  "bytes",
  "chacha20poly1305",
  "curve25519-dalek",
+ "data-encoding",
  "futures-util",
  "hpke",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "iroh",
  "libc",
  "n0-future",
@@ -4581,6 +4585,7 @@ name = "synk_ffi"
 version = "0.4.0"
 dependencies = [
  "flutter_rust_bridge",
+ "netdev 0.46.3",
  "synk-core",
  "synk-proto",
  "tokio",

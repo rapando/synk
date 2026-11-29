@@ -20,7 +20,20 @@ class IdentityRepository {
 
   /// Registers [username]; one unlock prompt. Throws [EngineError] with
   /// `usernameTaken`, `unlockCancelled`, `keyInvalidated`, ….
-  Future<Identity> register(String username) => _backend.register(username);
+  Future<Identity> register(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) => _backend.register(username, device: device);
+
+  /// Asks the administrator to give the taken [username] to this device.
+  Future<Identity> recoverUsername(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) => _backend.recoverUsername(username, device: device);
+
+  Future<RecoveryProgress> recoveryStatus() => _backend.recoveryStatus();
+
+  Future<RecoveryProgress> cancelRecovery() => _backend.cancelRecovery();
 
   Future<void> login() => _backend.login();
 
@@ -107,8 +120,15 @@ class TransfersRepository {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   }) async {
-    final id = await _backend.send(peer, paths, names: names, note: note);
+    final id = await _backend.send(
+      peer,
+      paths,
+      names: names,
+      note: note,
+      albumId: albumId,
+    );
     await observer?.sent(id, paths);
     return id;
   }
@@ -146,6 +166,31 @@ class TransfersRepository {
     }
     return true;
   }
+}
+
+/// Guest receive (SPEC §4): a link a sender without Synk opens in a browser on
+/// the same local network. All logic is in the engine; this only forwards.
+class GuestRepository {
+  GuestRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  /// [GuestWaiting], [GuestGone] and [GuestEnded], in order.
+  Stream<EngineEvent> get events => _store.guestEvents;
+
+  /// Starts the link or returns the running one. Throws `noLocalNetwork`
+  /// when there is no Wi-Fi or Ethernet address.
+  Future<GuestLink> start() => _backend.guestStart();
+
+  Future<GuestStatus> status() => _backend.guestStatus();
+
+  /// Throws `storageFull` when the batch no longer fits.
+  Future<void> allow(String batch) => _backend.guestAllow(batch);
+
+  Future<void> decline(String batch) => _backend.guestDecline(batch);
+
+  Future<void> stop() => _backend.guestStop();
 }
 
 /// Engine lifetime and platform hints: start/attach, connection state,
@@ -190,4 +235,29 @@ class EngineLifecycle {
   }
 
   Future<void> shutdown() => _backend.shutdown();
+}
+
+/// Albums: groups of contacts with a shared, name-sorted file list. All
+/// rules (owner, pin limit, fan-out) are in the engine; this only forwards.
+class AlbumsRepository {
+  AlbumsRepository(this._backend, this._store);
+
+  final EngineBackend _backend;
+  final EngineStore _store;
+
+  List<Album> get current => _store.state.albums;
+
+  Future<Album> create(String name, List<String> members) =>
+      _backend.createAlbum(name, members);
+  Future<Album> rename(String id, String name) =>
+      _backend.renameAlbum(id, name);
+  Future<Album> setMembers(String id, List<String> members) =>
+      _backend.setAlbumMembers(id, members);
+
+  /// A member leaves; the owner deletes it for everyone.
+  Future<void> leave(String id) => _backend.leaveAlbum(id);
+
+  /// Throws `albumPinLimit` when a third album would be pinned.
+  Future<Album> setPinned(String id, bool pinned) =>
+      _backend.setAlbumPinned(id, pinned);
 }

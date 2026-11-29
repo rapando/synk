@@ -17,6 +17,7 @@
 //! such as an unlock prompt.
 
 pub(crate) mod errors;
+pub(crate) mod guest;
 pub(crate) mod history;
 pub(crate) mod keys;
 pub(crate) mod model;
@@ -30,17 +31,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+use synk_core::albums::{AlbumChange, AlbumPeers, AlbumService};
 use synk_core::history::HistoryStore;
 use synk_core::link::{
     AddOutcome, ContactInfo, ContactStatus, LinkConfig, LinkState, TlsRoots, parse_invite,
 };
 use synk_core::{
-    Engine, FileSecretStore, FileStore, KeyStore, LinkError, LinkEvent, SecretStore, ServerLink,
-    SignError, SoftwareDeviceSigner, TransferEvent,
+    Engine, FileSecretStore, FileStore, KeyStore, LinkError, LinkEvent, RecoveryOutcome,
+    SecretStore, ServerLink, SignError, SoftwareDeviceSigner, TransferEvent,
 };
 use synk_proto::FromBase64;
 use synk_proto::api::{AccountStatus, PushPlatform};
-use synk_proto::ids::{InviteId, TransferId};
+use synk_proto::identity::DeviceKey;
+use synk_proto::ids::{AlbumId, InviteId, TransferId};
+use synk_proto::username::Username;
 use tokio::sync::{Notify, mpsc, watch};
 
 use self::errors::Ctx;
@@ -50,9 +54,11 @@ use self::model::{Model, Notice, id_text, identity_status, now_ms};
 use self::policy::{AppAcceptPolicy, DEFAULT_PROMPT_BYTES};
 use self::reports::{AppSink, ReportQueue};
 use crate::api::types::{
-    AddContactResult, AppEvent, AppSnapshot, ContactList, ContactStatusKind, ContactView,
-    EngineInfo, IdentityStatus, InvitePreviewView, InviteSummaryView, InviteView, SynkConfig,
-    SynkError, SynkErrorCode as C, TransferDetails, TransferView,
+    AddContactResult, AlbumView, AppEvent, AppSnapshot, ContactList, ContactStatusKind,
+    ContactView, DeviceDescriptor, EngineInfo, GuestLinkView, GuestStatusView, IdentityKind,
+    IdentityStatus, InvitePreviewView, InviteSummaryView, InviteView, PendingRecoveryView,
+    RecoveryProgress, RecoveryState, SynkConfig, SynkError, SynkErrorCode as C, TransferDetails,
+    TransferView,
 };
 use crate::frb_generated::StreamSink;
 
@@ -110,6 +116,8 @@ struct Paths {
     state: PathBuf,
     /// History records.
     history: PathBuf,
+    /// Shared albums (`albums.cbor`).
+    albums: PathBuf,
     /// Received files.
     save: PathBuf,
 }
@@ -117,6 +125,33 @@ struct Paths {
 enum Input {
     Transfer(TransferEvent),
     Link(LinkEvent),
+    /// The album layer changed on a message from a peer.
+    Albums,
+}
+
+/// The album layer's view of people, from the server link's contacts.
+#[derive(Debug)]
+struct LinkPeers {
+    link: ServerLink,
+}
+
+impl AlbumPeers for LinkPeers {
+    fn me(&self) -> Option<Username> {
+        self.link.keys().username()
+    }
+
+    fn username_of(&self, device: &DeviceKey) -> Option<Username> {
+        self.link
+            .contacts()
+            .contacts
+            .into_iter()
+            .find(|c| c.device_key == *device && matches!(c.status, ContactStatus::Connected))
+            .map(|c| c.username)
+    }
+
+    fn device_of(&self, user: &Username) -> Option<DeviceKey> {
+        self.link.device_of(user.as_str()).ok()
+    }
 }
 
 pub(crate) struct App {
@@ -133,6 +168,8 @@ pub(crate) struct App {
     kick: Notify,
     sink: Mutex<Option<StreamSink<AppEvent>>>,
     history: Arc<HistoryWriter>,
+    /// The album layer; exists while the engine has been started for this identity.
+    albums: RwLock<Option<Arc<AlbumService>>>,
     /// Transfer reports for the server (best effort, durable outbox).
     reports: Arc<ReportQueue<AppSink>>,
     policy: Arc<AppAcceptPolicy>,
@@ -142,6 +179,8 @@ pub(crate) struct App {
     /// The platform push token (task 18; a secret, never logged), sent to the server
     /// when set and again after a registration.
     push_token: Mutex<Option<(PushPlatform, String)>>,
+    /// The running guest-receive link, if any (never survives a restart).
+    guest: Mutex<Option<Arc<synk_core::guest::GuestReceiver>>>,
 }
 
 impl std::fmt::Debug for App {
@@ -193,6 +232,10 @@ fn link_err(e: &LinkError) -> SynkError {
 fn parse_id(id: &str) -> Result<TransferId, SynkError> {
     TransferId::from_base64(id.trim())
         .map_err(|_| SynkError::new(C::UnknownTransfer, "unknown transfer"))
+}
+
+fn parse_album(id: &str) -> Result<AlbumId, SynkError> {
+    AlbumId::from_base64(id.trim()).map_err(|_| SynkError::new(C::UnknownAlbum, "unknown album"))
 }
 
 fn contact_view(c: &ContactInfo) -> ContactView {
@@ -264,6 +307,7 @@ impl App {
             link: data.join("link"),
             state: data.join("state"),
             history: data.join("history"),
+            albums: data.join("albums"),
             save: PathBuf::from(&cfg.save_dir),
         };
         std::fs::create_dir_all(&paths.save).map_err(storage)?;
@@ -294,6 +338,7 @@ impl App {
             reports: reports::open(&reports_dir, me.clone()),
             policy: Arc::new(AppAcceptPolicy::new(prompt)),
             history: HistoryWriter::new(store),
+            albums: RwLock::new(None),
             cfg,
             paths,
             backend,
@@ -308,6 +353,7 @@ impl App {
             retrying: AtomicBool::new(false),
             stop: watch::channel(false).0,
             push_token: Mutex::new(None),
+            guest: Mutex::new(None),
         });
         tokio::spawn(pump(app.clone(), rx));
         tokio::spawn(app.reports.clone().run(app.stop.subscribe()));
@@ -459,9 +505,28 @@ impl App {
             .as_ref()
             .and_then(|l| l.keys().username())
             .map(|u| u.to_string());
+        let pending = link
+            .as_ref()
+            .and_then(|l| l.pending_recovery())
+            .filter(|_| username.is_none())
+            .map(|r| PendingRecoveryView {
+                username: r.username.to_string(),
+                expires_at: r.expires_at,
+            });
         let account = link.and_then(|l| l.account_status());
-        let status = identity_status(username, self.invalidated.load(Ordering::SeqCst), account);
+        let mut status =
+            identity_status(username, self.invalidated.load(Ordering::SeqCst), account);
+        if status.kind == IdentityKind::Unregistered {
+            status.pending_recovery = pending;
+        }
         self.model().set_identity(status);
+        self.changed();
+    }
+
+    /// Copies the album layer's state into the UI model.
+    fn refresh_albums(&self) {
+        let list = read(&self.albums).map(|s| s.list()).unwrap_or_default();
+        self.model().set_albums(list);
         self.changed();
     }
 
@@ -497,6 +562,18 @@ impl App {
             .map_err(|e| link_err(&e))?;
         ec.store = Arc::new(FileStore::open(&self.paths.state).map_err(storage)?);
         ec.accept_policy = self.policy.clone();
+        let albums = AlbumService::open(
+            &self.paths.albums,
+            Arc::new(LinkPeers { link: link.clone() }),
+        )
+        .map_err(storage)?;
+        let notify = self.inputs.clone();
+        albums.on_change(move |_: Vec<AlbumChange>| {
+            let _ = notify.send(Input::Albums);
+        });
+        ec.albums = Some(albums.clone());
+        write(&self.albums, Some(albums));
+        self.refresh_albums();
         let (engine, mut rx) = Engine::start(ec).await.map_err(|e| errors::engine(&e))?;
         // Stored transfers are announced synchronously by `start`.
         let mut restored = Vec::new();
@@ -559,6 +636,7 @@ impl App {
     }
 
     async fn stop_engine(&self) {
+        self.guest_stop().await;
         let engine = self.engine.write().await.take();
         if let Some(engine) = engine {
             engine.shutdown().await;
@@ -583,6 +661,10 @@ impl App {
         }
         let _ = std::fs::remove_file(self.paths.link.join("contacts.cbor"));
         let _ = std::fs::remove_file(self.paths.link.join(synk_core::link::ACCOUNT_FILE));
+        // Albums belong to the account: another username starts with none.
+        write(&self.albums, None);
+        let _ = std::fs::remove_file(self.paths.albums.join("albums.cbor"));
+        self.model().set_albums(Vec::new());
         self.invalidated.store(invalidated, Ordering::SeqCst);
         {
             let mut m = self.model();
@@ -615,6 +697,144 @@ impl App {
         let _ = self.start_engine().await;
     }
 
+    // ---- guest receive (SPEC §4) ----
+
+    /// Starts a guest-receive link on the local network, or returns the one running.
+    /// `NoLocalNetwork` when there is no Wi-Fi or Ethernet address to use.
+    pub(crate) async fn guest_start(&self) -> Result<GuestLinkView, SynkError> {
+        self.check()?;
+        let owner = self
+            .model()
+            .identity()
+            .username
+            .clone()
+            .ok_or_else(|| SynkError::new(C::NotRegistered, "this device is not registered"))?;
+        if let Some(r) = self.guest_running() {
+            return Ok(guest_link_view(&r));
+        }
+        let candidates = tokio::task::spawn_blocking(guest::local_candidates)
+            .await
+            .map_err(|_| SynkError::new(C::Internal, "could not list the network"))?;
+        let iface = guest::choose(&candidates)
+            .ok_or_else(|| SynkError::new(C::NoLocalNetwork, "no local network"))?;
+        let events = {
+            let guard = self.engine.read().await;
+            guard
+                .as_ref()
+                .ok_or_else(|| SynkError::new(C::EngineNotRunning, "the engine is not running"))?
+                .event_sender()
+        };
+        let cfg = synk_core::guest::GuestConfig::new(owner, iface, self.paths.save.clone());
+        let (receiver, mut notices) = synk_core::guest::GuestReceiver::start(cfg, events)
+            .await
+            .map_err(|e| guest_err(&e))?;
+        let receiver = Arc::new(receiver);
+        *lock(&self.guest) = Some(receiver.clone());
+        let weak = self.me.clone();
+        tokio::spawn(async move {
+            while let Some(n) = notices.recv().await {
+                let Some(app) = weak.upgrade() else { return };
+                let notice = match n {
+                    synk_core::guest::GuestNotice::Waiting(o) => {
+                        Notice::GuestWaiting(guest::offer_view(&o))
+                    }
+                    synk_core::guest::GuestNotice::Gone { batch, .. } => {
+                        Notice::GuestGone(batch.to_base64())
+                    }
+                };
+                app.model().notice(notice);
+                app.changed();
+            }
+        });
+        let weak = self.me.clone();
+        let watched = receiver.clone();
+        tokio::spawn(async move {
+            // The link ends with the window, with Stop, or when the address it was made
+            // on is gone (Wi-Fi lost, VPN took over): checked every few seconds.
+            let bound = watched.addr().ip();
+            let mut tick = tokio::time::interval(GUEST_NETWORK_CHECK);
+            loop {
+                tokio::select! {
+                    () = watched.closed() => break,
+                    _ = tick.tick() => {
+                        let still = tokio::task::spawn_blocking(move || {
+                            match bound {
+                                std::net::IpAddr::V4(ip) => {
+                                    guest::still_usable(&guest::local_candidates(), ip)
+                                }
+                                std::net::IpAddr::V6(_) => false,
+                            }
+                        })
+                        .await
+                        .unwrap_or(true);
+                        if !still {
+                            watched.stop().await;
+                        }
+                    }
+                }
+            }
+            if let Some(app) = weak.upgrade() {
+                {
+                    let mut slot = lock(&app.guest);
+                    if slot.as_ref().is_some_and(|r| Arc::ptr_eq(r, &watched)) {
+                        *slot = None;
+                    }
+                }
+                app.model().notice(Notice::GuestEnded);
+                app.changed();
+            }
+        });
+        Ok(guest_link_view(&receiver))
+    }
+
+    fn guest_running(&self) -> Option<Arc<synk_core::guest::GuestReceiver>> {
+        lock(&self.guest).clone().filter(|r| !r.is_closed())
+    }
+
+    /// The link now and the batches waiting for an answer.
+    pub(crate) async fn guest_status(&self) -> Result<GuestStatusView, SynkError> {
+        self.check()?;
+        let Some(r) = self.guest_running() else {
+            return Ok(GuestStatusView {
+                link: None,
+                waiting: Vec::new(),
+            });
+        };
+        Ok(GuestStatusView {
+            link: Some(guest_link_view(&r)),
+            waiting: r.waiting().await.iter().map(guest::offer_view).collect(),
+        })
+    }
+
+    fn guest_batch(id: &str) -> Result<synk_proto::guest::GuestBatchId, SynkError> {
+        synk_proto::guest::GuestBatchId::from_base64(id.trim())
+            .map_err(|_| SynkError::new(C::UnknownTransfer, "unknown batch"))
+    }
+
+    pub(crate) async fn guest_allow(&self, batch: String) -> Result<(), SynkError> {
+        let batch = Self::guest_batch(&batch)?;
+        let r = self
+            .guest_running()
+            .ok_or_else(|| SynkError::new(C::NotAllowed, "the link has ended"))?;
+        r.allow(batch).await.map_err(|e| guest_err(&e))
+    }
+
+    pub(crate) async fn guest_decline(&self, batch: String) -> Result<(), SynkError> {
+        let batch = Self::guest_batch(&batch)?;
+        let r = self
+            .guest_running()
+            .ok_or_else(|| SynkError::new(C::NotAllowed, "the link has ended"))?;
+        r.decline(batch).await.map_err(|e| guest_err(&e))
+    }
+
+    /// Ends the link at once (no-op when there is none).
+    pub(crate) async fn guest_stop(&self) {
+        let r = lock(&self.guest).take();
+        if let Some(r) = r {
+            r.stop().await;
+        }
+    }
+
     // ---- event pump ----
 
     fn handle(self: &Arc<Self>, input: Input) {
@@ -624,6 +844,7 @@ impl App {
                 self.history.put(persist);
                 self.queue_reports();
             }
+            Input::Albums => self.refresh_albums(),
             Input::Link(ev) => match ev {
                 LinkEvent::State(s) => {
                     if s == LinkState::Online {
@@ -649,6 +870,7 @@ impl App {
                     self.model()
                         .notice(Notice::KeyChanged(username.to_string()));
                 }
+                LinkEvent::RecoveryChanged => self.refresh_identity(),
                 LinkEvent::AccountStatus(_) => {
                     self.refresh_identity();
                     let app = self.clone();
@@ -717,12 +939,35 @@ impl App {
         Ok(self.model().identity().clone())
     }
 
-    pub(crate) async fn register(&self, username: String) -> Result<IdentityStatus, SynkError> {
+    pub(crate) async fn register(
+        &self,
+        username: String,
+        device: DeviceDescriptor,
+    ) -> Result<IdentityStatus, SynkError> {
         self.check()?;
         synk_proto::username::Username::parse(&username)
             .map_err(|e| SynkError::new(C::InvalidUsername, e.to_string()))?;
         let _l = self.lifecycle.lock().await;
-        let link = match self.link() {
+        let link = self.link_for_registration().await?;
+        match link.register(&username, &device.into()).await {
+            Ok(_) => {}
+            Err(LinkError::Signer(SignError::KeyInvalidated)) => {
+                self.reset_identity(true).await;
+                return Err(SynkError::new(
+                    C::KeyInvalidated,
+                    "the device key is permanently invalidated; register again",
+                ));
+            }
+            Err(e) => return Err(link_err(&e)),
+        }
+        self.registered(&link).await;
+        Ok(self.model().identity().clone())
+    }
+
+    /// The link of an unregistered device, creating the device key (one native prompt
+    /// on platform keys) and opening the link when there is none yet.
+    async fn link_for_registration(&self) -> Result<ServerLink, SynkError> {
+        Ok(match self.link() {
             Some(l) => l,
             None => {
                 let ks = match self.open_keystore(true).await {
@@ -743,29 +988,98 @@ impl App {
                 self.invalidated.store(false, Ordering::SeqCst);
                 self.open_link(ks)?
             }
-        };
-        match link.register(&username).await {
-            Ok(_) => {}
-            Err(LinkError::Signer(SignError::KeyInvalidated)) => {
-                self.reset_identity(true).await;
-                return Err(SynkError::new(
-                    C::KeyInvalidated,
-                    "the device key is permanently invalidated; register again",
-                ));
-            }
-            Err(e) => return Err(link_err(&e)),
-        }
+        })
+    }
+
+    /// After a registration or an approved recovery: the account is active.
+    async fn registered(&self, link: &ServerLink) {
         self.invalidated.store(false, Ordering::SeqCst);
         self.refresh_identity();
         // A push token set before registering goes to the server now (task 18); a
         // pending account cannot store one yet (sent again at the next start).
-        self.send_push_token(&link).await;
+        self.send_push_token(link).await;
         // Registered even if the engine cannot start yet (it retries); a pending
         // account starts it once approved.
         if self.account_allows_engine() {
             let _ = self.start_engine().await;
         }
+    }
+
+    /// Asks the administrator to give the taken `username` to this device (new device
+    /// key, native unlock like a registration). The request is kept on disk and shows
+    /// as `IdentityStatus::pending_recovery`.
+    pub(crate) async fn recover_username(
+        &self,
+        username: String,
+        device: DeviceDescriptor,
+    ) -> Result<IdentityStatus, SynkError> {
+        self.check()?;
+        synk_proto::username::Username::parse(&username)
+            .map_err(|e| SynkError::new(C::InvalidUsername, e.to_string()))?;
+        let _l = self.lifecycle.lock().await;
+        let link = self.link_for_registration().await?;
+        match link.recover_start(&username, &device.into()).await {
+            Ok(_) => {}
+            Err(LinkError::Signer(SignError::KeyInvalidated)) => {
+                self.reset_identity(true).await;
+                return Err(SynkError::new(
+                    C::KeyInvalidated,
+                    "the device key is permanently invalidated; try again",
+                ));
+            }
+            Err(e) => return Err(link_err(&e)),
+        }
+        self.refresh_identity();
         Ok(self.model().identity().clone())
+    }
+
+    /// Polls the open recovery request; an approval completes the registration.
+    pub(crate) async fn recovery_status(&self) -> Result<RecoveryProgress, SynkError> {
+        self.check()?;
+        let _l = self.lifecycle.lock().await;
+        let (link, name) = self.recovering()?;
+        let outcome = link.recover_status().await.map_err(|e| link_err(&e))?;
+        self.recovery_ended(&link, name, outcome).await
+    }
+
+    /// Withdraws the open recovery request (completes it if it was approved already).
+    pub(crate) async fn cancel_recovery(&self) -> Result<RecoveryProgress, SynkError> {
+        self.check()?;
+        let _l = self.lifecycle.lock().await;
+        let (link, name) = self.recovering()?;
+        let outcome = link.recover_cancel().await.map_err(|e| link_err(&e))?;
+        self.recovery_ended(&link, name, outcome).await
+    }
+
+    fn recovering(&self) -> Result<(ServerLink, String), SynkError> {
+        let link = self
+            .link()
+            .ok_or_else(|| SynkError::new(C::NoRecovery, "there is no open recovery request"))?;
+        let name = link
+            .pending_recovery()
+            .ok_or_else(|| SynkError::new(C::NoRecovery, "there is no open recovery request"))?
+            .username
+            .to_string();
+        Ok((link, name))
+    }
+
+    async fn recovery_ended(
+        &self,
+        link: &ServerLink,
+        username: String,
+        outcome: RecoveryOutcome,
+    ) -> Result<RecoveryProgress, SynkError> {
+        let state = match outcome {
+            RecoveryOutcome::Pending => RecoveryState::Pending,
+            RecoveryOutcome::Approved(_) => {
+                self.registered(link).await;
+                RecoveryState::Approved
+            }
+            RecoveryOutcome::Rejected => RecoveryState::Rejected,
+            RecoveryOutcome::Closed => RecoveryState::Closed,
+        };
+        self.refresh_identity();
+        Ok(RecoveryProgress { state, username })
     }
 
     /// Reads the account status from the server now ("Check again").
@@ -978,6 +1292,7 @@ impl App {
         paths: Vec<String>,
         names: Vec<Option<String>>,
         note: Option<String>,
+        album_id: Option<String>,
     ) -> Result<String, SynkError> {
         let link = self.need_link()?;
         let device = match link.device_of(&peer) {
@@ -989,6 +1304,25 @@ impl App {
             }
             Err(e) => return Err(link_err(&e)),
         };
+        // Into an album: both people must be members; the same send also goes to every
+        // other member that is a contact here, as a separate transfer (an album-only
+        // copy). Checked before anything is sent.
+        let album = album_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(parse_album)
+            .transpose()?;
+        let fan_out = match album {
+            Some(a) => {
+                let svc = read(&self.albums)
+                    .ok_or_else(|| SynkError::new(C::EngineNotRunning, "albums are not ready"))?;
+                let user = Username::parse(&peer)
+                    .map_err(|e| SynkError::new(C::InvalidArgument, e.to_string()))?;
+                svc.plan_send(&a, &user).map_err(errors::album)?
+            }
+            None => Vec::new(),
+        };
         let paths: Vec<PathBuf> = paths
             .iter()
             .map(|p| std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p)))
@@ -998,20 +1332,125 @@ impl App {
         let engine = guard
             .as_ref()
             .ok_or_else(|| SynkError::new(C::EngineNotRunning, "the engine is not running"))?;
-        let files = paths
+        let files: Vec<(PathBuf, Option<String>)> = paths
             .iter()
             .cloned()
             .zip(names.into_iter().chain(std::iter::repeat(None)))
             .collect();
         let id = engine
-            .send_named(device, files, note)
+            .send_album(device, files.clone(), note.clone(), album)
             .await
             .map_err(|e| errors::engine(&e))?;
+        let mut copies = Vec::new();
+        for (_, other) in fan_out {
+            match engine
+                .send_album(other, files.clone(), note.clone(), album)
+                .await
+            {
+                Ok(copy) => copies.push(copy),
+                // The first send is made; a copy that cannot start is not worth failing it.
+                Err(e) => tracing::warn!(error = %e, "an album copy could not be sent"),
+            }
+        }
         drop(guard);
-        let persist = self.model().set_sources(id, paths);
+        let mut persist = self.model().set_sources(id, paths.clone());
+        for copy in copies {
+            let mut m = self.model();
+            persist.extend(m.set_sources(copy, paths.clone()));
+            persist.extend(m.mark_album_only(copy));
+        }
         self.history.put(persist);
         self.changed();
         Ok(id_text(&id))
+    }
+
+    // ---- albums (SPEC §7 "Albums") ----
+
+    fn album_service(&self) -> Result<Arc<AlbumService>, SynkError> {
+        self.check()?;
+        read(&self.albums)
+            .ok_or_else(|| SynkError::new(C::EngineNotRunning, "albums are not ready"))
+    }
+
+    /// Tells members about a change (best effort; offline ones catch up on connect).
+    async fn send_album_messages(&self, out: Vec<(DeviceKey, synk_core::albums::AlbumMessage)>) {
+        if let Some(engine) = self.engine.read().await.as_ref() {
+            engine.send_album_messages(out);
+        }
+    }
+
+    fn album_view(&self, id: &AlbumId) -> Result<AlbumView, SynkError> {
+        self.refresh_albums();
+        self.model()
+            .album_view(id)
+            .ok_or_else(|| SynkError::new(C::UnknownAlbum, "unknown album"))
+    }
+
+    fn usernames(names: &[String]) -> Result<Vec<Username>, SynkError> {
+        names
+            .iter()
+            .map(|n| {
+                Username::parse(n.trim())
+                    .map_err(|e| SynkError::new(C::InvalidArgument, e.to_string()))
+            })
+            .collect()
+    }
+
+    pub(crate) async fn create_album(
+        &self,
+        name: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let members = Self::usernames(&members)?;
+        let (album, out) = svc.create(&name, &members).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn rename_album(
+        &self,
+        id: String,
+        name: String,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let (album, out) = svc.rename(&id, &name).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn set_album_members(
+        &self,
+        id: String,
+        members: Vec<String>,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let members = Self::usernames(&members)?;
+        let (album, out) = svc.set_members(&id, &members).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.album_view(&album.id)
+    }
+
+    pub(crate) async fn leave_album(&self, id: String) -> Result<(), SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        let out = svc.leave(&id).map_err(errors::album)?;
+        self.send_album_messages(out).await;
+        self.refresh_albums();
+        Ok(())
+    }
+
+    pub(crate) fn set_album_pinned(
+        &self,
+        id: String,
+        pinned: bool,
+    ) -> Result<AlbumView, SynkError> {
+        let svc = self.album_service()?;
+        let id = parse_album(&id)?;
+        svc.set_pinned(&id, pinned).map_err(errors::album)?;
+        self.album_view(&id)
     }
 
     async fn with_engine(
@@ -1073,11 +1512,27 @@ impl App {
                 "this send cannot be sent again",
             ));
         };
-        let paths = paths
+        let paths: Vec<String> = paths
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        self.send(peer, paths, names, note).await
+        let album = self.model().album_of(&tid).map(|a| a.to_base64());
+        match self
+            .send(
+                peer.clone(),
+                paths.clone(),
+                names.clone(),
+                note.clone(),
+                album,
+            )
+            .await
+        {
+            // The album is gone or this device left it: send it as a plain send.
+            Err(e) if matches!(e.code, C::AlbumNotAllowed | C::UnknownAlbum) => {
+                self.send(peer, paths, names, note, None).await
+            }
+            r => r,
+        }
     }
 
     pub(crate) async fn pause_all(&self) -> Result<(), SynkError> {
@@ -1170,6 +1625,28 @@ impl App {
         lock(&REGISTRY).retain(|_, a| !std::ptr::eq(Arc::as_ptr(a), self));
         Ok(())
     }
+}
+
+/// How often a running guest link checks that its network address is still there.
+const GUEST_NETWORK_CHECK: Duration = Duration::from_secs(5);
+
+fn guest_link_view(r: &synk_core::guest::GuestReceiver) -> GuestLinkView {
+    GuestLinkView {
+        link: r.link(),
+        window_left_secs: u32::try_from(r.window_left().as_secs()).unwrap_or(u32::MAX),
+    }
+}
+
+fn guest_err(e: &synk_core::guest::GuestError) -> SynkError {
+    use synk_core::guest::GuestError as G;
+    let code = match e {
+        G::NotPrivate => C::NoLocalNetwork,
+        G::Bind(_) => C::NetworkUnavailable,
+        G::UnknownBatch => C::UnknownTransfer,
+        G::NotWaiting | G::Ended => C::NotAllowed,
+        G::StorageFull => C::StorageFull,
+    };
+    SynkError::new(code, e.to_string())
 }
 
 /// How often "Held · N h left" is re-checked ([`Model::refresh_held`]).

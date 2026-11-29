@@ -7,10 +7,13 @@ import '../engine/models.dart';
 import '../engine/providers.dart';
 import '../l10n/app_localizations.dart';
 import '../state/clock.dart';
+import '../state/guest_receive.dart';
 import '../state/invites.dart';
+import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
 import '../theme/typography.dart';
+import 'guest_receive_sheet.dart';
 import 'invite_actions.dart';
 import 'navigation.dart';
 
@@ -141,6 +144,18 @@ class _AddPersonScreenState extends ConsumerState<AddPersonScreen> {
                     onSubmitted: (_) => _open(),
                     trailing: _FieldAction(label: l10n.open, onTap: _open),
                   ),
+                  if (ref.watch(guestReceiveEnabledProvider))
+                    SynkListRow(
+                      leading: const SynkAvatar.device(glyph: SynkGlyph.qr),
+                      title: l10n.receiveFromAnyone,
+                      subtitle: l10n.receiveFromAnyoneHint,
+                      trailing: const SynkIcon(
+                        SynkGlyph.chevron,
+                        size: SynkSizes.chevron,
+                        color: SynkColors.textMuted,
+                      ),
+                      onTap: () => showGuestReceiveSheet(context, ref),
+                    ),
                   if (waiting.isNotEmpty) ...[
                     SectionLabel(l10n.waiting),
                     Column(

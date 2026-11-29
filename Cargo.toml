@@ -92,6 +92,11 @@ bytes = "1.12.1"
 # Admin dashboard password (server only): Argon2id, RustCrypto. The salt comes from ring.
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+# Guest receive listener (synk-core::net::guest_http): hyper 1 as an HTTP/1 server only
+# (the same hyper that reqwest and axum already pull in; no router, no tower, no HTTP/2).
+hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = "0.1.5"
 
 [workspace.lints.rust]
 # Denied everywhere. Only synk-ffi's generated bridge module opts out, with a

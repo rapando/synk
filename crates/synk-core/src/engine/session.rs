@@ -23,7 +23,7 @@ use synk_proto::api::PeerAddr;
 use synk_proto::identity::{DeviceKey, TransportKey};
 use synk_proto::ids::TransferId;
 use synk_proto::peer::{
-    CancelAck, ControlMessage, DeliveredAck, ErrorCode, Hello, PeerError, ResumeAck,
+    CancelAck, ControlMessage, DeliveredAck, ErrorCode, FEATURE_ALBUMS, Hello, PeerError, ResumeAck,
 };
 use synk_proto::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, negotiate_version};
 use tokio::sync::mpsc;
@@ -31,6 +31,7 @@ use tokio::sync::mpsc;
 use super::receive::{self, InMsg};
 use super::send::{self, OutMsg};
 use super::{Inner, TransferError, lock};
+use crate::albums::AlbumMessage;
 use crate::contacts::PeerStatus;
 use crate::events::{Route, TransferEvent};
 use crate::identity::check_peer_cert;
@@ -64,6 +65,8 @@ pub(crate) struct Session {
     pub peer: DeviceKey,
     /// The peer's process instance from its `Hello` (0 = not stated).
     peer_instance: u64,
+    /// The peer's `Hello` lists [`FEATURE_ALBUMS`].
+    albums: bool,
     /// The connection's name: the dialer's `Hello.session` (0 = the peer dialled and
     /// did not name it).
     id: u64,
@@ -373,6 +376,7 @@ fn wanted(inner: &Inner, peer: &DeviceKey) -> bool {
     inner.outgoing_with(peer).iter().any(|t| t.wants_session())
         || inner.incoming_with(peer).iter().any(|t| t.wants_session())
         || lock(&inner.tombstones).values().any(|t| t.peer == *peer)
+        || lock(&inner.album_owed).contains(peer)
 }
 
 /// [`want_session`] if anything waits for `peer` (a contact came online).
@@ -455,6 +459,38 @@ async fn reconnect(inner: Arc<Inner>, peer: DeviceKey) {
     }
 }
 
+fn album_frame(m: AlbumMessage) -> ControlMessage {
+    match m {
+        AlbumMessage::Sync(s) => ControlMessage::AlbumSync(s),
+        AlbumMessage::Leave(l) => ControlMessage::AlbumLeave(l),
+    }
+}
+
+/// An album message from the peer: handed to the album layer, which ignores it unless
+/// the sender is allowed to say it; its answers go out at once.
+fn album_in(inner: &Arc<Inner>, s: &Arc<Session>, m: AlbumMessage) {
+    if let Some(hooks) = &inner.cfg.albums {
+        let out = hooks.on_message(&s.peer, m);
+        deliver_album(inner, out);
+    }
+}
+
+/// Sends album messages to their devices: at once on a live session that speaks albums;
+/// otherwise the device is dialled (`wanted`) and told when its session comes up.
+pub(crate) fn deliver_album(inner: &Arc<Inner>, out: Vec<(DeviceKey, AlbumMessage)>) {
+    for (peer, m) in out {
+        match live(inner, &peer) {
+            Some(s) if s.albums => s.send(album_frame(m)),
+            Some(_) => {}
+            None => {
+                // `session_up` sends the album state, so the message itself is dropped.
+                lock(&inner.album_owed).insert(peer);
+                want_session(inner, peer);
+            }
+        }
+    }
+}
+
 fn live(inner: &Inner, peer: &DeviceKey) -> Option<Arc<Session>> {
     lock(&inner.sessions)
         .get(peer)
@@ -470,7 +506,11 @@ fn hello(inner: &Inner, session: u64, replaces: u64) -> Hello {
         min_protocol_version: MIN_PROTOCOL_VERSION,
         cert: inner.cfg.identity.cert().clone(),
         app_version,
-        features: Vec::new(),
+        features: if inner.cfg.albums.is_some() {
+            vec![FEATURE_ALBUMS.to_string()]
+        } else {
+            Vec::new()
+        },
         instance: inner.instance,
         session,
         replaces,
@@ -614,6 +654,7 @@ async fn establish(
     let session = Arc::new(Session {
         peer: pinned,
         peer_instance: peer_hello.instance,
+        albums: peer_hello.features.iter().any(|f| f == FEATURE_ALBUMS),
         id,
         replaces,
         route: std::sync::Mutex::new(conn.route()),
@@ -684,6 +725,14 @@ fn register(
         .collect();
     for (id, cancel) in tombstones {
         session.send(Inner::cancel_message(id, &cancel));
+    }
+    if session.albums
+        && let Some(hooks) = &inner.cfg.albums
+    {
+        lock(&inner.album_owed).remove(&session.peer);
+        for m in hooks.session_up(&session.peer) {
+            session.send(album_frame(m));
+        }
     }
     for t in inner.outgoing_with(&session.peer) {
         t.send(OutMsg::SessionUp(session.clone()));
@@ -809,6 +858,8 @@ fn dispatch(inner: &Arc<Inner>, s: &Arc<Session>, msg: ControlMessage) {
             }
         }
         ControlMessage::CancelAck(a) => inner.on_cancel_ack(a.transfer_id, &s.peer),
+        ControlMessage::AlbumSync(m) => album_in(inner, s, AlbumMessage::Sync(m)),
+        ControlMessage::AlbumLeave(m) => album_in(inner, s, AlbumMessage::Leave(m)),
         ControlMessage::Error(e) => {
             if let Some(id) = e.transfer_id
                 && !to_out(id, OutMsg::PeerError(e.code))

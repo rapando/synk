@@ -45,7 +45,7 @@ use synk_proto::Hash;
 use synk_proto::chunking::{CV_LEN, IndexSet, LEAF_LOG2_V1, LeafLayout};
 use synk_proto::codec::from_cbor;
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::{HoldId, TransferId};
+use synk_proto::ids::{AlbumId, HoldId, TransferId};
 use synk_proto::peer::{
     Accept, Cancel, CancelAck, CancelReason, ControlMessage, Decline, Defer, DeferReason,
     Delivered, Disposition, Encoding, ErrorCode, FileProgress, FrameHeader, FrameKind, LaneRequest,
@@ -164,6 +164,19 @@ fn validate(offer: &Offer) -> Result<u64, ErrorCode> {
     Ok(total)
 }
 
+/// The album tag of an offer from `peer`, or `None` when this device does not honour it
+/// (no album layer, or the sender is not a member of an album held here). The tag never
+/// changes how the files are received.
+fn honoured_tag(inner: &Inner, peer: &DeviceKey, tag: Option<AlbumId>) -> Option<AlbumId> {
+    let album = tag?;
+    inner
+        .cfg
+        .albums
+        .as_ref()
+        .is_some_and(|h| h.accepts_tag(peer, &album))
+        .then_some(album)
+}
+
 fn added_event(id: TransferId, peer: DeviceKey, offer: &Offer, names: &[String]) -> TransferEvent {
     TransferEvent::Added {
         id,
@@ -179,13 +192,15 @@ fn added_event(id: TransferId, peer: DeviceKey, offer: &Offer, names: &[String])
             })
             .collect(),
         note: offer.note.as_ref().map(|n| n.as_str().to_string()),
+        album: offer.album,
     }
 }
 
 /// Handles an `Offer` from `s`: a new send, or one this device already knows (offers
 /// are repeated after every reconnect and are idempotent).
-pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, offer: Offer) {
+pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, mut offer: Offer) {
     let id = offer.transfer_id;
+    offer.album = honoured_tag(inner, &s.peer, offer.album);
     let decline = |code| {
         s.send(ControlMessage::Decline(Decline {
             transfer_id: id,
@@ -273,10 +288,11 @@ pub(crate) fn on_offer(inner: &Arc<Inner>, s: &Arc<Session>, offer: Offer) {
 pub(crate) fn on_held(
     inner: &Arc<Inner>,
     peer: DeviceKey,
-    offer: Offer,
+    mut offer: Offer,
     attaches: Vec<HoldAttach>,
 ) -> bool {
     let id = offer.transfer_id;
+    offer.album = honoured_tag(inner, &peer, offer.album);
     if let Some(t) = inner.incoming(&id) {
         if t.peer != peer {
             return false;
@@ -4052,6 +4068,7 @@ mod tests {
             sent_at: 0,
             files,
             note: None,
+            album: None,
         };
         assert_eq!(validate(&offer(vec![entry(5, 18)])), Ok(5));
         assert_eq!(validate(&offer(vec![])), Err(ErrorCode::BadMessage));

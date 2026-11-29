@@ -752,6 +752,7 @@ mod tests {
                 modified_at: Some(7),
             },
             note: note.map(|n| Note::new(n.to_string()).expect("note")),
+            album: None,
             sent_at: 1_763_000_123,
             manifest: ByteBuf(vec![5; layout.manifest_len() as usize]),
         }

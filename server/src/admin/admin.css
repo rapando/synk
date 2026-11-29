@@ -32,6 +32,10 @@
   --accent: #0a839f;
   --accent-hover: #086f87;
   --danger: #b83227;
+  --rose: #be123c;
+  --rose-bg: #fff1f2;
+  --amber: #92400e;
+  --amber-bg: #fef3c7;
   --line: #e4e6e0;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -199,6 +203,41 @@ button.danger-fill { background: var(--danger); }
 button.danger-fill:hover { background: #8f241b; }
 .confirm { margin: 28px 0; display: flex; align-items: center; gap: 20px; }
 
+/* Recoveries */
+a.btn {
+  display: inline-block;
+  font: 500 14px var(--sans);
+  padding: 7px 18px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+}
+a.btn:hover { background: var(--accent-hover); text-decoration: none; }
+.rec { margin: 24px 0; padding: 18px 0 8px; border-top: 1px solid var(--line); }
+.rec h2 { margin: 0; font: 500 16px var(--mono); }
+.rec .when { margin: 2px 0 14px; color: var(--muted); font-size: 14px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.dev {
+  margin: 0;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dev h3 { margin: 0 0 8px; font: 400 11px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.dev dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 14px; }
+.dev dt { color: var(--muted); }
+.dev dd { margin: 0; word-break: break-word; }
+.dev dd.mono { font: 400 13px var(--mono); }
+.dev dd.none { color: var(--muted); }
+.verdict { margin: 14px 0; padding: 10px 14px; border-radius: 8px; font-size: 14px; }
+.verdict.same { color: var(--muted); padding-left: 0; }
+.verdict.different { background: var(--rose-bg); color: var(--rose); border: 1px solid var(--rose); font-weight: 600; }
+.verdict.unknown { background: var(--amber-bg); color: var(--amber); border: 1px solid var(--amber); font-weight: 600; }
+.rec .actions { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.rec .actions form { margin: 0; }
+h2.sub { margin: 40px 0 4px; font-size: 18px; font-weight: 600; }
+
 /* Transfers */
 .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 24px 0 8px; }
 .filter label { font: 400 11px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
@@ -232,5 +271,6 @@ button.danger-fill:hover { background: #8f241b; }
   .cards td.when { margin-top: 2px; font-size: 14px; }
   .cards td.actions { margin-top: 12px; text-align: left; white-space: normal; }
   .cards td.actions form + form { margin-left: 8px; }
+  .pair { grid-template-columns: 1fr; }
   button.link { padding: 0; }
 }

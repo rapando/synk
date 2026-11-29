@@ -23,6 +23,7 @@ class PendingSend {
     this.sendAs = const [],
     required this.totalBytes,
     this.note,
+    this.albumId,
     required this.queuedAt,
   });
 
@@ -36,6 +37,9 @@ class PendingSend {
   final List<String?> sendAs;
   final int totalBytes;
   final String? note;
+
+  /// The album the files also go to (null: none).
+  final String? albumId;
   final DateTime queuedAt;
 
   Map<String, Object?> toJson() => {
@@ -45,6 +49,7 @@ class PendingSend {
     'sendAs': sendAs,
     'total': totalBytes,
     'note': note,
+    'album': albumId,
     'at': queuedAt.millisecondsSinceEpoch,
   };
 
@@ -58,6 +63,7 @@ class PendingSend {
     final at = json['at'];
     final total = json['total'];
     final note = json['note'];
+    final album = json['album'];
     return PendingSend(
       peer: peer,
       paths: [for (final p in paths) '$p'],
@@ -67,6 +73,7 @@ class PendingSend {
           : const [],
       totalBytes: total is int ? total : 0,
       note: note is String ? note : null,
+      albumId: album is String ? album : null,
       queuedAt: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
     );
   }
@@ -141,7 +148,13 @@ class PendingSendsNotifier extends AsyncNotifier<List<PendingSend>> {
       final sources = ref.read(sendSourcesProvider);
       for (final s in queued) {
         try {
-          await repo.send(s.peer, s.paths, names: s.sendAs, note: s.note);
+          await repo.send(
+            s.peer,
+            s.paths,
+            names: s.sendAs,
+            note: s.note,
+            albumId: s.albumId,
+          );
         } on EngineError catch (e) {
           if (_retryLater(e.code)) {
             keep.add(s);

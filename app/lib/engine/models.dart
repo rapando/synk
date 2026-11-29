@@ -26,12 +26,100 @@ enum AccountStatus {
   disabled,
 }
 
+/// What the app tells the server about the hardware, so the administrator can
+/// compare a recovery request with the registration. Filled from the platform
+/// plugin; every field may be empty. The engine hashes [stableId]; it is never
+/// sent raw, logged, or shown. An empty [stableId] means unknown: registration
+/// then sends no device record and recovery carries a random fingerprint.
+@immutable
+class DeviceDescriptor {
+  const DeviceDescriptor({
+    this.platform = '',
+    this.stableId = '',
+    this.model = '',
+    this.os = '',
+    this.name = '',
+  });
+
+  /// Nothing known (tests, the fake engine's default).
+  static const unknown = DeviceDescriptor();
+
+  /// `android`, `ios`, `macos` or `other`.
+  final String platform;
+  final String stableId;
+  final String model;
+  final String os;
+  final String name;
+}
+
+/// An open username-recovery request: "a recovery request for @name is waiting".
+@immutable
+class PendingRecovery {
+  const PendingRecovery({required this.username, required this.expiresAt});
+
+  /// Without `@`.
+  final String username;
+
+  /// The server drops an unanswered request after this.
+  final DateTime expiresAt;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PendingRecovery &&
+      other.username == username &&
+      other.expiresAt == expiresAt;
+
+  @override
+  int get hashCode => Object.hash(username, expiresAt);
+
+  @override
+  String toString() => 'PendingRecovery($username, $expiresAt)';
+}
+
+/// Where a recovery request stands.
+enum RecoveryState {
+  /// Waiting for the administrator.
+  pending,
+
+  /// The username is this device's now and the account is active.
+  approved,
+
+  /// Refused; the request is cleared.
+  rejected,
+
+  /// Withdrawn, replaced, or expired; the request is cleared.
+  closed,
+}
+
+@immutable
+class RecoveryProgress {
+  const RecoveryProgress({required this.state, required this.username});
+
+  final RecoveryState state;
+
+  /// The username the request was for, without `@`.
+  final String username;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RecoveryProgress &&
+      other.state == state &&
+      other.username == username;
+
+  @override
+  int get hashCode => Object.hash(state, username);
+
+  @override
+  String toString() => 'RecoveryProgress($state, $username)';
+}
+
 @immutable
 class Identity {
   const Identity({
     required this.kind,
     this.username,
     this.account = AccountStatus.unknown,
+    this.pendingRecovery,
   });
 
   static const unregistered = Identity(kind: IdentityKind.unregistered);
@@ -43,6 +131,10 @@ class Identity {
 
   /// The account's status on the server.
   final AccountStatus account;
+
+  /// An open recovery request; only while [kind] is
+  /// [IdentityKind.unregistered]. Survives app restarts.
+  final PendingRecovery? pendingRecovery;
 
   bool get isRegistered => kind == IdentityKind.registered;
 
@@ -57,13 +149,15 @@ class Identity {
       other is Identity &&
       other.kind == kind &&
       other.username == username &&
-      other.account == account;
+      other.account == account &&
+      other.pendingRecovery == pendingRecovery;
 
   @override
-  int get hashCode => Object.hash(kind, username, account);
+  int get hashCode => Object.hash(kind, username, account, pendingRecovery);
 
   @override
-  String toString() => 'Identity($kind, $username, $account)';
+  String toString() =>
+      'Identity($kind, $username, $account${pendingRecovery == null ? '' : ', recovering @${pendingRecovery!.username}'})';
 }
 
 enum UsernameProblem { length, character }
@@ -517,6 +611,9 @@ class Transfer {
     this.finishedAt,
     required this.live,
     this.canSendAgain = false,
+    this.isGuest = false,
+    this.albumId,
+    this.albumOnly = false,
   });
 
   final String id;
@@ -540,6 +637,18 @@ class Transfer {
   /// "Send again" is possible.
   final bool canSendAgain;
 
+  /// Received from a guest (a sender without Synk, SPEC §4 "Guest receive"):
+  /// [peer] is null, the label is "Guest · Not verified", the route is
+  /// Direct, and pause, cancel, retry and send again do not apply.
+  final bool isGuest;
+
+  /// The album this send belongs to (null: a plain chat send).
+  final String? albumId;
+
+  /// A fan-out copy for another member of [albumId]: hidden from chats,
+  /// shown only in the album.
+  final bool albumOnly;
+
   bool get isOutgoing => direction == TransferDirection.outgoing;
 
   @override
@@ -558,7 +667,10 @@ class Transfer {
       other.updatedAt == updatedAt &&
       other.finishedAt == finishedAt &&
       other.live == live &&
-      other.canSendAgain == canSendAgain;
+      other.canSendAgain == canSendAgain &&
+      other.isGuest == isGuest &&
+      other.albumId == albumId &&
+      other.albumOnly == albumOnly;
 
   @override
   int get hashCode => Object.hash(
@@ -576,6 +688,9 @@ class Transfer {
     finishedAt,
     live,
     canSendAgain,
+    isGuest,
+    albumId,
+    albumOnly,
   );
 
   @override
@@ -682,6 +797,7 @@ class EngineState {
     this.link = LinkInfo.initial,
     this.contacts = ContactsState.empty,
     this.transfers = const [],
+    this.albums = const [],
     this.metered = false,
   });
 
@@ -693,7 +809,17 @@ class EngineState {
 
   /// Running sends and history, oldest first.
   final List<Transfer> transfers;
+
+  /// Albums this device belongs to.
+  final List<Album> albums;
   final bool metered;
+
+  Album? album(String id) {
+    for (final a in albums) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
 
   Transfer? transfer(String id) {
     for (final t in transfers) {
@@ -705,20 +831,44 @@ class EngineState {
   /// The sends with one contact, oldest first (a conversation).
   List<Transfer> withPeer(String username) => [
     for (final t in transfers)
-      if (t.peer == username) t,
+      if (t.peer == username && !t.albumOnly) t,
   ];
+
+  /// Every file in album [id], sent by anyone (mine included), once each and
+  /// always sorted by file name (see [compareFileNames]). A file sent to
+  /// several members is one row. Display derivation only.
+  List<AlbumFile> albumFiles(String id) {
+    final rows = <String, AlbumFile>{};
+    for (final t in transfers) {
+      if (t.albumId != id) continue;
+      final sender = t.isOutgoing ? null : t.peer;
+      for (final f in t.files) {
+        final key = '${sender ?? ''}\u0000${f.name}\u0000${f.size}';
+        final row = AlbumFile(sender: sender, file: f, transfer: t);
+        final old = rows[key];
+        // Of several copies, show the one least finished.
+        if (old == null || (old.file.phase.isFinished && !f.phase.isFinished)) {
+          rows[key] = row;
+        }
+      }
+    }
+    return rows.values.toList()
+      ..sort((a, b) => compareFileNames(a.file.name, b.file.name));
+  }
 
   EngineState copyWith({
     Identity? identity,
     LinkInfo? link,
     ContactsState? contacts,
     List<Transfer>? transfers,
+    List<Album>? albums,
     bool? metered,
   }) => EngineState(
     identity: identity ?? this.identity,
     link: link ?? this.link,
     contacts: contacts ?? this.contacts,
     transfers: transfers ?? this.transfers,
+    albums: albums ?? this.albums,
     metered: metered ?? this.metered,
   );
 
@@ -729,19 +879,127 @@ class EngineState {
       other.link == link &&
       other.contacts == contacts &&
       listEquals(other.transfers, transfers) &&
+      listEquals(other.albums, albums) &&
       other.metered == metered;
 
   @override
-  int get hashCode =>
-      Object.hash(identity, link, contacts, Object.hashAll(transfers), metered);
+  int get hashCode => Object.hash(
+    identity,
+    link,
+    contacts,
+    Object.hashAll(transfers),
+    Object.hashAll(albums),
+    metered,
+  );
 }
+
+/// A shared album: a named group of contacts and the files sent into it.
+@immutable
+class Album {
+  const Album({
+    required this.id,
+    required this.name,
+    required this.owner,
+    required this.members,
+    this.pinned = false,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String name;
+
+  /// The owner's username.
+  final String owner;
+
+  /// Usernames, the owner included.
+  final List<String> members;
+  final bool pinned;
+  final DateTime createdAt;
+
+  Album copyWith({String? name, List<String>? members, bool? pinned}) => Album(
+    id: id,
+    name: name ?? this.name,
+    owner: owner,
+    members: members ?? this.members,
+    pinned: pinned ?? this.pinned,
+    createdAt: createdAt,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is Album &&
+      other.id == id &&
+      other.name == name &&
+      other.owner == owner &&
+      listEquals(other.members, members) &&
+      other.pinned == pinned &&
+      other.createdAt == createdAt;
+
+  @override
+  int get hashCode =>
+      Object.hash(id, name, owner, Object.hashAll(members), pinned, createdAt);
+
+  @override
+  String toString() => 'Album($id, $name, $members)';
+}
+
+/// One row of an album's file list: a file, who sent it ([sender] null: me)
+/// and the send it belongs to.
+@immutable
+class AlbumFile {
+  const AlbumFile({
+    required this.sender,
+    required this.file,
+    required this.transfer,
+  });
+
+  final String? sender;
+  final TransferFile file;
+  final Transfer transfer;
+}
+
+/// Case-insensitive natural order: `file2` before `file10`.
+int compareFileNames(String a, String b) {
+  final ta = _nameTokens(a.toLowerCase());
+  final tb = _nameTokens(b.toLowerCase());
+  for (var i = 0; i < ta.length && i < tb.length; i++) {
+    final x = ta[i];
+    final y = tb[i];
+    final nx = int.tryParse(x);
+    final ny = int.tryParse(y);
+    final c = nx != null && ny != null ? nx.compareTo(ny) : x.compareTo(y);
+    if (c != 0) return c;
+  }
+  final c = ta.length.compareTo(tb.length);
+  return c != 0 ? c : a.compareTo(b);
+}
+
+final _digitRuns = RegExp(r'\d+|\D+');
+
+List<String> _nameTokens(String s) => [
+  for (final m in _digitRuns.allMatches(s)) m[0]!,
+];
 
 // ---------------------------------------------------------------- errors
 
 /// Mirrors the engine's stable error codes.
 enum EngineErrorCode {
+  /// Guest receive: no Wi-Fi or Ethernet address to make a link on.
+  noLocalNetwork,
+
+  /// Guest receive: the batch no longer fits in the free space.
+  storageFull,
   invalidUsername,
   usernameTaken,
+
+  /// Recovery: nobody has this username; register it instead.
+  usernameNotTaken,
+
+  /// A recovery request is already open: wait or cancel it first.
+  recoveryPending,
+
+  /// No recovery request is open.
+  noRecovery,
   notRegistered,
   alreadyRegistered,
   unauthorised,
@@ -768,6 +1026,14 @@ enum EngineErrorCode {
 
   /// A name chosen for a file to send is not allowed.
   invalidFileName,
+
+  /// A third album cannot be pinned (at most 2).
+  albumPinLimit,
+
+  /// Only the owner can do this to the album, or the person is not a member.
+  albumNotAllowed,
+  invalidAlbumName,
+  unknownAlbum,
   fileUnreadable,
   unknownTransfer,
   notAllowed,
@@ -805,4 +1071,87 @@ class EngineError implements Exception {
 
   @override
   String toString() => 'EngineError($code: $message)';
+}
+
+// ------------------------------------------------- guest receive (SPEC §4)
+
+/// One file of a guest's batch waiting for Allow: the cleaned name and the
+/// size the guest declared.
+@immutable
+class GuestFile {
+  const GuestFile({required this.name, required this.size});
+
+  final String name;
+  final int size;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GuestFile && other.name == name && other.size == size;
+
+  @override
+  int get hashCode => Object.hash(name, size);
+}
+
+/// What the owner is asked to allow. [device] is the guest's own claim, never
+/// a verified name; [from] is the sender's network address.
+@immutable
+class GuestOffer {
+  const GuestOffer({
+    required this.batch,
+    required this.device,
+    required this.from,
+    required this.files,
+    required this.totalBytes,
+  });
+
+  final String batch;
+  final String device;
+  final String from;
+  final List<GuestFile> files;
+  final int totalBytes;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GuestOffer &&
+      other.batch == batch &&
+      other.device == device &&
+      other.from == from &&
+      listEquals(other.files, files) &&
+      other.totalBytes == totalBytes;
+
+  @override
+  int get hashCode =>
+      Object.hash(batch, device, from, Object.hashAll(files), totalBytes);
+}
+
+/// A running guest link. [link] is a secret: shown to the owner only, never
+/// logged. [windowLeft] is how long new batches may still start, when the
+/// engine was asked.
+@immutable
+class GuestLink {
+  const GuestLink({required this.link, required this.windowLeft});
+
+  final String link;
+  final Duration windowLeft;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GuestLink &&
+      other.link == link &&
+      other.windowLeft == windowLeft;
+
+  @override
+  int get hashCode => Object.hash(link, windowLeft);
+
+  @override
+  String toString() => 'GuestLink(<hidden>, $windowLeft)';
+}
+
+/// The guest link now (null: none) and the batches waiting for an answer.
+@immutable
+class GuestStatus {
+  const GuestStatus({this.link, this.waiting = const []});
+
+  final GuestLink? link;
+  final List<GuestOffer> waiting;
 }

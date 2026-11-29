@@ -34,6 +34,8 @@
 //! `Endpoint::network_change` is exposed for the platform layer (task 17: Android
 //! reports connectivity changes that iroh cannot see from native code).
 
+pub mod guest_http;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;

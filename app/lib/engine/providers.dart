@@ -114,6 +114,20 @@ final transfersRepositoryProvider = Provider<TransfersRepository>(
   ),
 );
 
+final albumsRepositoryProvider = Provider<AlbumsRepository>(
+  (ref) => AlbumsRepository(
+    ref.watch(engineBackendProvider),
+    ref.watch(engineStoreProvider),
+  ),
+);
+
+final guestRepositoryProvider = Provider<GuestRepository>(
+  (ref) => GuestRepository(
+    ref.watch(engineBackendProvider),
+    ref.watch(engineStoreProvider),
+  ),
+);
+
 final engineLifecycleProvider = Provider<EngineLifecycle>(
   (ref) => EngineLifecycle(
     ref.watch(engineBackendProvider),
@@ -152,6 +166,15 @@ final transfersProvider = Provider<List<Transfer>>(
 /// This device is on a metered network (mobile data). The app tells the
 /// engine through `EngineLifecycle.setMetered` from the platform's
 /// connectivity (`platform/platform_integration.dart`).
+final albumsProvider = Provider<List<Album>>(
+  (ref) => ref.watch(_stateProvider.select((s) => s.albums)),
+);
+
+/// Every file of one album (see [EngineState.albumFiles]).
+final albumFilesProvider = Provider.family<List<AlbumFile>, String>(
+  (ref, id) => ref.watch(_stateProvider.select((s) => s.albumFiles(id))),
+);
+
 final meteredProvider = Provider<bool>(
   (ref) => ref.watch(_stateProvider.select((s) => s.metered)),
 );
@@ -175,7 +198,7 @@ final transferDetailsProvider = FutureProvider.autoDispose
 final conversationProvider = Provider.family<List<Transfer>, String>(
   (ref, username) => ref
       .watch(transfersProvider)
-      .where((t) => t.peer == username)
+      .where((t) => t.peer == username && !t.albumOnly)
       .toList(growable: false),
 );
 

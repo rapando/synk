@@ -32,6 +32,7 @@ fn added(id: TransferId, direction: Direction, sizes: &[u64]) -> TransferEvent {
             })
             .collect(),
         note: Some("hello".into()),
+        album: None,
     }
 }
 
@@ -964,6 +965,7 @@ fn send_again_keeps_the_chosen_name() {
                 },
             ],
             note: None,
+            album: None,
         },
         t0,
         0,
@@ -1186,6 +1188,7 @@ mod reports {
                     },
                 ],
                 note: None,
+                album: None,
             },
             t0,
             1_000_000,

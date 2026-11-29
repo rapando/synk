@@ -5,6 +5,7 @@ import 'gallery/gallery_screen.dart';
 import 'l10n/app_localizations.dart';
 import 'lock/app_lock.dart';
 import 'lock/lock_screen.dart';
+import 'screens/guest_receive_sheet.dart';
 import 'screens/navigation.dart';
 import 'screens/root.dart';
 import 'theme/theme.dart';
@@ -30,12 +31,15 @@ class SynkApp extends StatelessWidget {
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorKey: synkNavigatorKey,
       home: const SynkRoot(),
-      builder: switch (lock) {
-        final AppLock lock => (context, child) => AppLockGate(
+      builder: (context, child) {
+        final app = child ?? const SizedBox.shrink();
+        return GuestPromptHost(
           lock: lock,
-          child: child ?? const SizedBox.shrink(),
-        ),
-        null => null,
+          child: switch (lock) {
+            final AppLock lock => AppLockGate(lock: lock, child: app),
+            null => app,
+          },
+        );
       },
       // Debug-only gallery route. `--dart-define=SYNK_GALLERY=true` opens it
       // at launch for visual review (desktop ignores `flutter run --route`).

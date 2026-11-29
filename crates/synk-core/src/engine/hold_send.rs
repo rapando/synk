@@ -33,7 +33,7 @@ use synk_proto::api::{CreateHoldRequest, HoldState};
 use synk_proto::chunking::{IndexSet, LeafLayout};
 use synk_proto::hold::{HELD_HEADER_VERSION, HeldHeader};
 use synk_proto::identity::{DeviceCert, DeviceKey, HoldKey};
-use synk_proto::ids::{HoldId, TransferId};
+use synk_proto::ids::{AlbumId, HoldId, TransferId};
 use synk_proto::peer::{ErrorCode, FileEntry, Note};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
@@ -59,6 +59,7 @@ pub(crate) struct UploadJob {
 pub(crate) struct UploadPlan {
     pub sent_at: i64,
     pub note: Option<Note>,
+    pub album: Option<AlbumId>,
     pub file_count: u32,
     pub files: Vec<UploadJob>,
 }
@@ -194,6 +195,7 @@ impl Ctx<'_> {
             file_count: self.plan.file_count,
             file: job.entry.clone(),
             note: self.plan.note.clone(),
+            album: self.plan.album,
             sent_at: self.plan.sent_at,
             manifest: ByteBuf(manifest),
         }

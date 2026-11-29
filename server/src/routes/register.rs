@@ -10,7 +10,7 @@ use synk_proto::verify::verify_registration;
 use crate::auth;
 use crate::client_ip::ClientIp;
 use crate::db::challenges::{self, Purpose, Subject};
-use crate::db::devices;
+use crate::db::devices::{self, DeviceMeta};
 use crate::error::{ApiErr, ApiJson};
 use crate::state::AppState;
 
@@ -54,6 +54,8 @@ pub(super) async fn register(
         .limiter
         .check("register_ip", limits.register_ip, &ip.key())?;
     let now = state.now();
+    // Checked before the challenge is consumed, so a client can fix and retry.
+    let meta = req.device.as_ref().map(DeviceMeta::from_wire).transpose()?;
     // The subject uses the certificate's device key: a certificate for any other key
     // than the one in the challenge request does not match.
     let nonce = challenges::consume(
@@ -81,12 +83,19 @@ pub(super) async fn register(
     } else {
         AccountStatus::Approved
     };
-    let device_id = devices::insert(&state.db, &req.username, &req.cert, status, now)
-        .await?
-        .map_err(|taken| {
-            tracing::debug!(username = %req.username, ?taken, "registration conflict");
-            taken.into_api()
-        })?;
+    let device_id = devices::insert(
+        &state.db,
+        &req.username,
+        &req.cert,
+        status,
+        meta.as_ref(),
+        now,
+    )
+    .await?
+    .map_err(|taken| {
+        tracing::debug!(username = %req.username, ?taken, "registration conflict");
+        taken.into_api()
+    })?;
     let (session, expires_at) = auth::issue_session(&state, device_id).await?;
     tracing::info!(device_id, status = status.as_str(), "device registered");
     tracing::debug!(device_id, username = %req.username, "device registered");

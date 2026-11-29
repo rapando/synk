@@ -77,6 +77,7 @@ mod tests {
                 })
                 .collect(),
             note: None,
+            album: None,
         }
     }
 

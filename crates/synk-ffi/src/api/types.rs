@@ -72,6 +72,76 @@ pub struct IdentityStatus {
     pub username: Option<String>,
     /// The account's status on the server (`Unknown` when not registered).
     pub account: AccountStatusKind,
+    /// An open username-recovery request ("a recovery request for @name is waiting").
+    /// Only while `kind` is `Unregistered`; survives app restarts. Cleared when the
+    /// request is approved (the identity becomes `Registered`), rejected, closed, or
+    /// cancelled.
+    pub pending_recovery: Option<PendingRecoveryView>,
+}
+
+/// What the device tells the server about itself, so the administrator can tell whether
+/// a recovery request comes from the same device that registered the username. Filled
+/// by the platform layer. Text is trimmed and cut to 64 characters by the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceDescriptor {
+    /// `android`, `ios`, `macos`, or `other`.
+    pub platform: String,
+    /// An id that survives clearing the app's data (Android `ANDROID_ID`, macOS hardware
+    /// UUID, iOS a Keychain-kept random id). Never sent: only a hash of it. Empty when
+    /// unknown: registration then sends no device record and a recovery request carries
+    /// a random fingerprint (so it never falsely matches).
+    pub stable_id: String,
+    /// Hardware model, e.g. `Pixel 8`.
+    pub model: String,
+    /// OS and version, e.g. `Android 15`.
+    pub os: String,
+    /// The name the owner gave the device, e.g. `Sam's phone`.
+    pub name: String,
+}
+
+impl From<DeviceDescriptor> for synk_core::DeviceDescriptor {
+    fn from(d: DeviceDescriptor) -> Self {
+        Self {
+            platform: d.platform,
+            stable_id: d.stable_id,
+            model: d.model,
+            os: d.os,
+            name: d.name,
+        }
+    }
+}
+
+/// An open username-recovery request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRecoveryView {
+    /// The username being recovered, without `@`.
+    pub username: String,
+    /// Unix seconds after which the server drops an unanswered request.
+    pub expires_at: i64,
+}
+
+/// Where a recovery request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryState {
+    /// Waiting for the administrator.
+    Pending,
+    /// Approved: the username belongs to this device and the account is active
+    /// (`IdentityStatus` is `Registered`).
+    Approved,
+    /// The administrator refused it. The request is cleared; register another name or
+    /// ask again.
+    Rejected,
+    /// Withdrawn, replaced, expired, or unknown to the server. The request is cleared.
+    Closed,
+}
+
+/// Answer of `recovery_status` and `cancel_recovery`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryProgress {
+    /// Where the request stands.
+    pub state: RecoveryState,
+    /// The username the request was for, without `@`.
+    pub username: String,
 }
 
 /// Result of [`crate::api::synk::validate_username`].
@@ -380,6 +450,32 @@ pub struct TransferView {
     pub live: bool,
     /// Outgoing, ended without delivery, source files known: "Send again" works.
     pub can_send_again: bool,
+    /// Received from a guest (a sender without Synk, SPEC §4 "Guest receive"): `peer`
+    /// is `None`, the label is "Guest · Not verified", the route is Direct, and
+    /// pause, cancel and send again do not apply.
+    pub is_guest: bool,
+    /// The album the send is filed in (base64url), if any.
+    pub album_id: Option<String>,
+    /// Outgoing: a copy sent to another member of `album_id` because the person sent
+    /// into the album; chats do not show it.
+    pub album_only: bool,
+}
+
+/// A shared album (SPEC §7 "Albums").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumView {
+    /// Album id (base64url).
+    pub id: String,
+    /// 1 to 40 characters.
+    pub name: String,
+    /// The owner's username.
+    pub owner: String,
+    /// Usernames, the owner included. May name people who are not contacts here.
+    pub members: Vec<String>,
+    /// Pinned on this device (a local preference, at most 2).
+    pub pinned: bool,
+    /// Unix milliseconds.
+    pub created_at: i64,
 }
 
 /// Telemetry for Transfer details.
@@ -450,6 +546,18 @@ pub enum AppEventKind {
     IdentityInvalidated,
     /// Events were dropped (the app did not keep up): take a new snapshot.
     Resync,
+    /// `guest_offer`: a guest's batch waits for Allow or Decline.
+    GuestWaiting,
+    /// `guest_batch`: a waiting batch is gone without an answer (timed out, the guest
+    /// cancelled, or the link stopped).
+    GuestGone,
+    /// The guest link ended (stopped, window over with nothing active, or the network
+    /// went away).
+    GuestEnded,
+    /// `album` was added or changed.
+    AlbumUpdated,
+    /// `album_id` is gone from this device (left, or deleted by its owner).
+    AlbumRemoved,
 }
 
 /// One UI event. Fields other than `kind` and `seq` are set as `kind` says.
@@ -472,6 +580,59 @@ pub struct AppEvent {
     pub link: Option<LinkStatus>,
     /// `IdentityChanged`, `IdentityInvalidated`.
     pub identity: Option<IdentityStatus>,
+    /// `GuestWaiting`.
+    pub guest_offer: Option<GuestOfferView>,
+    /// `GuestGone`: the batch id.
+    pub guest_batch: Option<String>,
+    /// `AlbumUpdated`.
+    pub album: Option<AlbumView>,
+    /// `AlbumRemoved`.
+    pub album_id: Option<String>,
+}
+
+/// A running guest-receive link (SPEC §4 "Guest receive"). The link is a secret (its
+/// token and key give anyone who holds it the right to send): show it to the owner
+/// only, never log it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestLinkView {
+    /// `http://<local address>:<port>/g/<token>#k=<key>`.
+    pub link: String,
+    /// Seconds left in which new batches may start, when this was read.
+    pub window_left_secs: u32,
+}
+
+/// One file of a waiting batch: the cleaned name and the declared size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestFileView {
+    /// Cleaned name (no control or bidirectional characters).
+    pub name: String,
+    /// Declared bytes.
+    pub size: i64,
+}
+
+/// What the owner is asked to allow.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestOfferView {
+    /// To pass to `guest_allow` / `guest_decline`.
+    pub batch: String,
+    /// The guest's own claim of its device, cleaned. Show it as a claim.
+    pub device: String,
+    /// The sender's network address.
+    pub from: String,
+    /// Files in order.
+    pub files: Vec<GuestFileView>,
+    /// Total declared bytes.
+    pub total_bytes: i64,
+}
+
+/// The guest link now: nothing (`link` is `None`) or a running link, and the batches
+/// waiting for an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestStatusView {
+    /// The running link.
+    pub link: Option<GuestLinkView>,
+    /// Batches waiting for Allow or Decline.
+    pub waiting: Vec<GuestOfferView>,
 }
 
 /// Everything the UI shows, at once (on start and after a re-attach).
@@ -487,6 +648,8 @@ pub struct AppSnapshot {
     pub contacts: ContactList,
     /// Every send: running ones and history, oldest first.
     pub transfers: Vec<TransferView>,
+    /// Albums this device is in.
+    pub albums: Vec<AlbumView>,
     /// The platform reported a metered network.
     pub metered: bool,
 }
@@ -507,10 +670,31 @@ pub struct EngineInfo {
 /// Stable error codes. Dart maps these to user-facing text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SynkErrorCode {
+    /// A third album cannot be pinned (at most 2).
+    AlbumPinLimit,
+    /// Not allowed in this album: not its owner, not a member, or a person who is not a
+    /// contact.
+    AlbumNotAllowed,
+    /// An album name has 1 to 40 characters.
+    InvalidAlbumName,
+    /// No such album.
+    UnknownAlbum,
+    /// Guest receive: this device is not on a local network (no Wi-Fi or Ethernet with
+    /// a private address).
+    NoLocalNetwork,
+    /// Guest receive: not enough free space for the batch.
+    StorageFull,
     /// Not a valid username.
     InvalidUsername,
     /// Someone else has this username.
     UsernameTaken,
+    /// Recovery: nobody has this username; register it instead.
+    UsernameNotTaken,
+    /// A recovery request is already open on this device: wait for the administrator or
+    /// cancel it first.
+    RecoveryPending,
+    /// There is no open recovery request.
+    NoRecovery,
     /// Register first.
     NotRegistered,
     /// Already registered (reset first).

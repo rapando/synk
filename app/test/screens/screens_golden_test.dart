@@ -4,6 +4,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:synk/app.dart';
+import 'package:synk/components/components.dart';
 import 'package:synk/engine/fake_engine.dart';
 import 'package:synk/engine/models.dart';
 
@@ -63,6 +64,22 @@ void main() {
         await golden(tester, 'account_${status.name}_$label');
       });
     }
+
+    testWidgets('Set up, recover offered, $label', (tester) async {
+      final engine = unregisteredEngine()..takenUsernames.add('sam.pixel');
+      await pumpApp(tester, engine, size: size, platform: iosOnPhone(size));
+      await tester.enterText(find.byType(TextField), 'sam.pixel');
+      await tester.pump();
+      await tester.tap(find.byType(PrimaryButton));
+      await golden(tester, 'set_up_recover_$label');
+    });
+
+    testWidgets('Recovery waiting, $label', (tester) async {
+      final engine = unregisteredEngine()..takenUsernames.add('sam.pixel');
+      await engine.recoverUsername('sam.pixel');
+      await pumpApp(tester, engine, size: size, platform: iosOnPhone(size));
+      await golden(tester, 'recovery_waiting_$label');
+    });
 
     testWidgets('Chats, $label', (tester) async {
       await pumpApp(

@@ -1,0 +1,28 @@
+[package]
+name = "synk-guest-wasm"
+description = "Crypto and hashing for the guest page (WebAssembly, plain C ABI, no JS glue)."
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+
+# Not a member of the main workspace: it builds only for wasm32-unknown-unknown through
+# `scripts/build-guest-wasm.sh`, so `just check` never compiles it. Its own lockfile is a
+# copy of the workspace one, so blake3 and chacha20poly1305 are the reviewed versions.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Same exact versions as the workspace pins (PROTOCOL §13.4). No default features:
+# no rayon, no threads, portable code only (no SIMD requirement for older iOS).
+blake3 = { version = "=1.8.7", default-features = false }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

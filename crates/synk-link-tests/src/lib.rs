@@ -214,6 +214,9 @@ fn relaxed_limits() -> RateLimits {
     RateLimits {
         register_challenge_ip: lots,
         register_ip: lots,
+        recover_challenge_ip: lots,
+        recover_ip: lots,
+        recover_status_ip: lots,
         login_key: lots,
         login_ip: lots,
         certs_device: lots,
@@ -907,7 +910,7 @@ impl Device {
     /// Registers the device's name as its username.
     pub async fn register(&self) {
         self.link
-            .register(&self.name)
+            .register(&self.name, &synk_core::DeviceDescriptor::default())
             .await
             .unwrap_or_else(|e| panic!("register {}: {e}", self.name));
     }

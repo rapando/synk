@@ -7,12 +7,15 @@ import '../platform/file_picker.dart';
 /// and the note. Kept while switching chats; cleared after sending.
 @immutable
 class Draft {
-  const Draft({this.files = const [], this.note = ''});
+  const Draft({this.files = const [], this.note = '', this.albumId});
 
   static const empty = Draft();
 
   final List<PickedFile> files;
   final String note;
+
+  /// The album chosen with "Add to album" (null: none).
+  final String? albumId;
 
   int get totalBytes => files.fold(0, (sum, f) => sum + f.size);
 
@@ -21,10 +24,13 @@ class Draft {
 
   @override
   bool operator ==(Object other) =>
-      other is Draft && listEquals(other.files, files) && other.note == note;
+      other is Draft &&
+      listEquals(other.files, files) &&
+      other.note == note &&
+      other.albumId == albumId;
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(files), note);
+  int get hashCode => Object.hash(Object.hashAll(files), note, albumId);
 }
 
 class DraftNotifier extends Notifier<Draft> {
@@ -43,12 +49,18 @@ class DraftNotifier extends Notifier<Draft> {
         if (known.add(f.path)) f,
     ];
     if (added.isEmpty) return;
-    state = Draft(files: [...state.files, ...added], note: state.note);
+    state = Draft(
+      files: [...state.files, ...added],
+      note: state.note,
+      albumId: state.albumId,
+    );
   }
 
   void removeAt(int index) {
     final files = [...state.files]..removeAt(index);
-    state = Draft(files: files, note: files.isEmpty ? '' : state.note);
+    state = files.isEmpty
+        ? Draft.empty
+        : Draft(files: files, note: state.note, albumId: state.albumId);
   }
 
   /// Sends the file at [index] under [stem] plus its own extension (null
@@ -58,10 +70,15 @@ class DraftNotifier extends Notifier<Draft> {
     if (index < 0 || index >= state.files.length) return;
     final files = [...state.files];
     files[index] = files[index].renamed(stem);
-    state = Draft(files: files, note: state.note);
+    state = Draft(files: files, note: state.note, albumId: state.albumId);
   }
 
-  void setNote(String note) => state = Draft(files: state.files, note: note);
+  void setNote(String note) =>
+      state = Draft(files: state.files, note: note, albumId: state.albumId);
+
+  /// Chooses (or with null clears) the album the files also go to.
+  void setAlbum(String? albumId) =>
+      state = Draft(files: state.files, note: state.note, albumId: albumId);
 
   void clear() => state = Draft.empty;
 }

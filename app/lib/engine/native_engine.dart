@@ -89,8 +89,35 @@ class NativeEngine implements EngineBackend {
   }
 
   @override
-  Future<Identity> register(String username) =>
-      _guard(() async => _identity(await _engine.register(username: username)));
+  Future<Identity> register(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) => _guard(
+    () async => _identity(
+      await _engine.register(username: username, device: _device(device)),
+    ),
+  );
+
+  @override
+  Future<Identity> recoverUsername(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  }) => _guard(
+    () async => _identity(
+      await _engine.recoverUsername(
+        username: username,
+        device: _device(device),
+      ),
+    ),
+  );
+
+  @override
+  Future<RecoveryProgress> recoveryStatus() =>
+      _guard(() async => _recovery(await _engine.recoveryStatus()));
+
+  @override
+  Future<RecoveryProgress> cancelRecovery() =>
+      _guard(() async => _recovery(await _engine.cancelRecovery()));
 
   @override
   Future<void> login() => _guard(_engine.login);
@@ -185,8 +212,38 @@ class NativeEngine implements EngineBackend {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   }) => _guard(
-    () => _engine.send(peer: peer, paths: paths, names: names, note: note),
+    () => _engine.send(
+      peer: peer,
+      paths: paths,
+      names: names,
+      note: note,
+      albumId: albumId,
+    ),
+  );
+
+  @override
+  Future<Album> createAlbum(String name, List<String> members) => _guard(
+    () async => _album(await _engine.createAlbum(name: name, members: members)),
+  );
+
+  @override
+  Future<Album> renameAlbum(String id, String name) =>
+      _guard(() async => _album(await _engine.renameAlbum(id: id, name: name)));
+
+  @override
+  Future<Album> setAlbumMembers(String id, List<String> members) => _guard(
+    () async => _album(await _engine.setAlbumMembers(id: id, members: members)),
+  );
+
+  @override
+  Future<void> leaveAlbum(String id) =>
+      _guard(() => _engine.leaveAlbum(id: id));
+
+  @override
+  Future<Album> setAlbumPinned(String id, bool pinned) => _guard(
+    () async => _album(await _engine.setAlbumPinned(id: id, pinned: pinned)),
   );
 
   @override
@@ -253,6 +310,31 @@ class NativeEngine implements EngineBackend {
       _guard(() => _engine.setMetered(metered: metered));
 
   @override
+  Future<GuestLink> guestStart() =>
+      _guard(() async => _guestLink(await _engine.guestStart()));
+
+  @override
+  Future<GuestStatus> guestStatus() => _guard(() async {
+    final s = await _engine.guestStatus();
+    final link = s.link;
+    return GuestStatus(
+      link: link == null ? null : _guestLink(link),
+      waiting: [for (final o in s.waiting) _guestOffer(o)],
+    );
+  });
+
+  @override
+  Future<void> guestAllow(String batch) =>
+      _guard(() => _engine.guestAllow(batch: batch));
+
+  @override
+  Future<void> guestDecline(String batch) =>
+      _guard(() => _engine.guestDecline(batch: batch));
+
+  @override
+  Future<void> guestStop() => _guard(_engine.guestStop);
+
+  @override
   Future<void> setPushToken(String platform, String token) =>
       _guard(() => _engine.setPushToken(platform: platform, token: token));
 
@@ -307,6 +389,27 @@ Identity _identity(rt.IdentityStatus s) => Identity(
   kind: IdentityKind.values.byName(s.kind.name),
   username: s.username,
   account: AccountStatus.values.byName(s.account.name),
+  pendingRecovery: s.pendingRecovery == null
+      ? null
+      : PendingRecovery(
+          username: s.pendingRecovery!.username,
+          expiresAt: DateTime.fromMillisecondsSinceEpoch(
+            s.pendingRecovery!.expiresAt.toInt() * 1000,
+          ),
+        ),
+);
+
+rt.DeviceDescriptor _device(DeviceDescriptor d) => rt.DeviceDescriptor(
+  platform: d.platform,
+  stableId: d.stableId,
+  model: d.model,
+  os: d.os,
+  name: d.name,
+);
+
+RecoveryProgress _recovery(rt.RecoveryProgress p) => RecoveryProgress(
+  state: RecoveryState.values.byName(p.state.name),
+  username: p.username,
 );
 
 LinkInfo _link(rt.LinkStatus l) => LinkInfo(
@@ -411,6 +514,33 @@ Transfer _transfer(rt.TransferView t) => Transfer(
   finishedAt: _timeOrNull(t.finishedAt),
   live: t.live,
   canSendAgain: t.canSendAgain,
+  isGuest: t.isGuest,
+  albumId: t.albumId,
+  albumOnly: t.albumOnly,
+);
+
+Album _album(rt.AlbumView a) => Album(
+  id: a.id,
+  name: a.name,
+  owner: a.owner,
+  members: List.unmodifiable(a.members),
+  pinned: a.pinned,
+  createdAt: _time(a.createdAt),
+);
+
+GuestLink _guestLink(rt.GuestLinkView l) => GuestLink(
+  link: l.link,
+  windowLeft: Duration(seconds: l.windowLeftSecs),
+);
+
+GuestOffer _guestOffer(rt.GuestOfferView o) => GuestOffer(
+  batch: o.batch,
+  device: o.device,
+  from: o.from,
+  files: [
+    for (final f in o.files) GuestFile(name: f.name, size: f.size.toInt()),
+  ],
+  totalBytes: o.totalBytes.toInt(),
 );
 
 EngineSnapshot _snapshot(rt.AppSnapshot s) => EngineSnapshot(
@@ -420,6 +550,7 @@ EngineSnapshot _snapshot(rt.AppSnapshot s) => EngineSnapshot(
     link: _link(s.link),
     contacts: _contacts(s.contacts),
     transfers: [for (final t in s.transfers) _transfer(t)],
+    albums: [for (final a in s.albums) _album(a)],
     metered: s.metered,
   ),
 );
@@ -457,6 +588,14 @@ EngineEvent _event(rt.AppEvent e) {
       identity: e.identity == null ? null : _identity(e.identity!),
     ),
     rt.AppEventKind.resync => ResyncNeeded(seq),
+    rt.AppEventKind.guestWaiting => GuestWaiting(
+      seq,
+      _guestOffer(e.guestOffer!),
+    ),
+    rt.AppEventKind.guestGone => GuestGone(seq, e.guestBatch!),
+    rt.AppEventKind.guestEnded => GuestEnded(seq),
+    rt.AppEventKind.albumUpdated => AlbumUpdated(seq, _album(e.album!)),
+    rt.AppEventKind.albumRemoved => AlbumRemoved(seq, e.albumId!),
   };
 }
 
@@ -559,6 +698,11 @@ final nativeEnumChecks = <String, void Function()>{
   'error': () {
     for (final p in rt.SynkErrorCode.values) {
       EngineErrorCode.values.byName(p.name);
+    }
+  },
+  'recovery': () {
+    for (final p in rt.RecoveryState.values) {
+      RecoveryState.values.byName(p.name);
     }
   },
   'username': () {

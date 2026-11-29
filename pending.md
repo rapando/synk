@@ -28,6 +28,52 @@ Written: `devices.status` (pending/approved/rejected/disabled, migration 0007, `
 Checks run: server unit + integration tests (`just test-server`, incl. `approval.rs`, `admin.rs`, `admin_logs.rs`), synk-core link and synk_ffi unit tests, flutter analyze + widget tests.
 Test later: generate the new goldens `account_{pending,rejected,disabled}_{phone,desktop}` on the Mac; open the dashboard in a real browser behind Caddy (Secure cookie, CSP blocks nothing needed); the app against a real server with approval on (register → waiting → approve in the dashboard → app opens without restart; disable while sending → Account disabled; enable → back); upgrade of an existing install (status unknown until the first event-stream connect, engine starts meanwhile).
 
+### Username recovery (admin-approved) — code complete 2026-11-20, NOT committed
+Flow: a taken username offers "Recover @name"; the new device sends a request with its device fingerprint; the admin compares it with the one stored at registration (Recoveries tab: same device quiet, different device rose warning, no fingerprint on record amber) and approves or rejects; on approval the new keys replace the old ones on the existing account (contacts and username kept) and the app logs in normally. Wire types in `synk-proto` (`DeviceInfo`, `Recover*`), server `0009_recovery.sql`, `synk-core/src/device.rs`, bridge `recover_username` / `recovery_status` / `cancel_recovery`, `RecoveryStatusScreen`. SPEC, PROTOCOL §3.3/§8.2 and the `device-identity` skill were changed to match (owner approved).
+Checks run: server tests against real PostgreSQL (139 API incl. 15 new), link tests `recovery.rs` 3/3, clippy, fmt, codegen-check, `flutter analyze`, 211 non-golden Flutter tests.
+
+**Decisions for the owner**
+- [ ] Confirm the placeholder limits: request expiry 14 days (`SYNK_RECOVERY_TTL_DAYS`), 5 open requests per username (`SYNK_RECOVERY_MAX_OPEN_PER_USERNAME`), per-IP rates 5/min challenge, 10/h request, 30/min status
+- [ ] Review the SPEC.md, PROTOCOL.md and `device-identity` skill edits (they replace "no recovery")
+- [ ] Decide how contacts re-trust a recovered user (today: key-change block, remove and re-add the contact; no new trust flow built)
+
+**Before committing**
+- [ ] Review the whole diff (about 75 files changed by four engineers in one tree)
+- [ ] Run `just check` on a clean tree; it currently fails only on existing golden tests (see below)
+- [ ] Commit as `feat:` (single commit or split by area: proto+server, engine+bridge, native plugin, app)
+- [ ] Re-run the two Rust tests that failed once under load and passed alone: `control_flood_from_a_peer_that_never_reads_closes_the_session`, `holds_expire_after_24_hours`
+
+**Existing golden tests failing locally (not caused by this work)**
+- [ ] About 84 failures in `components_golden_test.dart` and the screens golden files; they fail with the recovery changes stashed. Find the cause (fonts or renderer on this Mac vs CI's macOS runner) and regenerate on the CI runner
+- [ ] Add the four new goldens' CI check: `recovery_waiting_{phone,desktop}.png`, `set_up_recover_{phone,desktop}.png`
+
+**Not verified: native code (no device run)**
+- [ ] Compile the Kotlin change (`just build-android`) — `SynkPlatformKeysPlugin.kt` `stableId` (ANDROID_ID)
+- [ ] Type-check and run the macOS Swift change on a sandboxed build — IOPlatformUUID via IOKit and `sysctl hw.model` inside the app sandbox
+- [ ] iOS: run `app/packages/synk_platform_keys/ios/NATIVE_TESTS.md` check 12 on a real iPhone (same id after delete and reinstall, different id on another phone); confirm the Keychain id survives the install-marker cleanup
+- [ ] Android: same fingerprint after clearing app data and after reinstall; note it differs between debug and release signing and resets on factory reset
+
+**Test later (end to end, real app and real server)**
+- [ ] Wipe a registered device, open Set up, enter the taken name, Recover, approve in the dashboard, app opens without a restart and contacts still listed
+- [ ] Same device vs different device: admin sees the quiet note vs the rose warning, and the confirm page repeats the warning
+- [ ] Old account registered before this feature: amber "No fingerprint on record" shows
+- [ ] Reject and cancel: app returns to Set up with the notice; the unused keys are replaced
+- [ ] Kill the app while waiting: the waiting screen and request survive; the request expires after the TTL
+- [ ] Contacts of the recovered user see the key-change warning and can remove and re-add
+- [ ] Open the Recoveries tab in a real browser behind Caddy (layout and CSS were only tested as HTML)
+- [ ] Rate limits and the per-username cap against the production config
+
+**Known gaps and risks**
+- [ ] Held files deleted on approval: senders get `HoldExpired`, but no client handling was checked for the receiver-side deletion
+- [ ] Held objects deleted after the approval commit are best effort; a storage failure leaves orphaned objects (logged with the hold id). Consider a cleanup sweep
+- [ ] Crash after the server accepts `/v1/recover` but before the claim token is saved loses the token; the user must ask again. Check whether an immediate retry gets 409 and show a clear message
+- [ ] `wipe_identity` while a request is pending does not cancel it on the server (it expires). Decide whether to cancel first
+- [ ] The fingerprint is client-supplied and can be faked by a modified app; it is advisory. Decide whether to document this in the admin UI or SPEC
+- [ ] Without a stable id the device registers with no fingerprint and recovery shows a random one (always "different device"); check this reads well to the admin
+- [ ] `ContactCertRotated` carrying a different device key is how contacts learn of the change; confirm the client turns it into the key-change block rather than a silent update
+- [ ] Add a `docs/PLAN.md` entry if this should be tracked as a numbered task
+- [ ] Update `filemap.md` check: engineers edited it in parallel; confirm every new file is listed once (`device.rs`, `recovery.rs` files, `recovery_status_screen.dart`, `state/device_descriptor.dart`, `state/recovery.dart`, `recovery_test.dart`, `platform_info_test.dart`)
+
 ## Not started
 
 | # | Task | Waits for | Notes |
@@ -180,3 +226,15 @@ Measured = numbers from `tests/net`; in-process = the engine's own tests on loop
 - **Held file never fetched (run 43633471571, `offline_receiver_fetches_held_files`; fixed on `fix/engine-races`, older than that branch):** the receiver saved three of four held files, then waited Paused(Offline) for its sender with the fourth still Ready on the server and no hold recorded for it. Cause: a pull's setup (`recover_files`, a checkpoint) and the handling of messages ran in one `select!`, and when the setup finished first the message handler was dropped halfway. An `InMsg::Hold` whose manifest was still being stored (`attach_hold` awaits the store) was lost that way: the file never got a source, and the manager had already marked the hold attached, so it was never handed over again. The pull on a connection had the same pattern. Now `receive::Task::set_up` handles every message it takes from the queue to the end while the setup keeps running. Not caused by the branch's changes: the code predates them, and the new test fails the same way on main (99adac0). Test `hold_attached_while_the_pull_sets_up_is_fetched` (the receiver's manifest write slowed by 500 ms) failed every run before the fix. The original test failed 2 of 30 runs under CPU load before the fix, with the CI signature; after it, 50/50 alone, 50/50 under CPU load (6 busy loops), the `hold_tests` module 10/10, and the new test 20/20 under load.
 - **Held file never fetched, again (run 43709753927, `offline_receiver_fetches_held_files`; fixed on `fix/held-attach-race`):** the same symptom (three of four held files saved, Paused(Offline) with the fourth Ready on the server), but this time the receiver's state had the fourth file's hold recorded (`hold: Some`, `hold_confirmed: false`, nothing verified) and only one `Route{Held}`: the hold was attached, then could not be used. Cause: since the fix above, `set_up` runs `recover_files` and the message handler side by side. Recovery reads every unfinished file's manifest from the store on the blocking pool and then put what it read in place unconditionally; when `attach_hold` stored the hold's manifest after recovery had read "none" and before recovery applied it, recovery put back "none". `hold_sources` skips a file without a manifest, so the pull fetched the other files and ended, and `wait_route` found no hold source; the held route never fetches manifests (on a connection `fetch_manifests` would have healed it), and the manager had marked the hold attached, so it was never offered again. The earlier fix made the handler finish but did not stop recovery from overwriting what the handler stored. A trace of the unchanged test showed the window open in 12 of 12 runs (the fourth file's attach starts before recovery reads its manifest); only the order of the two completions decides. Fix: `recover_files` keeps a manifest that changed while it read the store. Hardening of the same path: a hold whose manifest cannot be stored, or that recovery leaves without one, is given back (`Runtime::offer_again`) and offered again at the manager's next list (link (re)connect, `HeldTuning::resync`); the manager marks holds before handing them over so a give-back is not overwritten, looks for a running transfer under the pending-headers lock (an `Offer` arriving between the check and the insert left the header pending for ever), and `on_held` hands the holds to a transfer its sender offered on a connection meanwhile (they were rejected). Tests: `hold_attached_while_recovery_reads_the_store_is_fetched` (recovery paused between reading and applying until the hold is attached; failed with the CI signature before the fix, deterministic), `hold_whose_manifest_could_not_be_stored_is_offered_again` (the first `m1.cvs` write fails; stuck before). Measured after the fix: `hold_tests` ×1 (24 passed), target test ×10 (no load).
 - **Seen in local full-suite loops (open, not from these changes):** `engine::tests::control_flood_from_a_peer_that_never_reads_closes_the_session` failed 2 of 6 full synk-core runs under CPU load (`tests.rs:659`); it passes alone.
+
+## Guest receive (proposed 2026-11-25; plan in the owner's Guest Receive Plan artifact)
+
+Designed and drafted without building anything: SPEC §4 "Guest receive", PROTOCOL §13, `docs/GUEST_RECEIVE_THREATS.md`, and the page's screens in `crates/synk-core/guest-page/` (checked with `node --check` and a stubbed-DOM script only; not yet seen in a browser).
+
+Needs a local build or a real device, to be done together:
+
+- Phase 0: spikes on a real iPhone (page loads from the Mac, WebAssembly encryption and hashing in Safari, 1 GB send), then the HTTP-versus-HTTPS decision.
+- Phase 1: all Rust work (`synk-proto` types, the listener under `synk-core::net`, subnet check, link token and window, embedding the page, chunk receive and verify, resume, approval gate, events, tests).
+- Phase 2: all app work (screens, bridge and `just codegen`, strings, goldens, SPEC §7 and synk-ui updates).
+- Phase 3: WebAssembly worker, send loop with resume, the keep-open and background handling.
+- Phase 4: real-device tests, network profiles, abuse tests, second security review, `filemap.md` and docs final pass, `just check`, the `feat:` commit.

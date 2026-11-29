@@ -28,7 +28,29 @@ class DeviceInfo {
     required this.name,
     required this.biometrics,
     this.biometricKind = BiometricKind.unknown,
+    this.platform = '',
+    this.stableId = '',
+    this.model = '',
+    this.osVersion = '',
   });
+
+  /// Reads a native `deviceInfo` answer. Anything but `ok` is "nothing known".
+  factory DeviceInfo.fromAnswer(NativeAnswer a) {
+    if (a.status != 'ok') return const DeviceInfo(name: '', biometrics: false);
+    return DeviceInfo(
+      name: a.field<String>('name') ?? '',
+      biometrics: a.field<bool>('biometrics') ?? false,
+      biometricKind: switch (a.field<String>('biometricKind')) {
+        'face' => BiometricKind.face,
+        'touch' => BiometricKind.touch,
+        _ => BiometricKind.unknown,
+      },
+      platform: a.field<String>('platform') ?? '',
+      stableId: a.field<String>('stableId') ?? '',
+      model: a.field<String>('model') ?? '',
+      osVersion: a.field<String>('osVersion') ?? '',
+    );
+  }
 
   /// "Pixel 9", "Sam's MacBook Pro"; empty when unknown.
   final String name;
@@ -40,21 +62,27 @@ class DeviceInfo {
   /// Which biometric, when the plugin says (`biometricKind`: `face` or
   /// `touch`; iOS).
   final BiometricKind biometricKind;
+
+  /// `android`, `ios` or `macos`; empty when unknown.
+  final String platform;
+
+  /// Raw platform-stable device id (survives clearing app data). Only the Rust
+  /// side hashes it for the server; never log, show, or send it raw. Empty
+  /// means unknown.
+  final String stableId;
+
+  /// "Google Pixel 9", "iPhone15,2", "Mac14,2"; empty when unknown.
+  final String model;
+
+  /// "Android 15", "iOS 18.1", "macOS 15.2"; empty when unknown.
+  final String osVersion;
 }
 
-/// Device name and biometrics, read once from the native plugin. Unknown
-/// (no plugin, an error) reads as no name and no biometrics.
+/// Device name, biometrics and identity fields, read once from the native
+/// plugin. Unknown (no plugin, an error) reads as empty.
 final deviceInfoProvider = FutureProvider<DeviceInfo>((ref) async {
-  final a = await callNative(synkPlatformKeysChannel, 'deviceInfo', const {});
-  if (a.status != 'ok') return const DeviceInfo(name: '', biometrics: false);
-  return DeviceInfo(
-    name: a.field<String>('name') ?? '',
-    biometrics: a.field<bool>('biometrics') ?? false,
-    biometricKind: switch (a.field<String>('biometricKind')) {
-      'face' => BiometricKind.face,
-      'touch' => BiometricKind.touch,
-      _ => BiometricKind.unknown,
-    },
+  return DeviceInfo.fromAnswer(
+    await callNative(synkPlatformKeysChannel, 'deviceInfo', const {}),
   );
 });
 

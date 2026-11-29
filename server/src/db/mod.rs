@@ -11,6 +11,7 @@ pub mod devices;
 pub mod holds;
 pub mod invites;
 pub mod push_tokens;
+pub mod recovery;
 pub mod sessions;
 pub mod transfer_reports;
 

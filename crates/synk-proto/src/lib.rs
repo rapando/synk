@@ -20,6 +20,7 @@ pub mod api;
 pub mod bytes;
 pub mod chunking;
 pub mod codec;
+pub mod guest;
 pub mod hold;
 pub mod identity;
 pub mod ids;

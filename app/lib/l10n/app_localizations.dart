@@ -880,6 +880,84 @@ abstract class AppLocalizations {
   /// **'Check again'**
   String get checkAgain;
 
+  /// No description provided for @recoverUsername.
+  ///
+  /// In en, this message translates to:
+  /// **'Recover @{name}'**
+  String recoverUsername(String name);
+
+  /// No description provided for @recoverConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recover @{name}?'**
+  String recoverConfirmTitle(String name);
+
+  /// No description provided for @recoverConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask the administrator to give @{name} to this device? Only do this if @{name} was yours.'**
+  String recoverConfirmBody(String name);
+
+  /// No description provided for @recoverSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send request'**
+  String get recoverSend;
+
+  /// No description provided for @recoveryWaitingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for approval'**
+  String get recoveryWaitingTitle;
+
+  /// No description provided for @recoveryWaitingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'We asked the administrator to give @{name} to this device. This can take a while. You can close the app; we\'ll keep the request.'**
+  String recoveryWaitingBody(String name);
+
+  /// No description provided for @recoveryDaysLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{Request kept for 1 more day} other{Request kept for {days} more days}}'**
+  String recoveryDaysLeft(int days);
+
+  /// No description provided for @recoveryCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel request'**
+  String get recoveryCancel;
+
+  /// No description provided for @recoveryCancelTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel the request?'**
+  String get recoveryCancelTitle;
+
+  /// No description provided for @recoveryCancelBody.
+  ///
+  /// In en, this message translates to:
+  /// **'The administrator will no longer be asked to give @{name} to this device.'**
+  String recoveryCancelBody(String name);
+
+  /// No description provided for @recoveryKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep waiting'**
+  String get recoveryKeep;
+
+  /// No description provided for @recoveryRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'The administrator did not approve this request.'**
+  String get recoveryRejected;
+
+  /// No description provided for @recoveryClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'This request ended. You can send a new one.'**
+  String get recoveryClosed;
+
   /// No description provided for @notApprovedTitle.
   ///
   /// In en, this message translates to:
@@ -915,6 +993,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add a person'**
   String get addPerson;
+
+  /// No description provided for @albums.
+  ///
+  /// In en, this message translates to:
+  /// **'Albums'**
+  String get albums;
+
+  /// No description provided for @album.
+  ///
+  /// In en, this message translates to:
+  /// **'Album'**
+  String get album;
+
+  /// No description provided for @newAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'New album'**
+  String get newAlbum;
+
+  /// No description provided for @albumName.
+  ///
+  /// In en, this message translates to:
+  /// **'Album name'**
+  String get albumName;
+
+  /// No description provided for @albumPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 person} other{{n} people}}'**
+  String albumPeople(int n);
+
+  /// No description provided for @albumSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{people} · {files}'**
+  String albumSubtitle(String people, String files);
+
+  /// No description provided for @createAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get createAlbum;
+
+  /// No description provided for @addToAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to album'**
+  String get addToAlbum;
+
+  /// No description provided for @albumChip.
+  ///
+  /// In en, this message translates to:
+  /// **'Album: {name}'**
+  String albumChip(String name);
+
+  /// No description provided for @clearAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove album'**
+  String get clearAlbum;
+
+  /// No description provided for @pinAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get pinAlbum;
+
+  /// No description provided for @unpinAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get unpinAlbum;
+
+  /// No description provided for @pinnedAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Pinned'**
+  String get pinnedAlbum;
+
+  /// No description provided for @pinLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'You can pin up to 2 albums'**
+  String get pinLimit;
+
+  /// No description provided for @renameAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename'**
+  String get renameAlbum;
+
+  /// No description provided for @albumMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get albumMembers;
+
+  /// No description provided for @leaveAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave album'**
+  String get leaveAlbum;
+
+  /// No description provided for @deleteForEveryone.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete for everyone'**
+  String get deleteForEveryone;
+
+  /// No description provided for @addFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Add files'**
+  String get addFiles;
+
+  /// No description provided for @albumEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No files yet'**
+  String get albumEmptyTitle;
+
+  /// No description provided for @albumEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Files anyone sends to this album show up here, A to Z.'**
+  String get albumEmptyBody;
+
+  /// No description provided for @albumFileFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'from @{name}'**
+  String albumFileFrom(String name);
+
+  /// No description provided for @albumFileFromYou.
+  ///
+  /// In en, this message translates to:
+  /// **'from you'**
+  String get albumFileFromYou;
+
+  /// No description provided for @albumPickPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose people'**
+  String get albumPickPeople;
+
+  /// No description provided for @albumNoContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a person first to share an album with them.'**
+  String get albumNoContacts;
+
+  /// No description provided for @albumNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a name for the album.'**
+  String get albumNameTaken;
+
+  /// No description provided for @albumNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the owner can change this album.'**
+  String get albumNotAllowed;
+
+  /// No description provided for @albumUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'This album is no longer available.'**
+  String get albumUnknown;
+
+  /// No description provided for @albumSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get albumSave;
 
   /// No description provided for @myDevices.
   ///
@@ -1605,6 +1857,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Send to'**
   String get sendTo;
+
+  /// No description provided for @receiveFromAnyone.
+  ///
+  /// In en, this message translates to:
+  /// **'Receive from anyone'**
+  String get receiveFromAnyone;
+
+  /// No description provided for @receiveFromAnyoneHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Let someone without Synk send you files on this Wi-Fi.'**
+  String get receiveFromAnyoneHint;
+
+  /// No description provided for @guestNoNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to Wi-Fi to receive from anyone'**
+  String get guestNoNetwork;
+
+  /// No description provided for @guestTrust.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this only on a network you trust.'**
+  String get guestTrust;
+
+  /// No description provided for @guestCopyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get guestCopyLink;
+
+  /// No description provided for @guestStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get guestStop;
+
+  /// No description provided for @guestQrLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Code for the receive link'**
+  String get guestQrLabel;
+
+  /// No description provided for @guestExpiredTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'This link has expired'**
+  String get guestExpiredTitle;
+
+  /// No description provided for @guestExpiredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Make a new link to receive again.'**
+  String get guestExpiredBody;
+
+  /// No description provided for @guestNewLink.
+  ///
+  /// In en, this message translates to:
+  /// **'New link'**
+  String get guestNewLink;
+
+  /// No description provided for @guestRow.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest'**
+  String get guestRow;
+
+  /// No description provided for @guestNotVerified.
+  ///
+  /// In en, this message translates to:
+  /// **'Not verified'**
+  String get guestNotVerified;
+
+  /// No description provided for @guestPeerLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'From a guest'**
+  String get guestPeerLabel;
+
+  /// No description provided for @guestAskTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow these files?'**
+  String get guestAskTitle;
+
+  /// No description provided for @guestAskDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Says it is'**
+  String get guestAskDevice;
+
+  /// No description provided for @guestAskAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Address'**
+  String get guestAskAddress;
+
+  /// No description provided for @guestAskFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get guestAskFiles;
+
+  /// No description provided for @guestAskMore.
+  ///
+  /// In en, this message translates to:
+  /// **'and {n, plural, =1{1 more} other{{n} more}}'**
+  String guestAskMore(int n);
+
+  /// No description provided for @guestUnknownDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown device'**
+  String get guestUnknownDevice;
+
+  /// No description provided for @guestAllow.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow'**
+  String get guestAllow;
+
+  /// No description provided for @guestDecline.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline'**
+  String get guestDecline;
+
+  /// No description provided for @guestDeclined.
+  ///
+  /// In en, this message translates to:
+  /// **'Declined {n, plural, =1{1 file} other{{n} files}} from {device}.'**
+  String guestDeclined(int n, String device);
+
+  /// No description provided for @guestNoSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'There is not enough space for these files.'**
+  String get guestNoSpace;
 }
 
 class _AppLocalizationsDelegate

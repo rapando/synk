@@ -146,7 +146,28 @@ class SynkPlatformKeysPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, A
         val biometrics = BiometricManager.from(context)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
-        return mapOf("status" to "ok", "name" to name, "biometrics" to biometrics)
+        return mapOf(
+            "status" to "ok", "name" to name, "biometrics" to biometrics,
+            "platform" to "android",
+            "stableId" to androidId(),
+            "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+            "osVersion" to "Android ${Build.VERSION.RELEASE}",
+        )
+    }
+
+    /**
+     * `Settings.Secure.ANDROID_ID`: survives clearing app data and reinstalling; changes on
+     * factory reset or a change of the app's signing key. Empty (unknown) when missing or the
+     * well-known broken emulator value. Never logged.
+     */
+    @android.annotation.SuppressLint("HardwareIds")
+    private fun androidId(): String {
+        val id = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        } catch (e: Exception) {
+            null
+        }
+        return if (id.isNullOrBlank() || id == "9774d56d682e549c") "" else id
     }
 
     /** Opens this app's page in system Settings (the camera permission, after a denial). */

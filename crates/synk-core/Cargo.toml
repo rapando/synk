@@ -42,6 +42,23 @@ tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 futures-util.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# Guest receive (src/guest/, src/net/guest_http.rs): HTTP/1 server, base64url for the
+# link and the keyed check.
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
+data-encoding.workspace = true
+
+[features]
+# Lets guest receive bind and accept loopback addresses, for tests only. Never enabled
+# in a shipped build.
+guest-test-loopback = []
+
+# Loopback guest listener for the node end-to-end tests of the guest page
+# (`guest-page/test/`, run with `just test-guest-page`).
+[[example]]
+name = "guest_harness"
+required-features = ["guest-test-loopback"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # Not imported: holds libc at the version iroh's netdev builds with on iOS

@@ -15,6 +15,7 @@ import '../theme/tokens.dart';
 import '../theme/typography.dart';
 import 'account_status_screen.dart';
 import 'app_shell.dart';
+import 'recovery_status_screen.dart';
 import 'navigation.dart';
 import 'set_up_screen.dart';
 import 'share_target_sheet.dart';
@@ -93,7 +94,12 @@ class _EngineReady extends ConsumerWidget {
       });
     }
 
-    if (!identity.isRegistered) return const SetUpScreen();
+    if (!identity.isRegistered) {
+      final request = identity.pendingRecovery;
+      return request == null
+          ? const SetUpScreen()
+          : RecoveryStatusScreen(request: request);
+    }
     if (!identity.canUseApp) {
       return AccountStatusScreen(
         status: identity.account,

@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::bytes::Hash;
 use crate::chunking::IndexSet;
 use crate::identity::DeviceCert;
-use crate::ids::TransferId;
+use crate::ids::{AlbumId, TransferId};
+use crate::username::Username;
 
 /// QUIC ALPN for the peer protocol. The number is the *major* version: a breaking
 /// change gets a new ALPN and endpoints accept both during the transition.
@@ -106,7 +107,19 @@ pub enum ControlMessage {
     CancelAck(CancelAck),
     /// Either side: a request failed.
     Error(PeerError),
+    /// Album owner → member: the album's full state (`docs/PROTOCOL.md` §4.6). Only sent
+    /// to peers whose `Hello` lists [`FEATURE_ALBUMS`].
+    AlbumSync(AlbumSync),
+    /// Member → album owner: the member left the album (§4.6).
+    AlbumLeave(AlbumLeave),
 }
+
+/// `Hello.features` entry: the device understands [`AlbumSync`] and [`AlbumLeave`].
+pub const FEATURE_ALBUMS: &str = "albums";
+/// Maximum characters in an album name.
+pub const ALBUM_NAME_MAX_CHARS: usize = 40;
+/// Maximum members of one album (owner included).
+pub const ALBUM_MEMBERS_MAX: usize = 100;
 
 /// Session opening. Each side sends one; see `docs/PROTOCOL.md` §4.2.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,9 +185,40 @@ pub struct Offer {
     /// Optional note.
     #[serde(default)]
     pub note: Option<Note>,
+    /// Files this send into a shared album. Honoured by the receiver only when the
+    /// sender is a member of an album the receiver holds; otherwise ignored.
+    #[serde(default)]
+    pub album: Option<AlbumId>,
 }
 
-/// Accept an offer.
+/// The full state of one album, sent by its owner to every member (and, with
+/// `deleted`, to members removed from it or when it is deleted). Higher `version` wins.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumSync {
+    /// The album.
+    pub album: AlbumId,
+    /// Starts at 1 and rises with every change the owner makes.
+    pub version: u64,
+    /// 1..=40 characters, trimmed.
+    pub name: String,
+    /// The owner's username (the sender).
+    pub owner: Username,
+    /// Everyone in the album, owner included.
+    pub members: Vec<Username>,
+    /// Unix seconds when the owner created it.
+    pub created_at: i64,
+    /// Tombstone: the album is gone for the receiver (deleted, or the receiver was
+    /// removed). `name`, `members` are then informational.
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+/// A member leaves an album.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumLeave {
+    /// The album.
+    pub album: AlbumId,
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Accept {
     /// The send.

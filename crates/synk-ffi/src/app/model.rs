@@ -26,7 +26,7 @@ use synk_core::link::{ContactStatus, ContactsView, LinkState};
 use synk_core::{PauseReason, RelayState, Route, TransferEvent, TransferState};
 use synk_proto::api::{AccountStatus, TransferReportRequest};
 use synk_proto::identity::DeviceKey;
-use synk_proto::ids::TransferId;
+use synk_proto::ids::{AlbumId, TransferId};
 use synk_proto::peer::{DeferReason, ErrorCode};
 use synk_proto::username::Username;
 
@@ -34,10 +34,10 @@ use super::errors::{
     INTERRUPTED, UNKNOWN, code_name, code_text, history_code_text, is_key_warning,
 };
 use crate::api::types::{
-    AccountStatusKind, AppEvent, AppEventKind, AppSnapshot, ContactList, ContactStatusKind,
-    ContactView, FileView, IdentityKind, IdentityStatus, LinkStateKind, LinkStatus, PauseKind,
-    Phase, RelayStateKind, RouteKind, SynkError, TransferDetails, TransferDirection,
-    TransferStatus, TransferView, WaitingView,
+    AccountStatusKind, AlbumView, AppEvent, AppEventKind, AppSnapshot, ContactList,
+    ContactStatusKind, ContactView, FileView, IdentityKind, IdentityStatus, LinkStateKind,
+    LinkStatus, PauseKind, Phase, RelayStateKind, RouteKind, SynkError, TransferDetails,
+    TransferDirection, TransferStatus, TransferView, WaitingView,
 };
 
 /// Shortest spacing of two events about one transfer.
@@ -261,6 +261,9 @@ pub(crate) enum Notice {
     ContactOffline(String),
     KeyChanged(String),
     IdentityInvalidated,
+    GuestWaiting(crate::api::types::GuestOfferView),
+    GuestGone(String),
+    GuestEnded,
 }
 
 impl Notice {
@@ -282,6 +285,8 @@ struct Outbox {
     /// When each transfer's last event left.
     last_sent: HashMap<TransferId, Instant>,
     contacts: bool,
+    albums_changed: Vec<AlbumId>,
+    albums_removed: Vec<AlbumId>,
     link: bool,
     identity: bool,
     notices: VecDeque<Notice>,
@@ -334,6 +339,10 @@ pub(crate) struct Model {
     transfers: HashMap<TransferId, Entry>,
     /// Source paths of sends whose `Added` has not arrived yet.
     sources: HashMap<TransferId, Vec<PathBuf>>,
+    /// Sends marked as album-only copies whose `Added` has not arrived yet.
+    album_only: HashSet<TransferId>,
+    /// Albums this device is in, by id.
+    albums: HashMap<AlbumId, AlbumView>,
     contacts: ContactList,
     usernames: HashMap<DeviceKey, String>,
     link: LinkStatus,
@@ -366,6 +375,8 @@ impl Model {
             seq: 0,
             transfers: HashMap::new(),
             sources: HashMap::new(),
+            album_only: HashSet::new(),
+            albums: HashMap::new(),
             contacts: ContactList::default(),
             usernames: HashMap::new(),
             link: LinkStatus {
@@ -419,6 +430,7 @@ impl Model {
             peer,
             files,
             note,
+            album,
             ..
         } = &ev
         {
@@ -439,6 +451,8 @@ impl Model {
                     created_at: at,
                     finished_at: None,
                     done_bytes: 0,
+                    album: None,
+                    album_only: false,
                 },
                 live: true,
                 state: None,
@@ -459,6 +473,12 @@ impl Model {
                 entry.rec.peer_username = username;
             }
             entry.rec.note.clone_from(note);
+            if album.is_some() {
+                entry.rec.album = *album;
+            }
+            if self.album_only.remove(&id) {
+                entry.rec.album_only = true;
+            }
             // Keep what the record knows about files the engine still has.
             let old = std::mem::take(&mut entry.rec.files);
             entry.rec.files = files
@@ -670,6 +690,56 @@ impl Model {
         }
     }
 
+    /// Marks a send as a copy sent to another album member (hidden from chats).
+    pub(crate) fn mark_album_only(&mut self, id: TransferId) -> Persist {
+        match self.transfers.get_mut(&id) {
+            Some(e) => {
+                e.rec.album_only = true;
+                self.out.mark(id);
+                vec![e.rec.clone()]
+            }
+            None => {
+                self.album_only.insert(id);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Replaces the album list with `list` (the album layer's state) and queues an event
+    /// for each album that changed or went away.
+    pub(crate) fn set_albums(&mut self, list: Vec<synk_core::albums::Album>) {
+        let mut next: HashMap<AlbumId, AlbumView> = HashMap::new();
+        for a in list {
+            next.insert(
+                a.id,
+                AlbumView {
+                    id: a.id.to_base64(),
+                    name: a.name,
+                    owner: a.owner.to_string(),
+                    members: a.members.iter().map(ToString::to_string).collect(),
+                    pinned: a.pinned,
+                    created_at: a.created_at.saturating_mul(1000),
+                },
+            );
+        }
+        for (id, view) in &next {
+            if self.albums.get(id) != Some(view) && !self.out.albums_changed.contains(id) {
+                self.out.albums_changed.push(*id);
+            }
+        }
+        for id in self.albums.keys() {
+            if !next.contains_key(id) && !self.out.albums_removed.contains(id) {
+                self.out.albums_removed.push(*id);
+            }
+        }
+        self.albums = next;
+    }
+
+    /// One album's view.
+    pub(crate) fn album_view(&self, id: &AlbumId) -> Option<AlbumView> {
+        self.albums.get(id).cloned()
+    }
+
     pub(crate) fn set_contacts(&mut self, view: &ContactsView) -> Persist {
         let contacts = ContactList {
             contacts: view
@@ -821,6 +891,11 @@ impl Model {
 
     pub(crate) fn peer_of(&self, id: &TransferId) -> Option<DeviceKey> {
         self.transfers.get(id).map(|e| e.rec.peer)
+    }
+
+    /// The album a send was filed in (for "Send again").
+    pub(crate) fn album_of(&self, id: &TransferId) -> Option<AlbumId> {
+        self.transfers.get(id).and_then(|e| e.rec.album)
     }
 
     /// What "Send again" needs: the peer's username, the source paths, the names the
@@ -1074,6 +1149,9 @@ impl Model {
             finished_at: e.rec.finished_at,
             live: e.live,
             can_send_again,
+            is_guest: synk_core::guest::is_guest_peer(&e.rec.peer),
+            album_id: e.rec.album.map(|a| a.to_base64()),
+            album_only: e.rec.album_only,
             status,
         }
     }
@@ -1147,8 +1225,15 @@ impl Model {
             link: self.link.clone(),
             contacts: self.contacts.clone(),
             transfers: self.views(),
+            albums: self.album_views(),
             metered: self.metered,
         }
+    }
+
+    fn album_views(&self) -> Vec<AlbumView> {
+        let mut v: Vec<AlbumView> = self.albums.values().cloned().collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
     }
 
     fn event(&mut self, kind: AppEventKind) -> AppEvent {
@@ -1162,6 +1247,10 @@ impl Model {
             username: None,
             link: None,
             identity: None,
+            guest_offer: None,
+            guest_batch: None,
+            album: None,
+            album_id: None,
         }
     }
 
@@ -1189,6 +1278,18 @@ impl Model {
         if std::mem::take(&mut self.out.contacts) {
             let mut ev = self.event(AppEventKind::ContactsChanged);
             ev.contacts = Some(self.contacts.clone());
+            events.push(ev);
+        }
+        for id in std::mem::take(&mut self.out.albums_changed) {
+            if let Some(view) = self.albums.get(&id).cloned() {
+                let mut ev = self.event(AppEventKind::AlbumUpdated);
+                ev.album = Some(view);
+                events.push(ev);
+            }
+        }
+        for id in std::mem::take(&mut self.out.albums_removed) {
+            let mut ev = self.event(AppEventKind::AlbumRemoved);
+            ev.album_id = Some(id.to_base64());
             events.push(ev);
         }
         for id in std::mem::take(&mut self.out.removed) {
@@ -1230,6 +1331,19 @@ impl Model {
                 Notice::ContactOffline(u) => (AppEventKind::ContactOffline, Some(u)),
                 Notice::KeyChanged(u) => (AppEventKind::KeyChanged, Some(u)),
                 Notice::IdentityInvalidated => (AppEventKind::IdentityInvalidated, None),
+                Notice::GuestWaiting(o) => {
+                    let mut ev = self.event(AppEventKind::GuestWaiting);
+                    ev.guest_offer = Some(o);
+                    events.push(ev);
+                    continue;
+                }
+                Notice::GuestGone(b) => {
+                    let mut ev = self.event(AppEventKind::GuestGone);
+                    ev.guest_batch = Some(b);
+                    events.push(ev);
+                    continue;
+                }
+                Notice::GuestEnded => (AppEventKind::GuestEnded, None),
             };
             let mut ev = self.event(kind);
             ev.username = user;
@@ -1253,16 +1367,19 @@ pub(crate) fn identity_status(
             kind: IdentityKind::KeyInvalidated,
             username: None,
             account: AccountStatusKind::Unknown,
+            pending_recovery: None,
         },
         (false, Some(u)) => IdentityStatus {
             kind: IdentityKind::Registered,
             username: Some(u),
             account: account_kind(account),
+            pending_recovery: None,
         },
         (false, None) => IdentityStatus {
             kind: IdentityKind::Unregistered,
             username: None,
             account: AccountStatusKind::Unknown,
+            pending_recovery: None,
         },
     }
 }

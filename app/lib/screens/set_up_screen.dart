@@ -5,9 +5,12 @@ import '../components/components.dart';
 import '../engine/error_text.dart';
 import '../engine/models.dart';
 import '../engine/providers.dart';
+import '../engine/repositories.dart';
 import '../l10n/app_localizations.dart';
 import '../lock/lock_screen.dart';
+import '../state/device_descriptor.dart';
 import '../state/platform_info.dart';
+import '../state/recovery.dart';
 import '../theme/glyphs.dart';
 import '../theme/tokens.dart';
 import '../theme/tone.dart';
@@ -48,22 +51,64 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
   UsernameCheck get _check =>
       ref.read(identityRepositoryProvider).validate(_controller.text);
 
-  void _changed(String _) => setState(() {
-    _taken = null;
-    _error = null;
-  });
+  void _changed(String _) {
+    ref.read(recoveryNoticeProvider.notifier).clear();
+    setState(() {
+      _taken = null;
+      _error = null;
+    });
+  }
 
-  Future<void> _submit() async {
+  Future<void> _submit() =>
+      _run((repo, name, device) => repo.register(name, device: device));
+
+  /// Asks the administrator to give the taken name to this device, after a
+  /// confirmation.
+  Future<void> _recover() async {
+    final name = _taken;
+    if (name == null || _busy) return;
+    final l10n = AppLocalizations.of(context);
+    final yes = await showSynkDialog<bool>(
+      context,
+      title: l10n.recoverConfirmTitle(name),
+      body: l10n.recoverConfirmBody(name),
+      actions: [
+        SynkDialogAction(label: l10n.cancel, value: false),
+        SynkDialogAction(
+          label: l10n.recoverSend,
+          value: true,
+          emphasised: true,
+        ),
+      ],
+    );
+    if (yes != true || !mounted) return;
+    await _run(
+      (repo, name, device) => repo.recoverUsername(name, device: device),
+      recovering: true,
+    );
+  }
+
+  Future<void> _run(
+    Future<Identity> Function(
+      IdentityRepository repo,
+      String name,
+      DeviceDescriptor device,
+    )
+    call, {
+    bool recovering = false,
+  }) async {
     final check = _check;
-    final name = check.normalized;
-    if (!check.valid || name == null || _busy) return;
+    final name = recovering ? _taken : check.normalized;
+    if (name == null || (!recovering && !check.valid) || _busy) return;
+    ref.read(recoveryNoticeProvider.notifier).clear();
     setState(() {
       _busy = true;
       _taken = null;
       _error = null;
     });
     try {
-      await ref.read(identityRepositoryProvider).register(name);
+      final device = await buildDeviceDescriptor(ref);
+      await call(ref.read(identityRepositoryProvider), name, device);
       // The root switches to the app once the identity changes.
       if (mounted) {
         setState(() {
@@ -79,6 +124,9 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
         switch (e.code) {
           case EngineErrorCode.usernameTaken:
             _taken = name;
+          // Nobody has the name any more: Continue registers it.
+          case EngineErrorCode.usernameNotTaken:
+            break;
           case EngineErrorCode.unlockCancelled:
             break;
           // Only "no screen lock or login password" (SPEC §11).
@@ -127,6 +175,7 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
               : l10n.continuePlain)
         : l10n.continueFingerprint;
 
+    final recoveryNotice = ref.watch(recoveryNoticeProvider);
     final keyFailure = _keyFailure;
     final Widget? notice = keyFailure != null
         ? _KeyFailedNotice(detail: keyFailure)
@@ -209,6 +258,17 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
           onSubmitted: (_) => _submit(),
           textInputAction: TextInputAction.done,
         ),
+        if (recoveryNotice != null) ...[
+          const SizedBox(height: SynkSpace.s12),
+          NoticeBanner(
+            text: recoveryNotice == RecoveryState.rejected
+                ? l10n.recoveryRejected
+                : l10n.recoveryClosed,
+            tone: recoveryNotice == RecoveryState.rejected
+                ? SynkTone.failed
+                : SynkTone.waiting,
+          ),
+        ],
         if (problem != null) ...[
           const SizedBox(height: SynkSpace.s8),
           Semantics(
@@ -219,6 +279,20 @@ class _SetUpScreenState extends ConsumerState<SetUpScreen> {
             ),
           ),
         ],
+        if (_taken case final taken?)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: _busy ? null : _recover,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, SynkSizes.tapTarget),
+                padding: EdgeInsets.zero,
+                foregroundColor: SynkColors.textHigh,
+                textStyle: SynkText.button,
+              ),
+              child: Text(l10n.recoverUsername(taken)),
+            ),
+          ),
       ],
     );
 

@@ -30,7 +30,29 @@ abstract interface class EngineBackend {
 
   // Identity.
   UsernameCheck validateUsername(String input);
-  Future<Identity> register(String username);
+  Future<Identity> register(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  });
+
+  /// Username recovery (the device's data was wiped): asks the administrator
+  /// to give the taken [username] to this device's new key; one unlock prompt.
+  /// The returned identity carries [Identity.pendingRecovery], which survives
+  /// restarts. Throws `usernameNotTaken` (register instead), `recoveryPending`,
+  /// `alreadyRegistered`, `rateLimited`.
+  Future<Identity> recoverUsername(
+    String username, {
+    DeviceDescriptor device = DeviceDescriptor.unknown,
+  });
+
+  /// Polls the open request. [RecoveryState.approved]: the account is active
+  /// (identity registered). `rejected` / `closed`: the request is cleared.
+  /// Throws `noRecovery` when none is open.
+  Future<RecoveryProgress> recoveryStatus();
+
+  /// Withdraws the open request (`closed`, or `approved` if it was approved in
+  /// the meantime).
+  Future<RecoveryProgress> cancelRecovery();
   Future<void> login();
   Future<Identity> wipeIdentity();
 
@@ -58,7 +80,18 @@ abstract interface class EngineBackend {
     List<String> paths, {
     List<String?> names = const [],
     String? note,
+    String? albumId,
   });
+
+  // Albums. Throws `invalidAlbumName`, `unknownAlbum`, `albumNotAllowed`,
+  // `albumPinLimit` (a third pinned album).
+  Future<Album> createAlbum(String name, List<String> members);
+  Future<Album> renameAlbum(String id, String name);
+  Future<Album> setAlbumMembers(String id, List<String> members);
+
+  /// A member leaves; the owner deletes the album for everyone.
+  Future<void> leaveAlbum(String id);
+  Future<Album> setAlbumPinned(String id, bool pinned);
   Future<void> accept(String id);
   Future<void> decline(String id);
   Future<void> pause(String id);
@@ -78,6 +111,25 @@ abstract interface class EngineBackend {
   // Platform hints.
   Future<void> networkChanged();
   Future<void> setMetered(bool metered);
+
+  // Guest receive (SPEC §4 "Guest receive"): a sender without Synk, on the
+  // same local network, sends through a link opened in a browser.
+
+  /// Starts the link (or returns the running one). Throws `noLocalNetwork`
+  /// when there is no Wi-Fi or Ethernet address to use.
+  Future<GuestLink> guestStart();
+
+  /// The running link (if any) and the batches waiting for an answer.
+  Future<GuestStatus> guestStatus();
+
+  /// Allows a waiting batch. Throws `storageFull` when it no longer fits.
+  Future<void> guestAllow(String batch);
+
+  /// Declines a waiting batch; nothing was written.
+  Future<void> guestDecline(String batch);
+
+  /// Ends the link at once.
+  Future<void> guestStop();
 
   /// Held-file wake-up (task 18): the platform push token ([platform] is
   /// `android_fcm`), registered with the server now or right after
@@ -122,6 +174,18 @@ final class ContactsChanged extends EngineEvent {
   final ContactsState contacts;
 }
 
+/// An album was added or changed (id already known: replaced).
+final class AlbumUpdated extends EngineEvent {
+  const AlbumUpdated(super.seq, this.album);
+  final Album album;
+}
+
+/// An album was left, or deleted by its owner.
+final class AlbumRemoved extends EngineEvent {
+  const AlbumRemoved(super.seq, this.id);
+  final String id;
+}
+
 final class LinkChanged extends EngineEvent {
   const LinkChanged(super.seq, this.link);
   final LinkInfo link;
@@ -138,6 +202,24 @@ final class NoticeEvent extends EngineEvent {
 
   /// With [IdentityInvalidatedNotice]: the identity after the reset.
   final Identity? identity;
+}
+
+/// A guest's batch waits for Allow or Decline.
+final class GuestWaiting extends EngineEvent {
+  const GuestWaiting(super.seq, this.offer);
+  final GuestOffer offer;
+}
+
+/// A waiting batch is gone without an answer (timed out, the guest
+/// cancelled, or the link stopped).
+final class GuestGone extends EngineEvent {
+  const GuestGone(super.seq, this.batch);
+  final String batch;
+}
+
+/// The guest link ended (stopped, window over, or the network went away).
+final class GuestEnded extends EngineEvent {
+  const GuestEnded(super.seq);
 }
 
 /// Events were dropped (the app did not keep up): take a new snapshot.

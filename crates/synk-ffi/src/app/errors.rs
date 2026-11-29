@@ -83,6 +83,9 @@ pub(crate) fn link(e: &LinkError, ctx: Ctx) -> SynkError {
         LinkError::Api(a) => api(a, ctx),
         LinkError::InvalidUsername(_) => SynkError::new(C::InvalidUsername, text),
         LinkError::UsernameTaken(_) => SynkError::new(C::UsernameTaken, text),
+        LinkError::UsernameNotTaken(_) => SynkError::new(C::UsernameNotTaken, text),
+        LinkError::RecoveryPending(_) => SynkError::new(C::RecoveryPending, text),
+        LinkError::NoRecovery => SynkError::new(C::NoRecovery, text),
         LinkError::NotRegistered => SynkError::new(C::NotRegistered, text),
         LinkError::AlreadyRegistered(_) => SynkError::new(C::AlreadyRegistered, text),
         LinkError::Unauthorised => SynkError::new(C::Unauthorised, text),
@@ -113,6 +116,19 @@ pub(crate) fn engine(e: &EngineError) -> SynkError {
         EngineError::ShutDown => C::ShutDown,
     };
     SynkError::new(c, text)
+}
+
+/// Album rule refusals → bridge codes.
+pub(crate) fn album(e: synk_core::albums::AlbumError) -> SynkError {
+    use synk_core::albums::AlbumError as A;
+    let c = match e {
+        A::InvalidName => C::InvalidAlbumName,
+        A::Unknown => C::UnknownAlbum,
+        A::NotAllowed => C::AlbumNotAllowed,
+        A::PinLimit => C::AlbumPinLimit,
+        A::Storage => C::Storage,
+    };
+    SynkError::new(c, e.to_string())
 }
 
 /// The stable snake_case name of a protocol error code (the wire name).

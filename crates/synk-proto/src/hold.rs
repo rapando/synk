@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bytes::{ByteBuf, Hash};
 use crate::identity::{DeviceKey, Ed25519Signature, TransportKey};
-use crate::ids::{HoldId, TransferId};
+use crate::ids::{AlbumId, HoldId, TransferId};
 use crate::peer::{FileEntry, Note};
 
 /// Current held-header layout version.
@@ -98,6 +98,9 @@ pub struct HeldHeader {
     /// The send's note (repeated in every file's header).
     #[serde(default)]
     pub note: Option<Note>,
+    /// The album the send is filed in (repeated in every file's header).
+    #[serde(default)]
+    pub album: Option<AlbumId>,
     /// Unix seconds when the user pressed send.
     pub sent_at: i64,
     /// The file's manifest (concatenated leaf CVs; empty for files of ≤ 1 leaf).

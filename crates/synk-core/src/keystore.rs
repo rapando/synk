@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use synk_proto::ByteBuf;
 use synk_proto::codec::{from_cbor, to_cbor};
 use synk_proto::identity::{DeviceCert, DeviceKey, Ed25519Signature, TransportKey};
-use synk_proto::ids::{Nonce, SessionToken};
+use synk_proto::ids::{Nonce, RecoveryId, RecoveryToken, SessionToken};
 use synk_proto::username::Username;
 
 use crate::identity::{
@@ -353,6 +353,44 @@ struct IdentityDoc {
     cert: Option<DeviceCert>,
     #[serde(default)]
     pending: Option<PendingDoc>,
+    /// An open username-recovery request for the current keys (set before the answer
+    /// of `POST /v1/recover` is used for anything else, cleared in one write with
+    /// whatever ends it).
+    #[serde(default)]
+    recovery: Option<RecoveryDoc>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct RecoveryDoc {
+    recovery_id: RecoveryId,
+    token: RecoveryToken,
+    username: Username,
+    expires_at: i64,
+}
+
+/// An open username-recovery request of this device (`docs/PROTOCOL.md` §8). The token
+/// prints redacted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRecovery {
+    /// For status calls and the dashboard.
+    pub recovery_id: RecoveryId,
+    /// The claim secret.
+    pub token: RecoveryToken,
+    /// The username being recovered.
+    pub username: Username,
+    /// Unix seconds after which the server drops an unanswered request.
+    pub expires_at: i64,
+}
+
+impl From<&RecoveryDoc> for PendingRecovery {
+    fn from(d: &RecoveryDoc) -> Self {
+        Self {
+            recovery_id: d.recovery_id,
+            token: d.token,
+            username: d.username.clone(),
+            expires_at: d.expires_at,
+        }
+    }
 }
 
 /// Item [`SESSION_ITEM`].
@@ -434,6 +472,7 @@ impl KeyStore {
                     username: None,
                     cert: None,
                     pending: None,
+                    recovery: None,
                 };
                 write_doc(secrets.as_ref(), IDENTITY_ITEM, &doc)?;
                 doc
@@ -598,6 +637,7 @@ impl KeyStore {
         next.username = Some(username);
         next.cert = Some(cert);
         next.pending = None;
+        next.recovery = None;
         write_doc(self.0.secrets.as_ref(), IDENTITY_ITEM, &next)?;
         *doc = next;
         Ok(())
@@ -658,6 +698,50 @@ impl KeyStore {
     /// The pending certificate, if a rotation is in flight.
     pub(crate) fn pending_cert(&self) -> Option<DeviceCert> {
         lock(&self.0.doc).pending.as_ref().map(|p| p.cert.clone())
+    }
+
+    /// The open recovery request, if any.
+    pub fn pending_recovery(&self) -> Option<PendingRecovery> {
+        lock(&self.0.doc)
+            .recovery
+            .as_ref()
+            .map(PendingRecovery::from)
+    }
+
+    /// Keeps the server's answer to `POST /v1/recover`. One atomic write; an unregistered
+    /// device only (a recovery replaces the keys of a lost registration).
+    pub(crate) fn save_recovery(&self, r: PendingRecovery) -> Result<(), KeyStoreError> {
+        let mut doc = lock(&self.0.doc);
+        if doc.cert.is_some() {
+            return Err(KeyStoreError::Io("device is already registered".into()));
+        }
+        let mut next = doc.clone();
+        next.recovery = Some(RecoveryDoc {
+            recovery_id: r.recovery_id,
+            token: r.token,
+            username: r.username,
+            expires_at: r.expires_at,
+        });
+        write_doc(self.0.secrets.as_ref(), IDENTITY_ITEM, &next)?;
+        *doc = next;
+        Ok(())
+    }
+
+    /// The request ended without a username (rejected, closed, cancelled): forgets it
+    /// and replaces the transport and hold keys it carried, so keys the server may
+    /// still have on file are never used again. One atomic write. The device key stays
+    /// (it lives in hardware).
+    pub(crate) fn end_recovery_unused(&self) -> Result<(), KeyStoreError> {
+        let mut doc = lock(&self.0.doc);
+        if doc.recovery.is_none() {
+            return Ok(());
+        }
+        let mut next = doc.clone();
+        next.recovery = None;
+        next.keys = KeysDoc::generate()?;
+        write_doc(self.0.secrets.as_ref(), IDENTITY_ITEM, &next)?;
+        *doc = next;
+        Ok(())
     }
 
     /// Updates the stored certificate to the one the server reports for the current
@@ -827,6 +911,107 @@ mod tests {
         );
         assert_eq!(reopened.cert().map(|c| c.generation), Some(2));
         assert_eq!(secrets.names(), vec!["identity".to_string()]);
+    }
+
+    /// A store that fails the next write (a crash before the rename): the old content
+    /// must stay.
+    #[derive(Debug)]
+    struct FailingWrites {
+        inner: MemorySecretStore,
+        fail: std::sync::atomic::AtomicBool,
+    }
+
+    impl SecretStore for FailingWrites {
+        fn read(&self, name: &str) -> Result<Option<SecretBytes>, KeyStoreError> {
+            self.inner.read(name)
+        }
+        fn write(&self, name: &str, value: &[u8]) -> Result<(), KeyStoreError> {
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(KeyStoreError::Io("injected crash".into()));
+            }
+            self.inner.write(name, value)
+        }
+        fn delete(&self, name: &str) -> Result<(), KeyStoreError> {
+            self.inner.delete(name)
+        }
+    }
+
+    fn recovery(name: &str) -> PendingRecovery {
+        PendingRecovery {
+            recovery_id: RecoveryId([1; 16]),
+            token: RecoveryToken([2; 32]),
+            username: Username::parse(name).expect("name"),
+            expires_at: 99,
+        }
+    }
+
+    #[test]
+    fn a_pending_recovery_is_durable_atomic_and_ends_with_new_keys() {
+        let secrets = Arc::new(FailingWrites {
+            inner: MemorySecretStore::new(),
+            fail: false.into(),
+        });
+        let signer = Arc::new(SoftwareDeviceSigner::generate().expect("signer"));
+        let ks = KeyStore::open(secrets.clone(), signer.clone()).expect("keystore");
+        let keys = ks.transport_key().expect("tk");
+        assert_eq!(ks.pending_recovery(), None);
+
+        // A crash while storing the answer leaves nothing half-written: the same keys,
+        // no record, in memory and on disk.
+        secrets
+            .fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(ks.save_recovery(recovery("alice")).is_err());
+        secrets
+            .fail
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(ks.pending_recovery(), None);
+        let reopened = KeyStore::open(secrets.clone(), signer.clone()).expect("reopen");
+        assert_eq!(reopened.pending_recovery(), None);
+        assert_eq!(reopened.transport_key().expect("tk"), keys);
+
+        // Stored: survives a restart, with the same keys the server was given.
+        ks.save_recovery(recovery("alice")).expect("save");
+        let reopened = KeyStore::open(secrets.clone(), signer.clone()).expect("reopen");
+        assert_eq!(reopened.pending_recovery(), Some(recovery("alice")));
+        assert_eq!(reopened.transport_key().expect("tk"), keys);
+        assert!(!reopened.is_registered());
+        // The token never prints.
+        assert!(!format!("{:?}", reopened.pending_recovery()).contains("02, 02"));
+        assert!(format!("{:?}", recovery("alice")).contains("redacted"));
+
+        // A crash while ending it leaves the request (still resolvable).
+        secrets
+            .fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(reopened.end_recovery_unused().is_err());
+        secrets
+            .fail
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(reopened.pending_recovery(), Some(recovery("alice")));
+        assert_eq!(reopened.transport_key().expect("tk"), keys);
+
+        // Ended without a username: record gone, unused keys replaced.
+        reopened.end_recovery_unused().expect("end");
+        assert_eq!(reopened.pending_recovery(), None);
+        assert_ne!(reopened.transport_key().expect("tk"), keys);
+        let again = KeyStore::open(secrets.clone(), signer.clone()).expect("reopen");
+        assert_eq!(again.pending_recovery(), None);
+        assert_eq!(
+            again.transport_key().expect("tk"),
+            reopened.transport_key().expect("tk")
+        );
+
+        // An approval registers and clears the record in the same write.
+        again.save_recovery(recovery("alice")).expect("save");
+        let (t, h) = again.current_secrets().expect("secrets");
+        let id = LocalIdentity::certify(&signer, t, &h, 1, 5).expect("cert");
+        again
+            .finish_registration(Username::parse("alice").expect("n"), id.cert().clone())
+            .expect("register");
+        assert_eq!(again.pending_recovery(), None);
+        // A registered device cannot start a recovery.
+        assert!(again.save_recovery(recovery("bob")).is_err());
     }
 
     #[test]

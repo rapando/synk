@@ -18,9 +18,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sqlx::Connection as _;
 use synk_proto::api::{
-    ApiError, ApiErrorCode, ChallengeResponse, LoginChallengeRequest, LoginRequest,
-    PROTOCOL_HEADER, RegisterChallengeRequest, RegisterRequest, RotateCertRequest, SessionResponse,
-    paths,
+    ApiError, ApiErrorCode, ChallengeResponse, DeviceInfo, LoginChallengeRequest, LoginRequest,
+    PROTOCOL_HEADER, RecoverRequest, RegisterChallengeRequest, RegisterRequest, RotateCertRequest,
+    SessionResponse, paths,
 };
 use synk_proto::identity::{
     DEVICE_CERT_VERSION, DeviceCert, DeviceKey, EcdsaSignature, Ed25519Signature, HoldKey,
@@ -207,6 +207,9 @@ fn relaxed_limits() -> RateLimits {
         me_device: lots,
         admin_login_ip: lots,
         transfer_report_device: lots,
+        recover_challenge_ip: lots,
+        recover_ip: lots,
+        recover_status_ip: lots,
     }
 }
 
@@ -582,6 +585,7 @@ impl TestDevice {
             username,
             cert,
             proof,
+            device: None,
         }
     }
 
@@ -589,6 +593,49 @@ impl TestDevice {
         let ch: ChallengeResponse = self.register_challenge(srv, name).await.ok();
         let req = self.register_request(&ch, name);
         srv.post(paths::REGISTER, Some(&req), None).await
+    }
+
+    /// Registers with the given device info.
+    pub async fn register_with(&self, srv: &TestServer, name: &str, info: DeviceInfo) -> Resp {
+        let ch: ChallengeResponse = self.register_challenge(srv, name).await.ok();
+        let mut req = self.register_request(&ch, name);
+        req.device = Some(info);
+        srv.post(paths::REGISTER, Some(&req), None).await
+    }
+
+    /// Step 1 of recovery for `name`.
+    pub async fn recover_challenge(&self, srv: &TestServer, name: &str) -> Resp {
+        let req = RegisterChallengeRequest {
+            username: Username::parse(name).expect("valid username"),
+            device_key: self.device_key(),
+        };
+        srv.post(paths::RECOVER_CHALLENGE, Some(&req), None).await
+    }
+
+    /// The recover request for a challenge, with a correct proof.
+    pub fn recover_request(
+        &self,
+        ch: &ChallengeResponse,
+        name: &str,
+        device: DeviceInfo,
+    ) -> RecoverRequest {
+        let username = Username::parse(name).expect("valid username");
+        let cert = self.cert(1);
+        let proof = self.device_sign(&registration_proof_bytes(&ch.nonce, &username, &cert));
+        RecoverRequest {
+            challenge_id: ch.challenge_id,
+            username,
+            cert,
+            proof,
+            device,
+        }
+    }
+
+    /// Both steps of recovery.
+    pub async fn recover(&self, srv: &TestServer, name: &str, device: DeviceInfo) -> Resp {
+        let ch: ChallengeResponse = self.recover_challenge(srv, name).await.ok();
+        let req = self.recover_request(&ch, name, device);
+        srv.post(paths::RECOVER, Some(&req), None).await
     }
 
     pub async fn register_ok(&self, srv: &TestServer, name: &str) -> SessionResponse {

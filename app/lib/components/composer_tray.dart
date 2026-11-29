@@ -53,7 +53,18 @@ class ComposerTray extends StatelessWidget {
     this.noteFocus,
     this.maxNote = 500,
     this.counterFrom = 400,
+    this.albumName,
+    this.onPickAlbum,
+    this.onClearAlbum,
   });
+
+  /// The chosen album ("Album: Family" with a clear button); null: none.
+  final String? albumName;
+
+  /// Opens the album picker. Null: no album is shared with this person, so
+  /// there is no chip.
+  final VoidCallback? onPickAlbum;
+  final VoidCallback? onClearAlbum;
 
   final List<TrayFile> files;
 
@@ -128,6 +139,14 @@ class ComposerTray extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onPickAlbum != null || albumName != null) ...[
+                const SizedBox(width: SynkSpace.s8),
+                _AlbumChip(
+                  name: albumName,
+                  onTap: onPickAlbum,
+                  onClear: onClearAlbum,
+                ),
+              ],
               ValueListenableBuilder<TextEditingValue>(
                 valueListenable: note,
                 builder: (context, value, _) {
@@ -148,6 +167,62 @@ class ComposerTray extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "Add to album", or "Album: Family" with an x once chosen.
+class _AlbumChip extends StatelessWidget {
+  const _AlbumChip({this.name, this.onTap, this.onClear});
+
+  final String? name;
+  final VoidCallback? onTap;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final chosen = name;
+    final label = chosen == null ? l10n.addToAlbum : l10n.albumChip(chosen);
+    return Container(
+      constraints: const BoxConstraints(maxWidth: SynkSizes.chipMax),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(SynkRadii.full),
+        border: Border.all(
+          color: chosen == null ? SynkColors.line : SynkColors.cyan,
+          width: SynkSizes.hairline,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: SynkTappable(
+              onTap: onTap,
+              semanticLabel: label,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: SynkSpace.s10),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: SynkText.pill.copyWith(
+                    color: chosen == null
+                        ? SynkColors.textMuted
+                        : SynkColors.cyan,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (chosen != null)
+            SynkTappable(
+              onTap: onClear,
+              semanticLabel: l10n.clearAlbum,
+              child: const SynkIcon(SynkGlyph.close, color: SynkColors.cyan),
+            ),
+        ],
+      ),
     );
   }
 }

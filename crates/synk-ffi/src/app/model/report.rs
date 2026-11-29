@@ -45,6 +45,10 @@ impl Entry {
         finished_ms: i64,
     ) -> Vec<TransferReportRequest> {
         let rec = &self.rec;
+        // Guest transfers never touch the server (SPEC §4 "Guest receive").
+        if synk_core::guest::is_guest_peer(&rec.peer) {
+            return Vec::new();
+        }
         let started_ms = self
             .stages
             .moving_since

@@ -755,6 +755,7 @@ mod tests {
                 modified_at: Some(5),
             }],
             note: None,
+            album: None,
         }
     }
 
@@ -1021,6 +1022,7 @@ mod tests {
                 ..SourceRef::default()
             }],
             note: Some(synk_proto::peer::Note::new("hi".into()).expect("note")),
+            album: None,
         };
         store.save_send_intent(id, &intent).expect("intent");
         store
