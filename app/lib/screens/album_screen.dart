@@ -32,9 +32,9 @@ class AlbumScreen extends ConsumerWidget {
     final me = ref.watch(identityProvider).username;
     if (album == null) {
       // Left or deleted while open.
-      return ColoredBox(
-        color: SynkColors.canvas,
-        child: SafeArea(
+      return Scaffold(
+        backgroundColor: SynkColors.canvas,
+        body: SafeArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -77,9 +77,9 @@ class AlbumScreen extends ConsumerWidget {
       }
     }
 
-    return ColoredBox(
-      color: SynkColors.canvas,
-      child: SafeArea(
+    return Scaffold(
+      backgroundColor: SynkColors.canvas,
+      body: SafeArea(
         bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
