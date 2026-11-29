@@ -893,14 +893,14 @@ impl Model {
         self.transfers.get(id).map(|e| e.rec.peer)
     }
 
-    /// What "Send again" needs: the peer's username, the source paths, the names the
-    /// receiver saw (`None` where it was the file's own name), the note.
-    #[allow(clippy::type_complexity)]
     /// The album a send was filed in (for "Send again").
     pub(crate) fn album_of(&self, id: &TransferId) -> Option<AlbumId> {
         self.transfers.get(id).and_then(|e| e.rec.album)
     }
 
+    /// What "Send again" needs: the peer's username, the source paths, the names the
+    /// receiver saw (`None` where it was the file's own name), the note.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn send_again(
         &self,
         id: &TransferId,

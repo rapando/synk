@@ -229,14 +229,12 @@ class NativeEngine implements EngineBackend {
   );
 
   @override
-  Future<Album> renameAlbum(String id, String name) => _guard(
-    () async => _album(await _engine.renameAlbum(id: id, name: name)),
-  );
+  Future<Album> renameAlbum(String id, String name) =>
+      _guard(() async => _album(await _engine.renameAlbum(id: id, name: name)));
 
   @override
   Future<Album> setAlbumMembers(String id, List<String> members) => _guard(
-    () async =>
-        _album(await _engine.setAlbumMembers(id: id, members: members)),
+    () async => _album(await _engine.setAlbumMembers(id: id, members: members)),
   );
 
   @override
@@ -245,8 +243,7 @@ class NativeEngine implements EngineBackend {
 
   @override
   Future<Album> setAlbumPinned(String id, bool pinned) => _guard(
-    () async =>
-        _album(await _engine.setAlbumPinned(id: id, pinned: pinned)),
+    () async => _album(await _engine.setAlbumPinned(id: id, pinned: pinned)),
   );
 
   @override
